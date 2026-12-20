@@ -266,6 +266,51 @@ var/global/list/smoke_timer_hits = null
 /datum/world_topic_router/smoke/status_extra(list/out)
 	out["map_name"] = "Smoke Station"
 
+var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
+
+/datum/host_lifecycle/smoke
+	token_path = "smoke_lifecycle_token.txt"
+	revision_path = "smoke_lifecycle_revision.txt"
+	var/save_ok = TRUE
+	var/saved = 0
+	var/stopped = null
+
+/datum/host_lifecycle/smoke/world_ready()
+	return TRUE
+
+/datum/host_lifecycle/smoke/status_extra(list/state)
+	state["map"] = "Smoke Station"
+
+/datum/host_lifecycle/smoke/save_for_stop(operation)
+	saved++
+	return save_ok
+
+/datum/host_lifecycle/smoke/stop_world(operation)
+	stopped = operation
+
+/datum/host_countdown/smoke
+	var/list/said = list()
+	var/list/events = list()
+
+/datum/host_countdown/smoke/say(kind, seconds, first = FALSE)
+	said += "[kind]:[seconds]:[first]"
+
+/datum/host_countdown/smoke/announce(event, kind, seconds, reason)
+	events += event
+
+/datum/host_action/smoke_echo
+	name = "smoke_echo"
+	params = list("word")
+
+/datum/host_action/smoke_echo/perform(datum/host_lifecycle/L, list/input, list/state)
+	state["echo"] = input["word"]
+
+/proc/smoke_life(action, list/extra, addr = "127.0.0.1:5000", token = smoke_lifecycle_token)
+	var/list/input = list("host_lifecycle" = "1", "token" = token, "action" = action)
+	for (var/key in extra)
+		input[key] = extra[key]
+	return json_decode(host_lifecycle().handle(input, addr))
+
 /datum/discord_bridge/smoke
 	var/list/delivered = null
 	var/list/records_seen = null
@@ -618,6 +663,47 @@ var/global/smoke_failed = FALSE
 		tr.handle_topic(reader, list("chat_translate" = "[10 + attempt]", "lang" = "en", "text" = "guten tag [attempt]"))
 	smoke_check(tr.paused_until > world.time && tr.answers.len == 8 && tr.answers[8][3] == "", "three translator failures in a row pause translation and every request is still answered")
 
+	smoke_check(trim(" \tread me [ascii2text(13)]\n") == "read me" && trim("") == "", "trim drops spaces, tabs and line ends from both edges")
+
+	// Host lifecycle and planned stop countdowns.
+	host_lifecycle_type = /datum/host_lifecycle/smoke
+	host_countdown_type = /datum/host_countdown/smoke
+	text2file(smoke_lifecycle_token, "smoke_lifecycle_token.txt")
+	text2file("0123456789abcdef0123456789abcdef01234567", "smoke_lifecycle_revision.txt")
+	var/datum/host_lifecycle/smoke/life = host_lifecycle()
+	var/datum/host_countdown/smoke/countdown = host_countdown()
+	smoke_check(countdown.time_text(61) == "1 minute 1 second" && countdown.time_text(5) == "5 seconds" && isnull(countdown.status_text()), "countdown times read in words and nothing is planned at start")
+	var/list/life_reply = smoke_life("status", null, "10.0.0.2:5000")
+	var/list/life_reply2 = smoke_life("status", null, "127.0.0.1:5000", "ffffffffffffffffffffffffffffffff")
+	smoke_check(life_reply["error"] == "unauthorized_or_disabled" && life_reply2["error"] == "unauthorized_or_disabled" && !life_reply2["session"], "the host lifecycle refuses other machines and wrong tokens without telling them anything")
+	life_reply = json_decode(world_topic_router().route("host_lifecycle=1&token=[smoke_lifecycle_token]&action=status", "127.0.0.1:5000"))
+	var/session = life_reply["session"]
+	smoke_check(life_reply["ok"] && life_reply["map"] == "Smoke Station" && host_lifecycle_hex(session, 32) && ("smoke_echo" in life_reply["actions"]) && life_reply["ready"], "the host's status request reaches the lifecycle through Topic with the game's fields and actions")
+	life_reply = smoke_life("smoke_echo", list("word" = "hi"))
+	life_reply2 = smoke_life("smoke_echo", list("word" = "hi", "junk" = "1"))
+	var/list/life_reply3 = smoke_life("smoke_echo", null)
+	smoke_check(life_reply["echo"] == "hi" && life_reply2["error"] == "malformed_request" && life_reply3["error"] == "malformed_request", "a game action runs only with exactly its parameters")
+	life_reply = smoke_life("planned_notice", list("seconds" = "0"))
+	life_reply2 = smoke_life("cancel_notice", null)
+	smoke_check(life_reply["error"] == "refused:seconds" && life_reply2["error"] == "refused:nothing_to_cancel", "a notice needs whole seconds and there is nothing to call off yet")
+	life_reply = smoke_life("planned_notice", list("seconds" = "600"))
+	sleep(1)
+	smoke_check(life_reply["ok"] && life_reply["shutdown_in"] == 600 && countdown.remaining() >= 599 && (countdown.status_text() in list("10:00", "9:59")) && ("update:600:1" in countdown.said), "a planned notice counts the players down to an update")
+	life_reply = smoke_life("cancel_notice", null)
+	smoke_check(life_reply["ok"] && isnull(countdown.remaining()) && countdown.events.len == 2 && countdown.events[2] == "cancelled", "the host or staff can call a planned notice off")
+	var/op1 = md5("smoke-op-1")
+	life_reply = smoke_life("save_shutdown", list("session" = "0123456789abcdef0123456789abcdef", "operation" = op1))
+	smoke_check(life_reply["error"] == "invalid_session_or_operation" && !life.busy, "a stop meant for another boot is refused")
+	life_reply = smoke_life("save_shutdown", list("session" = session, "operation" = op1, "warn" = "0"))
+	life_reply2 = smoke_life("save_shutdown", list("session" = session, "operation" = md5("smoke-op-2")))
+	sleep(1)
+	smoke_check(life_reply["ok"] && life_reply["busy"] && life_reply["operation"] == op1 && life_reply2["error"] == "refused:busy" && life.saved == 1 && life.stopped == op1, "a save and stop request saves through the game, then stops, and a second one is refused")
+	life.finish()
+	life.save_ok = FALSE
+	life_reply = smoke_life("save_shutdown", list("session" = session, "operation" = op1))
+	life_reply2 = smoke_life("save_shutdown", list("session" = session, "operation" = md5("smoke-op-3"), "warn" = "0"))
+	smoke_check(life_reply["error"] == "operation_used" && life_reply2["ok"], "an operation id is never accepted twice")
+
 	// Scheduler.
 	var/datum/scheduler/sched = scheduler()
 	smoke_check(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_add), 2).Invoke(3) == 5, "a callback calls its proc with stored and call-time arguments")
@@ -649,3 +735,5 @@ var/global/smoke_failed = FALSE
 	smoke_check(refuses && !refuses.initialized && !refuses.can_fire && refuses.times_fired == 0, "a subsystem that cannot start never fires")
 	smoke_check(isnull(sched.get(/datum/subsystem)), "a subsystem type without a name is never made")
 	sched.stop()
+	life_reply = smoke_life("status", null)
+	smoke_check(life_reply["error"] == "save_failed" && !life_reply["busy"] && life.stopped == op1 && life.saved == 2 && isnull(countdown.remaining()), "a failed save leaves the world running and tells the host")

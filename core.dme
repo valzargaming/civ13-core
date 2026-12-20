@@ -1,6 +1,7 @@
 // Civ13 core framework. Games include this file before their own sources.
 // BEGIN_INCLUDE
 #include "core\__defines\core.dm"
+#include "core\__defines\host.dm"
 #include "core\__defines\scheduler.dm"
 #include "core\__defines\signals.dm"
 #include "core\controllers\scheduler.dm"
@@ -21,6 +22,8 @@
 #include "core\modules\discord\discord_tickets.dm"
 #include "core\modules\discord\discord_voice.dm"
 #include "core\modules\help\player_help.dm"
+#include "core\modules\host\host_countdown.dm"
+#include "core\modules\host\host_lifecycle.dm"
 #include "core\modules\host\world_topic.dm"
 #include "core\modules\regions\region_directory.dm"
 #include "core\modules\regions\transfer_agent.dm"
