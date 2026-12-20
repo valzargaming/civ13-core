@@ -38,7 +38,11 @@ A field that still points straight at something elsewhere is fixed when the worl
   thing or a plain value comes back unchanged. A movable outside the owner comes back as a lazy reference, and a
   destroyed one as null.
 - The loader passes the saved value through `lazy_ref_guard_restore(owner, field, value)`, which binds the field
-  again and returns the live target.
+  again and returns the live target. `lazy_ref_guard_restore_fields(owner, fields)` does it for every field a load
+  just set.
+- A target may have been written by an earlier level's file before any link gave it a persistent id. When the load
+  ends, `lazy_ref_settle_waiting()` looks on the reference's last tile (and inside what stands there) for the one
+  thing of the target's type without an id, gives it the id and binds the links. Two candidates bind neither.
 - Each fixed field is noted once per type and field in `lazy_ref_report()`, with a count and no values or names.
   `flush()` writes it to `data/logs/raw_refs.json`. `tools/refs/check_refs.py --from-report` turns the report into
   a code fix.

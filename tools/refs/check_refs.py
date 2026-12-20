@@ -6,7 +6,7 @@ be a lazy field (LAZY_VAR + SET_LAZY, core/datums/lazy_fields.dm), a weak tmp fi
 marked as carried when it points at something the holder carries in its contents.
 
     check_refs.py scan  --dme game.dme                  # counts by kind and folder
-    check_refs.py check --dme game.dme --baseline refs-baseline.json
+    check_refs.py check --dme game.dme --baseline refs-baseline.json [--allowed-baseline base.json] [--json]
     check_refs.py baseline --dme game.dme --baseline refs-baseline.json
     check_refs.py fix   --dme game.dme --baseline refs-baseline.json [--field /obj/x.y]
                         [--prefix code/modules/multiz] [--from-report data/logs/raw_refs.json]
@@ -144,7 +144,7 @@ class Codebase:
 
     def parse(self, path):
         rel = self.rel(path)
-        raw = path.read_text(encoding='utf-8', errors='replace').split('\n')
+        raw = path.read_text(encoding='utf-8', errors='surrogateescape').split('\n')
         self.lines[rel] = raw
         stack = []  # (indent, kind, path) kind: type | proc | varblock
         in_block_comment = False
@@ -299,7 +299,7 @@ def write_baseline(path, keys):
     Path(path).write_text(json.dumps({'schema': 1, 'fields': sorted(keys)}, indent=2) + '\n', encoding='utf-8')
 
 
-def check(code, baseline):
+def check(code, baseline, detailed=False):
     raw = code.raw_fields()
     keys = {f.key for _, f in raw}
     problems = []
@@ -307,10 +307,14 @@ def check(code, baseline):
         if f.key in baseline:
             continue
         hint = 'declare it with LAZY_VAR and set it with SET_LAZY' if kind == 'lazy' else 'set it with SET_WEAK'
-        problems.append(f'{f.file}:{f.line}: {f.key} points straight at {f.type}; {hint}, or mark it "// carried" when the holder carries it (fix: check_refs.py fix --field {f.key})')
+        message = f'{f.key} points straight at {f.type}; {hint}, or mark it "// carried" when the holder carries it (fix: check_refs.py fix --field {f.key})'
+        problems.append({'file': f.file, 'line': f.line, 'key': f.key, 'kind': kind, 'message': message})
     for key in sorted(baseline - keys):
-        problems.append(f'refs-baseline: {key} is no longer a raw reference; remove it from the baseline')
-    return problems
+        problems.append({'file': None, 'line': None, 'key': key, 'kind': 'stale',
+                         'message': f'{key} is no longer a raw reference; remove it from the baseline'})
+    if detailed:
+        return problems
+    return [f"{p['file']}:{p['line']}: {p['message']}" if p['file'] else f"refs-baseline: {p['message']}" for p in problems]
 
 
 # ---------------------------------------------------------------------------
@@ -391,7 +395,7 @@ class Fixer:
                 lines[index] = text
             changed.append(rel)
             if not dry_run:
-                (self.code.root / rel).write_text('\n'.join(lines), encoding='utf-8')
+                (self.code.root / rel).write_text('\n'.join(lines), encoding='utf-8', errors='surrogateescape')
         return sorted(changed)
 
 
@@ -427,6 +431,8 @@ def main(argv=None):
     parser.add_argument('command', choices=['scan', 'check', 'baseline', 'fix'])
     parser.add_argument('--dme', required=True)
     parser.add_argument('--baseline', default='refs-baseline.json')
+    parser.add_argument('--allowed-baseline',
+                        help="check and fix only trust baseline entries also listed here (the base branch's baseline), so a change can't add to it")
     parser.add_argument('--config', help='JSON settings, for example {"unsaved_when": {"should_save": "FALSE"}}')
     parser.add_argument('--field', action='append', default=[], help='owner.name to fix (repeatable)')
     parser.add_argument('--prefix', help='fix every baseline field declared under this folder')
@@ -444,12 +450,18 @@ def main(argv=None):
               f"{result['lazy']} fields should be lazy, {result['weak']} weak, {result['place']} turf fields, in {result['files']} files")
         return 0
     baseline = load_baseline(args.baseline)
+    if args.allowed_baseline and args.command != 'baseline':
+        baseline &= load_baseline(args.allowed_baseline)
     if args.command == 'baseline':
         keys = {f.key for _, f in code.raw_fields()}
         write_baseline(args.baseline, keys)
         print(f'{len(keys)} raw references written to {args.baseline}')
         return 0
     if args.command == 'check':
+        if args.json:
+            problems = check(code, baseline, detailed=True)
+            print(json.dumps({'problems': problems}, indent=2))
+            return 1 if problems else 0
         problems = check(code, baseline)
         for p in problems:
             print(p)
@@ -480,8 +492,13 @@ def main(argv=None):
         seen.add(f.key)
         fixer.fix_field(f, kind)
     changed = fixer.apply(args.dry_run)
-    if not args.dry_run and seen & baseline:
-        write_baseline(args.baseline, baseline - seen)
+    kept = baseline - seen
+    if args.new:
+        kept &= set(raw)  # --new also drops entries that are no longer raw
+    if not args.dry_run and (kept != load_baseline(args.baseline)):
+        write_baseline(args.baseline, kept)
+        if args.baseline not in changed:
+            changed.append(str(args.baseline))
     result = {'fixed': sorted(seen), 'files': changed, 'manual': fixer.manual}
     if args.json:
         print(json.dumps(result, indent=2))

@@ -732,6 +732,44 @@ var/global/smoke_failed = FALSE
 	var/obj/smoke_item/doomed = new(locate(5, 5, 1))
 	qdel(doomed)
 	smoke_check(isnull(lazy_ref_guard(linker, "raw", doomed)), "a destroyed target saves as nothing")
+	var/obj/smoke_item/bound_later = new(locate(5, 6, 1))
+	var/obj/smoke_linker/loaded = new(locate(1, 1, 1))
+	loaded.raw = lazy_ref(bound_later)
+	lazy_ref_guard_restore_fields(loaded, list("raw", "partner_ref", "no_such_field"))
+	smoke_check(loaded.raw == bound_later, "the loader binds every guarded field it set")
+	qdel(bound_later)
+	qdel(loaded)
+	core_hooks_instance = new /datum/core_hooks/smoke_loading
+	var/obj/smoke_item/unnamed = new(locate(3, 3, 1))
+	var/obj/smoke_item/twin_a = new(locate(4, 3, 1))
+	var/obj/smoke_item/twin_b = new(locate(4, 3, 1))
+	var/obj/smoke_linker/old_link = new(locate(1, 1, 1))
+	var/obj/smoke_linker/twin_link = new(locate(1, 1, 1))
+	var/datum/lazy_ref/old_ref = new
+	old_ref.target_id = "w-old-1"
+	old_ref.target_type = /obj/smoke_item
+	old_ref.last_x = 3
+	old_ref.last_y = 3
+	old_ref.last_z = 1
+	old_link.partner_ref = old_ref
+	var/datum/lazy_ref/twin_ref = new
+	twin_ref.target_id = "w-old-2"
+	twin_ref.target_type = /obj/smoke_item
+	twin_ref.last_x = 4
+	twin_ref.last_y = 3
+	twin_ref.last_z = 1
+	twin_link.partner_ref = twin_ref
+	lazy_ref_note_restored(old_link)
+	lazy_ref_note_restored(twin_link)
+	lazy_ref_settle_waiting()
+	core_hooks_instance = new /datum/core_hooks
+	smoke_check(old_link.partner == unnamed && unnamed.persistent_id == "w-old-1", "a target saved without an id is found again on its last tile")
+	smoke_check(isnull(twin_link.partner) && !twin_a.persistent_id && !twin_b.persistent_id, "two candidates on the last tile bind neither")
+	qdel(old_link)
+	qdel(twin_link)
+	qdel(unnamed)
+	qdel(twin_a)
+	qdel(twin_b)
 	qdel(held)
 	qdel(linker)
 	qdel(restored)

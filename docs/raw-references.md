@@ -35,7 +35,10 @@ saves, for example `{"unsaved_when": {"should_save": "FALSE"}}`.
 
 `refs-baseline.json` lists the raw references a game had when it started. `check` fails on any raw reference the
 baseline doesn't list. It also fails on a baseline entry that is no longer raw, so the file only shrinks. `fix`
-drops the fields it fixed from the baseline.
+drops the fields it fixed from the baseline, and `fix --new` also drops entries that are no longer raw.
+
+In CI, pass the base branch's baseline as `--allowed-baseline`: only entries in both files count, so a pull request
+can't hide a new raw reference by adding it to the baseline.
 
 ## The fix
 
@@ -67,13 +70,36 @@ Use `--dry-run` to change nothing and `--json` for machine-readable output.
 
 ## In a game's CI
 
-Run `check` on every pull request. When it fails:
+Run `check` on every pull request, with the base branch's copy of the tool, settings and baseline. When it fails:
 
-1. CI runs `fix --new --json`, compiles, and pushes the rewrite to the pull request branch as a commit.
-2. If the fix can't be pushed, the problem goes on the pull request as a review comment on the line that declares
-   the field, with the rewrite to apply. This happens for a pull request from a fork, or when the fixed code doesn't
-   compile.
+1. CI runs `fix --new --json`, compiles, and pushes the rewrite to the pull request branch as a commit. Pushes made
+   with the workflow's own token start no new run; a token in a secret does.
+2. If the fix can't be pushed, the problems go on the pull request as a review. This happens for a pull request
+   from a fork, when the fixed code doesn't compile, or when the tool can't make the rewrite itself.
 3. Writes the fixer lists for a person (its `manual` list) also become review comments, on their own lines.
 
-The `--json` output gives everything those steps need: `fixed` holds the field keys, `files` the changed files, and
-`manual` holds `file:line: what to do`.
+`tools/refs/ci_review.py` does the review half with the standard library only:
+
+```sh
+# in the pull request job, which may be a fork's with a read-only token
+check_refs.py check ... --allowed-baseline base-baseline.json --json > check.json
+check_refs.py fix --new ... --allowed-baseline base-baseline.json --json > fix.json
+git diff -U0 > fix.diff
+ci_review.py report --check check.json --fix fix.json --diff fix.diff --pr N --head SHA \
+    [--pushed SHA] --not-pushed-reason "this pull request comes from a fork" --out report.json
+# upload report.json as an artifact
+
+# in a workflow_run job on the default branch, with pull-requests: write
+ci_review.py post --report report.json --repo owner/name --run-head SHA --fix-command "<the game's fix command>"
+```
+
+`report` turns each `-U0` hunk of the fix into a suggestion on the lines it replaces. `post` reads the report as
+data only, posts nothing when the pull request's head has moved, puts comments only on lines the pull request
+changed, and puts everything else in the review's body. Civ13's `.github/workflows/raw-refs.yml` and
+`raw-refs-review.yml` are a working pair to copy.
+
+The `--json` outputs give everything those steps need. `check --json` gives `problems` with `file`, `line`, `key`,
+`kind` and `message`. `fix --json` gives `fixed` (field keys), `files` (changed files) and `manual`
+(`file:line: what to do`).
+
+Tests: `tools/refs/test_check_refs.py` and `tools/refs/test_ci_review.py` (CI runs both).

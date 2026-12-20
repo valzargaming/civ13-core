@@ -97,6 +97,23 @@ class CheckRefsTest(unittest.TestCase):
         self.assertIn('/obj/crate.door points straight at /obj/door', problems[0])
         self.assertIn('/obj/gone.field is no longer a raw reference', problems[1])
 
+    def test_allowed_baseline_blocks_additions(self):
+        all_keys = ['/obj/lever.door', '/obj/lever.user', '/obj/lever.spare', '/obj/lever.backup',
+                    '/datum/wait_job.lever', '/obj/door.opener', '/obj/crate.door']
+        head = self.root / 'head.json'
+        base = self.root / 'base.json'
+        cr.write_baseline(head, all_keys)
+        cr.write_baseline(base, [k for k in all_keys if k != '/obj/crate.door'])
+        args = ['check', '--dme', str(self.dme), '--baseline', str(head)]
+        self.assertEqual(cr.main(args), 0)
+        import contextlib, io
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            result = cr.main(args + ['--allowed-baseline', str(base), '--json'])
+        self.assertEqual(result, 1)
+        problems = json.loads(buffer.getvalue())['problems']
+        self.assertEqual([(p['file'], p['line'], p['key']) for p in problems], [('code/other.dm', 2, '/obj/crate.door')])
+
     def test_fix_rewrites_declaration_and_writes(self):
         baseline = self.root / 'refs-baseline.json'
         cr.write_baseline(baseline, {'/obj/lever.door', '/obj/crate.door'})
