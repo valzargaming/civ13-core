@@ -565,6 +565,18 @@ var/global/smoke_failed = FALSE
 	ticket.last_activity = world.time - tk.idle_time - 1
 	smoke_check(isnull(tk.ticket_of("alice")) && ticket.state == "expired" && !tk.close("alice", "Mod"), "an idle ticket expires and can no longer be closed")
 
+	// Discord voice.
+	var/datum/discord_voice/vc = new
+	var/voice_key = "abcdefghijklmnopqrstuvwxyz012345"
+	smoke_check(!vc.configure("http://example.org/webhook", "k") && vc.configure("http://127.0.0.1:55555/webhook/test", "k", "https://bot.example.org/voice") && vc.roster_url == "http://127.0.0.1:55555/webhook/test/voice_roster" && vc.token_url == "https://bot.example.org/voice", "voice rosters go only to https or loopback, beside the token address")
+	smoke_check(vc.key_from_topic("civ13_voice=[voice_key]") == voice_key && isnull(vc.key_from_topic("civ13_voice=short")) && isnull(vc.key_from_topic("civ13_voice=[voice_key]!!")), "only well-formed voice keys are taken from a join link")
+	smoke_check(vc.volume_at(1) == 100 && vc.volume_at(4) == 75 && vc.volume_at(10) == 30 && vc.volume_at(11) == 0, "voices get quieter with distance and stop at the range")
+	smoke_check(vc.take_ids(json_encode(list("ids" = list("alice" = "123456789012345678", "Bad Key" = "1", "bob" = "x")))) && vc.ids.len == 1 && !vc.take_ids("nope") && vc.ids.len == 1, "the bot's ids are taken only when valid")
+	smoke_check(vc.handle_topic(list("civ13_voice_state" = "zz")) == "" && findtext(vc.handle_topic(list("civ13_voice_state" = vc.poll_id(voice_key))), "\"ready\":-1"), "a malformed poll gets nothing and an unknown key is told it is not attached")
+	vc.roster_tick()
+	sleep(1)
+	smoke_check(isnull(vc.last_roster) && !vc.roster_busy, "a roster the bot did not answer is sent again on the next tick")
+
 	// Topic routing.
 	world_topic_router_instance = new /datum/world_topic_router/smoke
 	var/datum/world_topic_router/router = world_topic_router()
