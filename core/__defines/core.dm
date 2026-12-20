@@ -19,3 +19,9 @@
 #define LAZYADD(L, I) if(!L) { L = list(); } L += I
 #define LAZYSET(L, K, V) if(!L) { L = list(); } L[K] = V
 #define LAZYREMOVE(L, I) if(L) { L -= I; if(!length(L)) { L = null; } }
+#define LAZYINITLIST(L) if (!L) { L = list(); }
+
+// Proc references for signals and callbacks, checked by the compiler.
+#define PROC_REF(X) (nameof(.proc/##X))
+#define TYPE_PROC_REF(TYPE, X) (nameof(##TYPE.proc/##X))
+#define GLOBAL_PROC_REF(X) (/proc/##X)

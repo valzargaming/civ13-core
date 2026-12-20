@@ -79,6 +79,57 @@
 /datum/transfer_agent/smoke/replay_effect(list/entry)
 	LAZYADD(replayed, entry["effect_id"])
 
+/datum/smoke_bell
+
+/datum/smoke_ear
+	var/heard = 0
+	var/saw_delete = FALSE
+
+/datum/smoke_ear/proc/on_ring(datum/source, loudness)
+	SIGNAL_HANDLER
+	heard += loudness
+	return 2
+
+/datum/smoke_ear/proc/on_qdeleting(datum/source, force)
+	SIGNAL_HANDLER
+	saw_delete = TRUE
+
+/datum/component/smoke_heat
+	var/heat = 0
+
+/datum/component/smoke_heat/Initialize(start)
+	if (!isnum(start))
+		return COMPONENT_INCOMPATIBLE
+	heat = start
+
+/datum/component/smoke_heat/RegisterWithParent()
+	RegisterSignal(parent, "smoke_ring", PROC_REF(on_ring))
+
+/datum/component/smoke_heat/UnregisterFromParent()
+	UnregisterSignal(parent, "smoke_ring")
+
+/datum/component/smoke_heat/InheritComponent(datum/component/smoke_heat/other, original)
+	if (other)
+		heat += other.heat
+
+/datum/component/smoke_heat/proc/on_ring(datum/source, loudness)
+	SIGNAL_HANDLER
+	heat++
+	return 4
+
+/datum/component/smoke_tag
+	dupe_mode = COMPONENT_DUPE_ALLOWED
+
+/datum/component/smoke_once
+	dupe_mode = COMPONENT_DUPE_UNIQUE_PASSARGS
+	var/times = 0
+
+/datum/component/smoke_once/Initialize(n)
+	times = n
+
+/datum/component/smoke_once/InheritComponent(datum/component/other, original, n)
+	times += n
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -106,6 +157,43 @@ var/global/smoke_failed = FALSE
 	smoke_check(QDELETED(I), "qdel marks a datum deleted")
 	smoke_check(isnull(W.resolve()), "a deleted datum's weak reference stops resolving")
 	smoke_check(isnull(I.loc), "qdel takes a movable off the map")
+
+	// Signals.
+	var/datum/smoke_bell/bell = new
+	var/datum/smoke_ear/ear1 = new
+	var/datum/smoke_ear/ear2 = new
+	smoke_check(SEND_SIGNAL(bell, "smoke_ring", 1) == 0, "a signal nobody listens to returns nothing")
+	ear1.RegisterSignal(bell, "smoke_ring", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	ear2.RegisterSignal(bell, "smoke_ring", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	ear2.RegisterSignal(bell, "smoke_ring", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	smoke_check(SEND_SIGNAL(bell, "smoke_ring", 3) == 2 && ear1.heard == 3 && ear2.heard == 3, "every listener's handler runs once with the signal's arguments")
+	ear1.UnregisterSignal(bell, "smoke_ring")
+	SEND_SIGNAL(bell, "smoke_ring", 3)
+	smoke_check(ear1.heard == 3 && ear2.heard == 6 && !ear1.is_registered(bell, "smoke_ring"), "an unregistered listener hears nothing more")
+	qdel(ear2)
+	smoke_check(isnull(bell._signal_listeners) && SEND_SIGNAL(bell, "smoke_ring", 3) == 0, "a destroyed listener is forgotten by what it listened to")
+
+	// Components.
+	var/datum/component/smoke_heat/heat = bell.AddComponent(/datum/component/smoke_heat, 5)
+	smoke_check(heat && heat.parent == bell && bell.GetComponent(/datum/component/smoke_heat) == heat, "AddComponent attaches a component GetComponent finds")
+	smoke_check(SEND_SIGNAL(bell, "smoke_ring", 1) == 4 && heat.heat == 6, "a component handles its parent's signals")
+	smoke_check(isnull(bell.AddComponent(/datum/component/smoke_heat, "hot")) && bell.GetComponent(/datum/component/smoke_heat) == heat, "a component that refuses is not attached and the old one stays")
+	var/datum/component/smoke_heat/hotter = bell.AddComponent(/datum/component/smoke_heat, 10)
+	smoke_check(hotter != heat && QDELETED(heat) && hotter.heat == 16 && bell.GetComponent(/datum/component/smoke_heat) == hotter, "a new component replaces the old one after inheriting from it")
+	SEND_SIGNAL(bell, "smoke_ring", 1)
+	smoke_check(hotter.heat == 17 && heat.heat == 6, "a replaced component stops handling signals")
+	bell.AddComponent(/datum/component/smoke_tag)
+	bell.AddComponent(/datum/component/smoke_tag)
+	var/list/tags = bell.GetComponents(/datum/component/smoke_tag)
+	smoke_check(tags.len == 2, "components that allow duplicates are all kept")
+	var/datum/component/smoke_once/once = bell.AddComponent(/datum/component/smoke_once, 2)
+	smoke_check(bell.AddComponent(/datum/component/smoke_once, 3) == once && once.times == 5, "a unique component takes a second add's arguments")
+	qdel(hotter)
+	smoke_check(isnull(bell.GetComponent(/datum/component/smoke_heat)) && isnull(hotter.parent) && SEND_SIGNAL(bell, "smoke_ring", 1) == 0, "a destroyed component leaves its parent and its signals")
+	var/datum/smoke_ear/watcher = new
+	watcher.RegisterSignal(bell, COMSIG_QDELETING, TYPE_PROC_REF(/datum/smoke_ear, on_qdeleting))
+	qdel(bell)
+	smoke_check(watcher.saw_delete && QDELETED(once) && QDELETED(tags[1]) && isnull(bell._components) && isnull(watcher._signal_procs), "destroying a parent tells its listeners, destroys its components and forgets every registration")
 
 	// Memory backend.
 	var/datum/cache_backend/memory/M = new(5)

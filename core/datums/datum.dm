@@ -15,9 +15,12 @@
 /proc/qdel(datum/D, force = FALSE)
 	if (!istype(D) || D.gc_destroyed)
 		return
+	SEND_SIGNAL(D, COMSIG_QDELETING, force)
 	var/hint = D.Destroy(force)
 	if (hint == QDEL_HINT_LETMELIVE && !force)
 		return
+	D._clear_components(force)
+	D._clear_signals()
 	// world.time is 0 at start-up, so a datum destroyed then still reads as destroyed.
 	D.gc_destroyed = max(1, world.time)
 	core_hooks().qdel_finish(D)
