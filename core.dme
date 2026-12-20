@@ -3,6 +3,7 @@
 #include "core\__defines\core.dm"
 #include "core\__defines\host.dm"
 #include "core\__defines\scheduler.dm"
+#include "core\__defines\rounds.dm"
 #include "core\__defines\signals.dm"
 #include "core\__defines\traits.dm"
 #include "core\controllers\scheduler.dm"
@@ -35,4 +36,5 @@
 #include "core\modules\regions\region_directory.dm"
 #include "core\modules\regions\transfer_agent.dm"
 #include "core\modules\regions\region_travel.dm"
+#include "core\modules\rounds\rulesets.dm"
 // END_INCLUDE

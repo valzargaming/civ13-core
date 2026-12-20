@@ -455,6 +455,44 @@ var/global/list/smoke_holes = list()
 		return ELEMENT_INCOMPATIBLE
 	return ..()
 
+/datum/ruleset/smoke_crew
+	id = "smoke_crew"
+	name = "Smoke Crew"
+	min_players = 2
+	rules = list("antagonists", "shift_end")
+	settings = list("vote_minutes" = 60, "crew" = "station")
+	var/finish_now = null
+	var/setups = 0
+
+/datum/ruleset/smoke_crew/setup(players)
+	setups++
+	return null
+
+/datum/ruleset/smoke_crew/check_finished()
+	return finish_now
+
+/datum/ruleset/smoke_extended
+	id = "smoke_extended"
+	name = "Smoke Extended"
+	includes = list(/datum/ruleset/smoke_crew)
+	rules = list("-antagonists", "sandbox")
+	settings = list("vote_minutes" = 0)
+
+/datum/ruleset/smoke_refuses
+	id = "smoke_refuses"
+	name = "Smoke Refuses"
+	votable = TRUE
+
+/datum/ruleset/smoke_refuses/setup(players)
+	return "No crew came."
+
+/datum/smoke_rule_ear
+	var/gained = 0
+
+/datum/smoke_rule_ear/proc/on_gained(datum/source)
+	SIGNAL_HANDLER
+	gained++
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -740,6 +778,38 @@ var/global/smoke_failed = FALSE
 	qdel(tag_b)
 	smoke_check(!HAS_TRAIT(tag_a, "tagged_red") && HAS_TRAIT(tag_a, "tagged_blue") && !HAS_TRAIT(tag_b, "tagged_red"), "an element detaches when removed and when its target is destroyed")
 	smoke_check(isnull(tag_a.AddElement(/datum/element/smoke_objects_only)) && new /obj/smoke_item(locate(1, 1, 1)).AddElement(/datum/element/smoke_objects_only), "an element can refuse a target")
+
+	// Rulesets.
+	var/datum/round_rules/rr = round_rules()
+	var/datum/ruleset/smoke_crew/crew = rr.find("smoke_crew")
+	var/datum/ruleset/smoke_extended/ext = rr.find(/datum/ruleset/smoke_extended)
+	smoke_check(crew && ext && crew.id == "smoke_crew", "rulesets are found by id and by type")
+	smoke_check(rr.choose("nope") && rr.start(5) == "No ruleset was chosen.", "an unknown ruleset is refused and nothing starts unchosen")
+	smoke_check(!("smoke_crew" in rr.options(1)) && ("smoke_crew" in rr.options(3)) && ("smoke_refuses" in rr.options(3)), "votes offer only rulesets the player count allows")
+	smoke_check(isnull(rr.choose("smoke_extended")) && !rr.rule("antagonists") && rr.rule("shift_end") && rr.rule("sandbox"), "an included ruleset's rules carry over and '-name' drops one")
+	smoke_check(rr.setting("vote_minutes") == 0 && rr.setting("crew") == "station" && rr.setting("missing", 7) == 7, "own settings override included ones and missing ones fall back")
+	smoke_check(isnull(rr.choose("smoke_crew")) && rr.rule("antagonists") && !rr.rule("sandbox") && rr.setting("vote_minutes") == 60, "choosing again replaces the rules and settings")
+	smoke_check(rr.start(1) == "Smoke Crew needs at least 2 players." && rr.state == ROUND_NOT_STARTED && crew.setups == 0, "a ruleset refuses too few players before setting up")
+	var/datum/smoke_rule_ear/rule_ear = new
+	rule_ear.RegisterSignal(rr, COMSIG_ROUND_STARTED, TYPE_PROC_REF(/datum/smoke_rule_ear, on_gained))
+	smoke_check(isnull(rr.start(list("a", "b"))) && rr.state == ROUND_RUNNING && crew.setups == 1 && rule_ear.gained == 1, "a round starts with a player list and tells listeners")
+	smoke_check(rr.choose("smoke_extended") == "The round has already started.", "the ruleset can't change once the round runs")
+	rr.check()
+	smoke_check(rr.state == ROUND_RUNNING, "check() waits for check_wait")
+	crew.finish_now = "The shuttle left."
+	rr.next_check = 0
+	rr.check()
+	smoke_check(rr.state == ROUND_FINISHED && rr.finished_reason == "The shuttle left." && findtext(rr.status_text(), "The shuttle left."), "the ruleset ends the round with a reason")
+	smoke_check(!rr.finish("again"), "a finished round can't finish twice")
+	rr.set_rule("antagonists", FALSE)
+	rr.set_rule("bonus", TRUE)
+	smoke_check(!rr.rule("antagonists") && rr.rule("bonus"), "staff turn rules on and off")
+	rr.reset()
+	smoke_check(rr.state == ROUND_NOT_STARTED && !rr.current && !rr.rule("bonus") && !rr.rule("shift_end"), "reset clears the round")
+	smoke_check(isnull(rr.choose("smoke_refuses")) && rr.start(4) == "No crew came." && rr.state == ROUND_NOT_STARTED, "setup can call the start off")
+	rr.reset()
+	crew.finish_now = null
+	qdel(rule_ear)
 
 	// Markdown.
 	var/datum/markdown/md = new
