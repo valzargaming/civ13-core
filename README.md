@@ -21,6 +21,7 @@ multi-server worlds first.
 | **Game-specific rules** | Kept out of the core. The core asks the game through one hooks datum (`/datum/core_hooks`), so nothing in the core names your maps, jobs or factions | Station assumptions live in base types: access, departments, the shuttle, game modes |
 | **CI** | Lean and focused on compilation, like DiscordPHP's: the core compiles cleanly on Linux and Windows and boots. Game repositories run only their own checks | You inherit tg's full CI and its maintenance load |
 | **Global initialiser size** | Registries are created on first use, so the core adds nothing to BYOND's capped global initialiser | Large eager global lists |
+| **Built-in services** | Civ13's enhancements come as core modules: chat translation, the agent and operator API, the Ask for Help assistant, Discord verification and chat bridge, and pop-out instrument windows | Add-ons you write or port yourself |
 | **Tooling** | Built for the same ecosystem as Civ13: the BYOND server manager launcher (several games, one host), byond-devtools (map render, lint, edit, storey conversion, MCP server), and the CivilizationBot Discord bridge | tgstation-server and tg's own tools |
 | **Licence** | AGPL-3.0, the same as tg, so code can move between the two | AGPL-3.0 |
 
@@ -41,6 +42,12 @@ the foundations, and your game supplies the content.
 | Region hosting and transfers (shard group, gateway, transfer agent bridge) | Civ13 `code/modules/persistence` | Moving in |
 | Storeys and the z-level to storey map pipeline | Civ13 `code/modules/multiz`, byond-devtools `storeys` | Moving in |
 | Generic sparse saver (per-level untouched-tile baselines) | New | Being built |
+| Chat translation (players read chat in their own language) | Civ13 chat translator bridge | Moving in |
+| Agent and operator API (LLM players and staff tools) | Civ13 `code/modules/agent_control` | Moving in |
+| Ask for Help assistant | Civ13 Player Help | Moving in |
+| Discord account verification and chat bridge | Civ13 accounts, webhooks; CivilizationBot | Moving in |
+| MFD frame (pop-out instrument windows) | Civ13 `code/modules/mfd` | Moving in |
+| Launcher and host hooks (updates, restarts, region groups) | Civ13 + byond-server-manager | Moving in |
 | Component/signal composition layer | New, grown from Civ13's observer events and extensions | Planned |
 | Subsystem scheduler | New, modelled on tg's master controller | Planned |
 
