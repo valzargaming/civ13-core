@@ -14,6 +14,7 @@
 #include "core\datums\text.dm"
 #include "core\datums\weakref.dm"
 #include "core\datums\lazy_ref.dm"
+#include "core\datums\markdown.dm"
 #include "core\datums\repository.dm"
 #include "core\modules\agent\agent_api.dm"
 #include "core\modules\agent\agent_jobs.dm"

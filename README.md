@@ -57,7 +57,8 @@ the foundations, and your game supplies the content.
 | Agent jobs: proc calls that answer at once or run as a job the agent follows | `core/modules/agent/agent_jobs.dm` | In core |
 | Agent characters and admin verb calls | Each game's own bodies and staff ranks, built as `/datum/agent_action` subtypes (Civ13 `code/modules/agent_control`) | Stays in games |
 | Ask for Help: questions to a helper bridge through a spool folder, hashed accounts, per-account and global limits, conversation turns | `core/modules/help/player_help.dm` | In core |
-| Ask for Help window and Markdown answers | Civ13 Player Help | Moving in |
+| Markdown answers: basic Markdown to safe HTML, link allow list, Ask for Help `answer_markup()` | `core/datums/markdown.dm`, `core/modules/help/player_help.dm` | In core |
+| Ask for Help window (layout and theme) | Each game's own UI, drawn from `answer_markup()` (Civ13 `code/game/mob/player_help.dm`) | Stays in games |
 | Discord account links: in-game codes checked with the bot over https or loopback, link list | `core/modules/discord/discord_link.dm` | In core |
 | Discord bridge: queued world-to-bot requests (chat relays, tickets, lobby chat, voice rosters) and the bot-to-world record files, read by `poll()` | `core/modules/discord/discord_bridge.dm` | In core |
 | Discord Social SDK, world side: lobby chat rides the bridge, voice lobbies, tickets; launcher presence and Join live in byond-server-manager | `core/modules/discord/` | In core |
