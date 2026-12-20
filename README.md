@@ -53,8 +53,12 @@ the foundations, and your game supplies the content.
 
 ## Using it
 
-1. Add this repository to your game, for example as a git submodule at `core/`, pinned to a tag.
-2. Include `core.dme` before your own sources.
+1. Add this repository to your game as a git submodule at `core/`, pinned to a commit:
+   `git submodule add https://github.com/valzargaming/civ13-core core`. Clone games with
+   `git clone --recurse-submodules`, and have build scripts, CI (`actions/checkout` with `submodules: true`)
+   and host updates run `git submodule update --init --recursive`, so the core always matches the game's pin.
+   Moving to a newer core is an ordinary PR that bumps the submodule; Dependabot can open those.
+2. Include `core\core.dme` before your own sources.
 3. Subtype `/datum/core_hooks` for your game and set `core_hook_type` to it, so the core can ask for your
    world id, storeys, load state and logging.
 4. Find objects with `repository(kind)` and `atom_repository()`, and keep long-lived links with `lazy_ref()`.
