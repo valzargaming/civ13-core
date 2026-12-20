@@ -257,6 +257,15 @@ var/global/list/smoke_timer_hits = null
 		return json_encode(list("ok" = TRUE, "message" = "Linked."))
 	return json_encode(list("ok" = FALSE, "message" = "Unknown code."))
 
+/datum/world_topic/smoke_hello
+	keyword = "smoke_hello"
+
+/datum/world_topic/smoke_hello/Run(list/input, addr)
+	return list("hello" = input["name"])
+
+/datum/world_topic_router/smoke/status_extra(list/out)
+	out["map_name"] = "Smoke Station"
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -489,6 +498,23 @@ var/global/smoke_failed = FALSE
 	smoke_check(!dl.verify("carol", "ABCDEFGJ")["ok"] && findtext(dl.verify("carol", "ABCDEFGJ")["message"], "Wait"), "an account waits between codes")
 	dl.set_links(list("Carol" = "123456789"))
 	smoke_check(dl.linked_id("carol") == "123456789" && findtext(dl.verify("carol", "ABCDEFGH")["message"], "already linked") && !dl.parse_answer("garbage")["ok"], "the link list answers who is linked, and a bad reply never reads as success")
+
+	// Topic routing.
+	world_topic_router_instance = new /datum/world_topic_router/smoke
+	var/datum/world_topic_router/router = world_topic_router()
+	smoke_check(router.route("ping", "127.0.0.1:5000") == "pong" && router.route("smoke_hello&name=val", "127.0.0.1:5000") == "hello=val", "Topic requests reach core and game handlers by keyword")
+	var/list/status = json_decode(router.route("status&format=json", "127.0.0.1:5000"))
+	smoke_check(status["players"] == 0 && status["map_name"] == "Smoke Station", "the status answer has the launcher's fields and the game's")
+	smoke_check(isnull(router.route("nothing_here", "127.0.0.1:5000")) && json_decode(router.route("shard_region&peers=1", "127.0.0.1:5000"))["group"] == "earth", "unknown keywords get no answer and the region directory answers shard_region")
+	smoke_check(router.route("ping", "192.0.2.5:1") == "pong" && isnull(router.route("ping", "192.0.2.5:1")) && router.banned["192.0.2.5"] && isnull(router.route("ping", "192.0.2.5:2")), "an untrusted address asking too often is banned")
+	var/long_request = "ping&pad="
+	for (var/i in 1 to 110)
+		long_request += "xxxxxxxxxx"
+	smoke_check(isnull(router.route(long_request, "192.0.2.6:1")) && router.banned["192.0.2.6"], "an over-long request from an untrusted address is banned")
+	agent_api_instance = api
+	var/first_agent = router.route("agent_control=1&agent=bot&token=x&action=status", "192.0.2.7:1")
+	var/second_agent = router.route("agent_control=1&agent=bot&token=x&action=status", "192.0.2.7:1")
+	smoke_check(findtext(first_agent, "address_not_allowed") && findtext(second_agent, "address_not_allowed") && !(router.banned && router.banned["192.0.2.7"]), "agent requests skip the flood guard and the agent API answers them")
 
 	// Chat translation.
 	var/datum/chat_translator/smoke/tr = new
