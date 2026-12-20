@@ -52,6 +52,7 @@ the foundations, and your game supplies the content.
 | Transfer agent client: journalled effects, save captures, reconciliation after a load, hold | `core/modules/regions/transfer_agent.dm` | In core |
 | Character travel and the gateway: escrowed departures, arrivals waiting for their player, replays, home routing | `core/modules/regions/region_travel.dm` | In core |
 | Rulesets: how a round plays apart from the map; included rulesets, rules as traits, settings, start, end and report | `core/modules/rounds/rulesets.dm`, [docs/rounds.md](docs/rounds.md) | In core |
+| Tech levels: named levels and techs per scope (world, land, faction), asked by name instead of era numbers, with save data | `core/modules/tech/tech_levels.dm`, [docs/tech-levels.md](docs/tech-levels.md) | In core |
 | Places across storeys and z-levels: storey of a thing, above and below, open floors, reach, vertical walks, what an effect touches | `core/datums/places.dm`, [docs/places.md](docs/places.md) | In core |
 | Z-level to storey map build step: games declare maps and profiles in `storeys.json`, one command for CI, PCs and host updates | `tools/storeys/build_storeys.py`, [docs/storey-maps.md](docs/storey-maps.md) | In core |
 | Storey pieces and storey gameplay (lofts, decks, rock storeys) | Each game's own types (Civ13 `code/modules/multiz`, PS13 `dwarfs/code/modules/storeys`), on the core's place helpers | Stays in games |

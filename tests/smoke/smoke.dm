@@ -493,6 +493,40 @@ var/global/list/smoke_holes = list()
 	SIGNAL_HANDLER
 	gained++
 
+/datum/tech_level/smoke_stone
+	id = "smoke_stone"
+	name = "Stone"
+	order = 0
+	techs = list("knapping")
+
+/datum/tech_level/smoke_steam
+	id = "smoke_steam"
+	name = "Steam"
+	order = 50
+	techs = list("boilers")
+
+/datum/tech_level/smoke_iron
+	id = "smoke_iron"
+	name = "Iron"
+	order = 20
+	techs = list("smelting")
+
+/datum/core_hooks/smoke_tech/tech_scope_of(datum/thing)
+	if (istype(thing, /obj/smoke_item))
+		return "land:north"
+	return null
+
+/datum/core_hooks/smoke_tech/tech_start_level(scope_key)
+	return scope_key == "land:north" ? "smoke_iron" : null
+
+/datum/smoke_tech_ear
+	var/list/changes = null
+
+/datum/smoke_tech_ear/proc/on_changed(datum/source, old_id, new_id)
+	SIGNAL_HANDLER
+	LAZYINITLIST(changes)
+	changes += "[old_id]>[new_id]"
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -810,6 +844,35 @@ var/global/smoke_failed = FALSE
 	rr.reset()
 	crew.finish_now = null
 	qdel(rule_ear)
+
+	// Tech levels.
+	core_hooks_instance = new /datum/core_hooks/smoke_tech
+	var/datum/tech_levels/tl = tech_levels()
+	var/list/lv = tl.levels()
+	smoke_check(lv.len == 3 && lv[1] == tl.level("smoke_stone") && lv[2] == tl.level("smoke_iron") && lv[3] == tl.level("smoke_steam") && tl.compare("smoke_iron", "smoke_steam") == -1 && isnull(tl.compare("smoke_iron", "nope")), "levels sort by order and compare by id")
+	var/obj/smoke_item/tool = new(locate(1, 1, 1))
+	smoke_check(tl.level_of(tool) == tl.level("smoke_iron") && tl.level_of("world") == tl.lowest() && tl.scope(tool) == tl.scope("land:north"), "things map to their scope, which starts where the game says or at the lowest level")
+	smoke_check(tl.reached(tool, "smoke_stone") && tl.reached(tool, "smoke_iron") && !tl.reached(tool, "smoke_steam") && !tl.reached(tool, "nope"), "reached compares a scope's level with the one asked for")
+	smoke_check(tl.knows(tool, "knapping") && tl.knows(tool, "smelting") && !tl.knows(tool, "boilers") && !tl.knows("world", "smelting"), "a level brings its techs and those of every level below")
+	tl.unlock("world", "boilers", "books")
+	tl.unlock("world", "boilers", "trader")
+	tl.forget("world", "boilers", "books")
+	smoke_check(tl.knows("world", "boilers") && !tl.knows(tool, "boilers"), "a scope can know a tech early, kept while any source gives it")
+	tl.forget("world", "boilers", "trader")
+	smoke_check(!tl.knows("world", "boilers"), "a tech is forgotten once its last source is gone")
+	var/datum/smoke_tech_ear/tech_ear = new
+	tech_ear.RegisterSignal(tl.scope(tool), COMSIG_TECH_LEVEL_CHANGED, TYPE_PROC_REF(/datum/smoke_tech_ear, on_changed))
+	smoke_check(tl.set_level(tool, "smoke_steam") && tl.set_level(tool, "smoke_steam") && !tl.set_level(tool, "nope") && tl.knows(tool, "boilers") && length(tech_ear.changes) == 1 && tech_ear.changes[1] == "smoke_iron>smoke_steam", "setting a level tells listeners once and refuses unknown levels")
+	tl.unlock(tool, "printing", "books")
+	var/list/tech_saved = tl.scope(tool).save_data()
+	var/datum/tech_scope/copy = new
+	copy.load_data(tech_saved)
+	smoke_check(copy.level_id == "smoke_steam" && HAS_TRAIT_FROM(copy, "printing", "books"), "a scope saves and loads its level and techs")
+	qdel(tech_ear)
+	qdel(tool)
+	qdel(copy)
+	tech_levels_instance = null
+	core_hooks_instance = new /datum/core_hooks
 
 	// Markdown.
 	var/datum/markdown/md = new
