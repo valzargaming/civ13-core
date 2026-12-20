@@ -90,6 +90,9 @@
 	heard += loudness
 	return 2
 
+/datum/smoke_ear/proc/count(tag)
+	heard++
+
 /datum/smoke_ear/proc/on_qdeleting(datum/source, force)
 	SIGNAL_HANDLER
 	saw_delete = TRUE
@@ -180,6 +183,14 @@ var/global/list/smoke_init_order = null
 	if (!paused_once)
 		paused_once = TRUE
 		pause()
+
+var/global/list/smoke_timer_hits = null
+
+/proc/smoke_hit(tag)
+	LAZYADD(smoke_timer_hits, tag)
+
+/proc/smoke_add(a, b)
+	return a + b
 
 var/global/smoke_failed = FALSE
 
@@ -358,8 +369,23 @@ var/global/smoke_failed = FALSE
 
 	// Scheduler.
 	var/datum/scheduler/sched = scheduler()
+	smoke_check(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_add), 2).Invoke(3) == 5, "a callback calls its proc with stored and call-time arguments")
+	var/timer_a = addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_hit), "a"), 2)
+	var/timer_b = addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_hit), "b"), 50)
+	smoke_check(timer_a && timeleft(timer_b) == 50 && deltimer(timer_b) && isnull(timeleft(timer_b)), "timers return ids and can be cancelled")
+	var/datum/smoke_ear/unique_ear = new
+	var/unique_id = addtimer(CALLBACK(unique_ear, TYPE_PROC_REF(/datum/smoke_ear, count)), 3, TIMER_UNIQUE)
+	smoke_check(addtimer(CALLBACK(unique_ear, TYPE_PROC_REF(/datum/smoke_ear, count)), 3, TIMER_UNIQUE) == unique_id, "a unique timer is not added twice")
+	var/datum/smoke_ear/loop_ear = new
+	var/loop_id = addtimer(CALLBACK(loop_ear, TYPE_PROC_REF(/datum/smoke_ear, count)), 1, TIMER_LOOP)
+	var/datum/smoke_ear/dead_ear = new
+	addtimer(CALLBACK(dead_ear, TYPE_PROC_REF(/datum/smoke_ear, count)), 1)
+	qdel(dead_ear)
 	sched.start()
 	sleep(10)
+	smoke_check(("a" in smoke_timer_hits) && !("b" in smoke_timer_hits), "a timer fires after its wait and a cancelled one never does")
+	smoke_check(unique_ear.heard == 1 && loop_ear.heard >= 3 && dead_ear.heard == 0, "unique timers fire once, looping timers repeat, and a destroyed target is skipped")
+	smoke_check(deltimer(loop_id) && isnull(timeleft(loop_id)), "a looping timer stops when cancelled")
 	var/datum/subsystem/smoke_counter/counter = sched.get(/datum/subsystem/smoke_counter)
 	var/datum/subsystem/smoke_early/early = sched.get(/datum/subsystem/smoke_early)
 	var/datum/subsystem/smoke_crash/crash = sched.get(/datum/subsystem/smoke_crash)

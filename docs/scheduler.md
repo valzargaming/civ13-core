@@ -53,8 +53,33 @@ The game starts the scheduler once its world is ready: `scheduler().start()`.
 - `scheduler().report()` gives one line per subsystem for staff panels.
 - `CHECK_TICK` is for code that may sleep, such as start-up loops: it waits for the next tick once the share is spent.
 
+## Callbacks and timers
+
+```dm
+var/datum/callback/C = CALLBACK(src, PROC_REF(open), TRUE)
+C.Invoke()        // src.open(TRUE)
+C.Invoke("extra") // src.open(TRUE, "extra")
+
+var/id = addtimer(CALLBACK(src, PROC_REF(close)), 50) // in 5 seconds
+timeleft(id) // deciseconds left, or null
+deltimer(id)
+```
+
+- Timers fire from the Timers subsystem, so nothing fires until `scheduler().start()`.
+- A callback whose target was destroyed does nothing, so its timer is dropped without being called.
+- Flags:
+
+  | Flag | Effect |
+  | --- | --- |
+  | `TIMER_UNIQUE` | While one timer for a target and proc is waiting, a second is refused and returns the first one's id. |
+  | `TIMER_UNIQUE` with `TIMER_OVERRIDE` | The new timer replaces the waiting one. |
+  | `TIMER_LOOP` | Fires every wait until `deltimer()`. |
+
+- Every timer returns an id. `TIMER_STOPPABLE` is accepted so ported code compiles.
+
 ## Differences from tg
 
+- Timers live in one queue ordered by fire time, with no buckets. That is plenty for core-sized loads; a game that needs tg's bucket wheel can replace the subsystem.
 - One flat queue per tick. There are no runlevels, tick-drift compensation or MC restarts.
 - Subsystems are found by type with `scheduler().get(path)`, not through globals named `SSfoo`.
 - A failing subsystem is stopped and reported; the scheduler itself is not restarted.

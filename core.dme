@@ -4,6 +4,8 @@
 #include "core\__defines\scheduler.dm"
 #include "core\__defines\signals.dm"
 #include "core\controllers\scheduler.dm"
+#include "core\controllers\subsystems\timer.dm"
+#include "core\datums\callback.dm"
 #include "core\datums\datum.dm"
 #include "core\datums\hooks.dm"
 #include "core\datums\signals.dm"

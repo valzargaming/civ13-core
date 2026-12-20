@@ -21,3 +21,13 @@
 #define MC_TICK_CHECK (world.tick_usage > scheduler_tick_limit ? pause() : FALSE)
 /// Anywhere that may sleep: waits for the next tick once this tick's share is spent.
 #define CHECK_TICK if (world.tick_usage > scheduler_tick_limit) { sleep(world.tick_lag); }
+
+// Callbacks (core/datums/callback.dm).
+#define GLOBAL_PROC "global"
+#define CALLBACK new /datum/callback
+
+// addtimer() flags (core/controllers/subsystems/timer.dm).
+#define TIMER_UNIQUE (1<<0) // a second timer for the same callback target and proc is refused while the first waits
+#define TIMER_OVERRIDE (1<<1) // with TIMER_UNIQUE: the new timer replaces the waiting one
+#define TIMER_LOOP (1<<2) // fires every wait until deltimer()
+#define TIMER_STOPPABLE (1<<3) // kept for ported code: every timer returns an id
