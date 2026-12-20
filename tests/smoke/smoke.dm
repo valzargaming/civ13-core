@@ -104,3 +104,26 @@ var/global/smoke_failed = FALSE
 	store.kept_id = null
 	smoke_check(link.state() == LAZY_REF_GONE && !atoms.exists(id), "an object in neither the world nor the store is gone")
 	lazy_ref_store = null
+
+	// Region directory.
+	var/datum/region_directory/D = new
+	smoke_check(region_id_valid("north-1") && !region_id_valid("North") && region_address_valid("example.org:1714") && !region_address_valid("http://x:1") && region_address_port("10.0.0.2:4000") == 4000, "region ids and addresses validate")
+	var/list/settings = list("group" = "earth", "region" = "north", "doorman" = "127.0.0.1:9000", "regions" = list(
+		list("id" = "north", "name" = "North", "kind" = "SURFACE", "address" = "play.example.org:2000"),
+		list("id" = "south", "name" = "South", "kind" = "SURFACE", "address" = "play.example.org:2001"),
+		list("id" = "moon", "name" = "Moon", "kind" = "ORBIT", "address" = "far.example.org:3000")))
+	smoke_check(D.configure(settings) && D.enabled && D.mainland == "north" && D.start_region == "north" && D.order.len == 2, "a valid group configures")
+	smoke_check(D.peer_address(D.peers["south"]) == "127.0.0.1:2001" && D.peer_address(D.peers["moon"]) == "far.example.org:3000", "a peer on this world's host is reached over loopback")
+	smoke_check(D.record("south", json_encode(list("group" = "earth", "region" = "south", "players" = 4)), 10) && D.peers["south"]["state"] == "UP" && D.peers["south"]["players"] == 4, "a peer answering as itself reads as up")
+	smoke_check(!D.record("moon", list("group" = "other", "region" = "moon"), 10) && D.peers["moon"]["state"] == "MISMATCH", "a world answering for another group is never shown as the region")
+	smoke_check(!D.record("moon", "not json", 10) && D.peers["moon"]["state"] == "DOWN", "a garbled answer reads as down")
+	smoke_check(D.record_sleeping("moon", list("state" = "asleep", "cold" = TRUE, "startable" = TRUE), 11) && D.peers["moon"]["state"] == "COLD" && D.peers["moon"]["startable"], "the doorman's sleeping states are kept")
+	settings["regions"][2]["address"] = "play.example.org:2005"
+	settings["regions"] += list(list("id" = "isle", "name" = "Isle", "kind" = "SURFACE", "address" = "play.example.org:2002"))
+	smoke_check(D.reload(settings) == "reloaded" && D.peers["south"]["state"] == "UNKNOWN" && D.peers["moon"]["state"] == "COLD" && ("isle" in D.order), "a reload keeps what is known, forgets moved peers and adds new ones")
+	smoke_check(D.reload(list("group" = "other", "region" = "north", "regions" = list())) == "refused:another_region", "a reload for another group changes nothing")
+	var/datum/region_directory/bad = new
+	smoke_check(!bad.configure(list("group" = "earth", "region" = "x", "regions" = list(list("id" = "y", "name" = "Y", "kind" = "SURFACE", "address" = "h:1")))) && !bad.enabled && bad.last_error, "a group without this region is refused")
+	region_directory_instance = D
+	var/list/topic = json_decode(region_directory_topic(list("peers" = 1)))
+	smoke_check(topic["group"] == "earth" && topic["region"] == "north" && topic["peers"]["moon"] == "COLD", "the topic answer describes this world and its peers")
