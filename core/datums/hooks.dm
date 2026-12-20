@@ -44,6 +44,11 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/http_post(url, body, list/headers)
 	return null
 
+/// One HTTP GET. Returns the response body as text, or null when it could not be sent or did not answer
+/// within a few seconds. Sleeps. The base has no HTTP client.
+/datum/core_hooks/proc/http_get(url, list/headers)
+	return null
+
 /// Tells the game's staff something they must act on.
 /datum/core_hooks/proc/alert_staff(message)
 	log_core(message)
