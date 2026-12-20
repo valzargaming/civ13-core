@@ -765,6 +765,44 @@ var/global/smoke_failed = FALSE
 	core_hooks_instance = new /datum/core_hooks
 	smoke_check(old_link.partner == unnamed && unnamed.persistent_id == "w-old-1", "a target saved without an id is found again on its last tile")
 	smoke_check(isnull(twin_link.partner) && !twin_a.persistent_id && !twin_b.persistent_id, "two candidates on the last tile bind neither")
+	core_hooks_instance = new /datum/core_hooks/smoke_loading
+	var/obj/smoke_item/contested = new(locate(2, 3, 1))
+	var/list/claimers = list()
+	for (var/claim_id in list("w-claim-1", "w-claim-2", "w-failed-1"))
+		var/obj/smoke_linker/claimer = new(locate(1, 1, 1))
+		var/datum/lazy_ref/claim_ref = new
+		claim_ref.target_id = claim_id
+		claim_ref.target_type = /obj/smoke_item
+		claim_ref.last_x = 2
+		claim_ref.last_y = 3
+		claim_ref.last_z = 1
+		claimer.partner_ref = claim_ref
+		claimers += claimer
+		if (claim_id != "w-failed-1")
+			lazy_ref_note_restored(claimer)
+	lazy_ref_settle_waiting()
+	var/obj/smoke_linker/claim_a = claimers[1]
+	var/obj/smoke_linker/claim_b = claimers[2]
+	var/obj/smoke_linker/failed_link = claimers[3]
+	smoke_check(isnull(claim_a.partner) && isnull(claim_b.partner) && !contested.persistent_id, "one object that two ids would claim binds neither")
+	lazy_ref_note_restored(failed_link)
+	lazy_ref_settle_waiting(FALSE)
+	smoke_check(isnull(failed_link.partner) && !contested.persistent_id, "a failed load does not guess")
+	core_hooks_instance = new /datum/core_hooks
+	var/obj/smoke_item/shell_target = new(locate(2, 2, 1))
+	shell_target.persistent_id = "w-shell-1"
+	lazy_ref_register(shell_target)
+	var/obj/smoke_linker/shell_owner = new(locate(1, 1, 1))
+	var/datum/lazy_ref/shell = new
+	shell.bind(shell_owner, "partner")
+	shell.target_id = "w-shell-1"
+	lazy_ref_note_restored(shell)
+	smoke_check(shell_owner.partner == shell_target, "a reference bound as an empty shell binds again once its id arrives")
+	for (var/obj/smoke_linker/claimer in claimers)
+		qdel(claimer)
+	qdel(contested)
+	qdel(shell_owner)
+	qdel(shell_target)
 	qdel(old_link)
 	qdel(twin_link)
 	qdel(unnamed)
