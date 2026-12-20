@@ -247,6 +247,16 @@ var/global/list/smoke_timer_hits = null
 /datum/player_help/smoke/refused(asker, notice, question)
 	LAZYADD(refusals, list(list(asker, notice, question)))
 
+/datum/discord_link/smoke
+	var/last_body = null
+
+/datum/discord_link/smoke/post(body)
+	last_body = body
+	var/list/asked = json_decode(body)
+	if (asked["code"] == "ABCDEFGH")
+		return json_encode(list("ok" = TRUE, "message" = "Linked."))
+	return json_encode(list("ok" = FALSE, "message" = "Unknown code."))
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -468,6 +478,17 @@ var/global/smoke_failed = FALSE
 	help.pending["1"]["deadline"] = world.time - 1
 	help.poll()
 	smoke_check(help.refusals && help.refusals[help.refusals.len][1] == "bob" && findtext(help.refusals[help.refusals.len][2], "too long"), "a question with no answer in time is refused")
+
+	// Discord links.
+	var/datum/discord_link/smoke/dl = new
+	smoke_check(!dl.configure("http://example.org:5000", "key") && !dl.configure("https://bot.example.org/hook/", "") && dl.configure("http://127.0.0.1:55555/webhook/", "key") && dl.endpoint == "http://127.0.0.1:55555/webhook/discord_verify", "only https or loopback addresses with a key are used")
+	smoke_check(dl.clean_code("abcd-efgh") == "ABCDEFGH" && isnull(dl.clean_code("ABCD-EFG0")) && isnull(dl.clean_code("short")), "codes are cleaned and checked against the bot's alphabet")
+	smoke_check(!dl.verify("Guest-1", "ABCDEFGH")["ok"] && !dl.verify("carol", "nope")["ok"] && isnull(dl.last_body), "guests and malformed codes never reach the bot")
+	var/list/linked = dl.verify("Carol", "abcd efgh")
+	smoke_check(linked["ok"] && linked["message"] == "Linked." && json_decode(dl.last_body)["ckey"] == "carol", "a good code is checked with the bot for the signed-in account")
+	smoke_check(!dl.verify("carol", "ABCDEFGJ")["ok"] && findtext(dl.verify("carol", "ABCDEFGJ")["message"], "Wait"), "an account waits between codes")
+	dl.set_links(list("Carol" = "123456789"))
+	smoke_check(dl.linked_id("carol") == "123456789" && findtext(dl.verify("carol", "ABCDEFGH")["message"], "already linked") && !dl.parse_answer("garbage")["ok"], "the link list answers who is linked, and a bad reply never reads as success")
 
 	// Chat translation.
 	var/datum/chat_translator/smoke/tr = new
