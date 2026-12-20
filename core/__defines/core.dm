@@ -25,3 +25,16 @@
 #define PROC_REF(X) (nameof(.proc/##X))
 #define TYPE_PROC_REF(TYPE, X) (nameof(##TYPE.proc/##X))
 #define GLOBAL_PROC_REF(X) (/proc/##X)
+
+// Lazy fields (core/datums/lazy_fields.dm).
+
+/// Declares a field that points at something elsewhere in the world. Code reads `name` as usual;
+/// `name` itself is not saved, `name_ref` (a /datum/lazy_ref) is, and brings the field back after a load.
+#define LAZY_VAR(T, name) var{tmp##T/name = null; datum/lazy_ref/name##_ref = null}
+/// Sets a LAZY_VAR field on src.
+#define SET_LAZY(name, value) src.set_lazy_field(#name, value)
+/// Sets a LAZY_VAR field on another datum.
+#define SET_LAZY_ON(target, name, value) target.set_lazy_field(#name, value)
+/// Sets a tmp field that must let go when its target is destroyed.
+#define SET_WEAK(name, value) src.set_weak_field(#name, value)
+#define SET_WEAK_ON(target, name, value) target.set_weak_field(#name, value)

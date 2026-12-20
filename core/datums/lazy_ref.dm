@@ -87,6 +87,8 @@ var/global/datum/unloaded_store/lazy_ref_store = null
 		var/atom/movable/A = D
 		if (A.persistent_id)
 			lazy_ref_register(A)
+	if (istype(D))
+		lazy_fields_restore(D)
 
 /// Drops waiting links whose targets are neither live nor in the store. Runs when a world load ends.
 /proc/lazy_ref_settle_waiting()
@@ -224,6 +226,9 @@ var/global/list/lazy_ref_settle_calls = null
 /datum/lazy_ref/proc/unbind()
 	bound_owner = null
 	bound_field = null
+	var/atom/movable/A = lazy_ref_live_object(target_id)
+	if (A)
+		UnregisterSignal(A, COMSIG_QDELETING)
 	if (lazy_ref_waiting && target_id)
 		var/list/waiting = lazy_ref_waiting[target_id]
 		if (waiting)
@@ -246,7 +251,10 @@ var/global/list/lazy_ref_settle_calls = null
 		return
 	var/atom/movable/A = resolve()
 	owner.vars[bound_field] = A
-	if (A || !target_id)
+	if (A)
+		watch_target(A)
+		return
+	if (!target_id)
 		return
 	if (state() == LAZY_REF_GONE && !core_hooks().load_in_progress())
 		return
