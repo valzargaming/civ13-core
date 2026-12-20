@@ -1,5 +1,11 @@
 # Civ13 core
 
+[![Core CI](https://github.com/valzargaming/civ13-core/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/valzargaming/civ13-core/actions/workflows/ci.yml)
+[![BYOND build](https://github.com/valzargaming/civ13-core/raw/badges/byond-build.svg)](tools/byond/version.json)
+![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-blue)
+![DM](https://img.shields.io/badge/language-DM-orange)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+
 The engine layer of [Civilization 13](https://github.com/Civ13/Civ13), packaged as a framework for any
 SS13-family game on BYOND. A game includes `core.dme`, pins a core version and builds its own content on top.
 Civ13 is the first game on it. Station Crew (a traditional station round) and Pocket Stronghold 13 are next.
@@ -73,7 +79,8 @@ DreamMaker -max_errors 0 core.dme                    # expect 0 errors, 0 warnin
 python3 tools/ci/smoke.py --byond-bin <BYOND bin>    # builds and boots the core, prints PASS
 ```
 
-CI runs the same on Linux and Windows for every push and pull request.
+CI runs the same on Linux and Windows for every push and pull request. On `main` it also publishes the
+BYOND build badge: the pinned build CI compiled with, and whether both platforms passed.
 
 ## Licence
 
