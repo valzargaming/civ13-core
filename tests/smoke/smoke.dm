@@ -130,6 +130,57 @@
 /datum/component/smoke_once/InheritComponent(datum/component/other, original, n)
 	times += n
 
+var/global/list/smoke_init_order = null
+
+/datum/subsystem/smoke_counter
+	name = "Smoke counter"
+	wait = 1
+	init_order = 5
+
+/datum/subsystem/smoke_counter/Initialize()
+	LAZYADD(smoke_init_order, name)
+	return SS_INIT_SUCCESS
+
+/datum/subsystem/smoke_early
+	name = "Smoke early"
+	flags = SS_NO_FIRE
+	init_order = 10
+
+/datum/subsystem/smoke_early/Initialize()
+	LAZYADD(smoke_init_order, name)
+	return SS_INIT_SUCCESS
+
+/datum/subsystem/smoke_no_init
+	name = "Smoke no init"
+	flags = SS_NO_INIT
+
+/datum/subsystem/smoke_refuses
+	name = "Smoke refuses"
+
+/datum/subsystem/smoke_refuses/Initialize()
+	return SS_INIT_FAILURE
+
+/datum/subsystem/smoke_crash
+	name = "Smoke crash"
+	wait = 1
+
+/datum/subsystem/smoke_crash/fire(resumed)
+	CRASH("smoke crash")
+
+/datum/subsystem/smoke_pauser
+	name = "Smoke pauser"
+	wait = 1
+	var/paused_once = FALSE
+	var/resumed_once = FALSE
+
+/datum/subsystem/smoke_pauser/fire(resumed)
+	if (resumed)
+		resumed_once = TRUE
+		return
+	if (!paused_once)
+		paused_once = TRUE
+		pause()
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -304,3 +355,20 @@ var/global/smoke_failed = FALSE
 	V.replay(list("kind" = "return", "payloads" = list(json_encode(list("owner" = "back", "name" = "Cal")))))
 	smoke_check(V.waiting["back"] && V.waiting["back"].name == "Cal", "a replayed return builds the body again")
 	smoke_check(V.destination("someone")["home"] == "south" && V.player_link(null, "south") == "byond://play.example.org:2005", "the gateway finds a character's home region and its link")
+
+	// Scheduler.
+	var/datum/scheduler/sched = scheduler()
+	sched.start()
+	sleep(10)
+	var/datum/subsystem/smoke_counter/counter = sched.get(/datum/subsystem/smoke_counter)
+	var/datum/subsystem/smoke_early/early = sched.get(/datum/subsystem/smoke_early)
+	var/datum/subsystem/smoke_crash/crash = sched.get(/datum/subsystem/smoke_crash)
+	var/datum/subsystem/smoke_pauser/pauser = sched.get(/datum/subsystem/smoke_pauser)
+	var/datum/subsystem/smoke_refuses/refuses = sched.get(/datum/subsystem/smoke_refuses)
+	smoke_check(sched.initialized && smoke_init_order && smoke_init_order.len == 2 && smoke_init_order[1] == "Smoke early", "subsystems initialize once, highest init_order first")
+	smoke_check(counter && counter.times_fired >= 3 && early && early.times_fired == 0, "a subsystem fires every wait and a no-fire one never does")
+	smoke_check(crash && !crash.can_fire && crash.failures == 3 && counter.times_fired >= 3, "a subsystem that fails three times is stopped and the rest keep running")
+	smoke_check(pauser && pauser.paused_once && pauser.resumed_once, "a paused subsystem resumes next tick")
+	smoke_check(refuses && !refuses.initialized && !refuses.can_fire && refuses.times_fired == 0, "a subsystem that cannot start never fires")
+	smoke_check(isnull(sched.get(/datum/subsystem)), "a subsystem type without a name is never made")
+	sched.stop()
