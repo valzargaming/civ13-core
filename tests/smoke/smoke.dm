@@ -4,7 +4,7 @@
 /world
 	maxx = 4
 	maxy = 4
-	maxz = 1
+	maxz = 2
 	turf = /turf
 
 /obj/smoke_item
@@ -391,6 +391,42 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 /datum/mfd_frame/smoke/push(mob/M, window, fn, text)
 	pushed += "[fn]:[text]"
 
+/obj/smoke_thing
+	var/storey = 0
+
+/obj/smoke_thing/New(loc, storey = 0)
+	..()
+	src.storey = storey
+
+/obj/smoke_thing/stairs
+
+var/global/list/smoke_floors = list("2,2,1,0")
+var/global/list/smoke_holes = list()
+
+/datum/core_hooks/smoke/storey_of(atom/movable/A)
+	if (istype(A, /obj/smoke_thing))
+		var/obj/smoke_thing/S = A
+		return S.storey
+	return 0
+
+/datum/core_hooks/smoke/storey_range(turf/T)
+	return T.z == 1 ? list(-1, 1) : list(0, 0)
+
+/datum/core_hooks/smoke/storey_floor_between(turf/T, storey)
+	return "[T.x],[T.y],[T.z],[storey]" in smoke_floors
+
+/datum/core_hooks/smoke/storey_connector(atom/A)
+	return istype(A, /obj/smoke_thing/stairs)
+
+/datum/core_hooks/smoke/level_above(z)
+	return z == 1 ? 2 : null
+
+/datum/core_hooks/smoke/level_below(z)
+	return z == 2 ? 1 : null
+
+/datum/core_hooks/smoke/open_to_level_above(turf/T)
+	return "[T.x],[T.y]" in smoke_holes
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -626,6 +662,33 @@ var/global/smoke_failed = FALSE
 	smoke_check(QDELETED(mfd1) && !frame.display_of(pilot, 1) && ("mfd1" in frame.closed), "a display the viewer can no longer use closes on its next reading")
 	frame.close_all(pilot)
 	smoke_check(!frame.display_of(pilot, 2) && !length(frame.open), "closing all of a player's displays empties the frame")
+
+	// Places across storeys and z-levels.
+	core_hooks_instance = new /datum/core_hooks/smoke
+	var/turf/col_a = locate(2, 2, 1)
+	var/turf/col_b = locate(3, 2, 1)
+	var/obj/smoke_thing/ground = new(col_a, 0)
+	var/obj/smoke_thing/loft = new(col_a, 1)
+	var/obj/smoke_thing/loft2 = new(col_b, 1)
+	var/obj/smoke_thing/stairs/steps = new(col_b, 0)
+	var/obj/smoke_item/carried = new(loft2)
+	smoke_check(storey_of(carried) == 1 && same_storey(loft, loft2) && !same_storey(ground, loft) && place_of(loft2).storey == 1, "a thing's storey follows its holder and same_storey compares floors")
+	smoke_check(storey_out_of_reach(ground, loft) && in_reach(loft, loft2) && !in_reach(ground, loft2) && in_reach(steps, loft2) && !storey_out_of_reach(col_a, loft), "reach stops at another floor except through connectors, and turfs belong to every storey")
+	smoke_check(!storey_open_above(col_a, 0) && storey_open_above(col_b, 0) && storey_column_open(col_b, -1, 1) && !storey_column_open(col_a, -1, 1), "a floor between storeys closes the column there and nowhere else")
+	smoke_check(!places_connected(ground, loft) && places_connected(ground, loft2), "floors connect where either thing's column is open")
+	var/datum/place/up = place_above(col_b, 1)
+	smoke_check(up && up.turf == locate(3, 2, 2) && up.storey == 0 && turf_below(up.turf) == col_b && !place_open_above(col_b, 1), "above the top storey is the lowest storey of the level above, closed without a hole")
+	smoke_holes += "3,2"
+	var/list/climb = vertical_path(col_b, -1, 5)
+	var/obj/smoke_thing/upstairs = new(locate(3, 2, 2), 0)
+	smoke_check(climb.len == 3 && climb[3].turf == locate(3, 2, 2) && !length(vertical_path(col_a, 0, 3)) && places_connected(loft2, upstairs) && places_connected(loft, upstairs), "a vertical walk runs up through storeys into the level above until a floor stops it")
+	var/list/touched = places_in_range(loft2, 0, 2)
+	var/list/nearby = places_in_range(loft2, 1)
+	smoke_check((loft2 in touched) && (upstairs in touched) && !(ground in touched) && !(carried in touched) && (loft in nearby) && !(ground in nearby) && !(upstairs in nearby), "an effect reaches its own floor in range and the open floors above and below its column")
+	for (var/obj/smoke_thing/thing in list(ground, loft, loft2, steps, upstairs))
+		qdel(thing)
+	qdel(carried)
+	core_hooks_instance = new /datum/core_hooks
 
 	// Markdown.
 	var/datum/markdown/md = new

@@ -50,6 +50,7 @@ the foundations, and your game supplies the content.
 | Region directory: group settings, peer records, doorman sleep states, polling with timeouts | `core/modules/regions/region_directory.dm` | In core |
 | Transfer agent client: journalled effects, save captures, reconciliation after a load, hold | `core/modules/regions/transfer_agent.dm` | In core |
 | Character travel and the gateway: escrowed departures, arrivals waiting for their player, replays, home routing | `core/modules/regions/region_travel.dm` | In core |
+| Places across storeys and z-levels: storey of a thing, above and below, open floors, reach, vertical walks, what an effect touches | `core/datums/places.dm`, [docs/places.md](docs/places.md) | In core |
 | Storeys and the z-level to storey map pipeline | Civ13 `code/modules/multiz`, byond-devtools `storeys` | Moving in |
 | Generic sparse saver (per-level untouched-tile baselines) | New | Being built |
 | Chat translation: players read other players' words in their own language (server side, cached, rate limited) | `core/modules/chat/chat_translate.dm` | In core |

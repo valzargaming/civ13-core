@@ -17,9 +17,36 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/world_id()
 	return "w"
 
-/// The storey A stands on (0 = the ground storey). Games with storeys override it.
+/// The storey A stands on (0 = the ground storey). Games with storeys override it. A is on a turf;
+/// storey_of() (core/datums/places.dm) passes a held or stored thing's outermost holder.
 /datum/core_hooks/proc/storey_of(atom/movable/A)
 	return 0
+
+/// The lowest and highest storey T has, as list(low, high). Storeys below 0 are cellars and holds.
+/datum/core_hooks/proc/storey_range(turf/T)
+	return list(0, 0)
+
+/// TRUE when a floor separates storey from storey + 1 on T (boards, a deck, solid rock).
+/datum/core_hooks/proc/storey_floor_between(turf/T, storey)
+	return FALSE
+
+/// TRUE for something that belongs to the storeys or levels on both of its ends (stairs, ladders,
+/// a trapdoor over stairs), so it is in reach from either.
+/datum/core_hooks/proc/storey_connector(atom/A)
+	return FALSE
+
+/// The z-level stacked above z (same x and y line up), or null. Games with z-level stacks override it.
+/datum/core_hooks/proc/level_above(z)
+	return null
+
+/// The z-level stacked below z, or null.
+/datum/core_hooks/proc/level_below(z)
+	return null
+
+/// TRUE when nothing stops things passing from the top storey of T to the turf above it on the
+/// level above (open space, a hole, a shaft).
+/datum/core_hooks/proc/open_to_level_above(turf/T)
+	return FALSE
 
 /// TRUE while a world load is under way and links should wait for it to finish.
 /datum/core_hooks/proc/load_in_progress()
