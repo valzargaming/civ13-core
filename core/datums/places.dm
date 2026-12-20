@@ -1,0 +1,220 @@
+// Places across storeys and z-levels: where a thing is in three dimensions, what is above and below
+// it, and whether something on one floor can reach or affect something on another.
+//
+// A place is a turf and a storey on it. Storeys stack inside a turf (storey_range(T), with a floor
+// between two of them wherever storey_floor_between() says so); z-levels stack turfs (level_above()
+// and level_below(), open where open_to_level_above() says so). Walking up from the top storey of a
+// turf reaches the lowest storey of the turf above it, and down from the lowest storey the top one
+// of the turf below, so one set of helpers covers storey maps, z-level maps and maps with both.
+//
+// A turf is the ground of every storey on it, so reach and connection checks pass for turfs; the
+// game's building rules decide those. Connectors (stairs, ladders) belong to both their ends.
+// The game answers the storey_* and level_* hooks on /datum/core_hooks. Ported from Civ13's storey
+// connectors (code/modules/multiz/loft_storeys.dm) and generalised to z-levels.
+
+#define PLACES_MAX_STEPS 32 // the most floors a vertical walk crosses
+
+/datum/place
+	var/turf/turf = null
+	var/storey = 0
+
+/datum/place/New(turf/T, storey = 0)
+	..()
+	turf = T
+	src.storey = storey
+
+/// TRUE when other is the same storey of the same turf.
+/datum/place/proc/equals(datum/place/other)
+	return other && other.turf == turf && other.storey == storey
+
+/// TRUE when other is on the same storey of the same z-level (any x and y).
+/datum/place/proc/same_level(datum/place/other)
+	return other && other.turf && turf && other.turf.z == turf.z && other.storey == storey
+
+/// The turf A is on, or A when it is a turf; null when it is nowhere on the map.
+/proc/turf_of(atom/A)
+	while (A && !isturf(A))
+		A = A.loc
+	return A
+
+/// The thing A is held or stored by that stands on a turf (A itself when it does).
+/proc/outermost_holder(atom/A)
+	if (!istype(A, /atom/movable))
+		return A
+	var/atom/movable/M = A
+	while (istype(M.loc, /atom/movable))
+		M = M.loc
+	return M
+
+/// The storey A is on: a held or stored thing is on its holder's storey; a turf is storey 0.
+/proc/storey_of(atom/A)
+	var/atom/movable/M = outermost_holder(A)
+	if (!istype(M) || !isturf(M.loc))
+		return 0
+	return core_hooks().storey_of(M)
+
+/// Where A is, or null when it is nowhere on the map.
+/proc/place_of(atom/A)
+	var/turf/T = turf_of(A)
+	if (!T)
+		return null
+	return new /datum/place(T, isturf(A) ? 0 : storey_of(A))
+
+/// TRUE when A and B are on the same storey of the same z-level.
+/proc/same_storey(atom/A, atom/B)
+	var/turf/TA = turf_of(A)
+	var/turf/TB = turf_of(B)
+	return TA && TB && TA.z == TB.z && storey_of(A) == storey_of(B)
+
+/// The turf stacked above T on the level above, or null.
+/proc/turf_above(turf/T)
+	var/z = T ? core_hooks().level_above(T.z) : null
+	return z ? locate(T.x, T.y, z) : null
+
+/// The turf stacked below T on the level below, or null.
+/proc/turf_below(turf/T)
+	var/z = T ? core_hooks().level_below(T.z) : null
+	return z ? locate(T.x, T.y, z) : null
+
+// ---------------------------------------------------------------------------
+// Storeys within one turf
+
+/// TRUE when nothing separates storey from storey + 1 on T.
+/proc/storey_open_above(turf/T, storey = 0)
+	return T && !core_hooks().storey_floor_between(T, storey)
+
+/// TRUE when nothing separates storey from storey - 1 on T.
+/proc/storey_open_below(turf/T, storey = 0)
+	return storey_open_above(T, storey - 1)
+
+/// TRUE when every floor between storeys low and high is open on T.
+/proc/storey_column_open(turf/T, low, high)
+	for (var/s = low; s < high; s++)
+		if (!storey_open_above(T, s))
+			return FALSE
+	return TRUE
+
+// ---------------------------------------------------------------------------
+// Walking up and down through storeys and levels
+
+/// The place directly above storey on T: the next storey up, or the lowest storey of the turf above
+/// once T has none higher. Null at the top of the world. Ignores floors; see place_open_above().
+/proc/place_above(turf/T, storey = 0)
+	if (!T)
+		return null
+	var/list/range = core_hooks().storey_range(T)
+	if (storey < range[2])
+		return new /datum/place(T, storey + 1)
+	var/turf/up = turf_above(T)
+	if (!up)
+		return null
+	return new /datum/place(up, core_hooks().storey_range(up)[1])
+
+/// The place directly below storey on T, or null at the bottom of the world.
+/proc/place_below(turf/T, storey = 0)
+	if (!T)
+		return null
+	var/list/range = core_hooks().storey_range(T)
+	if (storey > range[1])
+		return new /datum/place(T, storey - 1)
+	var/turf/down = turf_below(T)
+	if (!down)
+		return null
+	return new /datum/place(down, core_hooks().storey_range(down)[2])
+
+/// TRUE when things can pass from storey on T to the place above it.
+/proc/place_open_above(turf/T, storey = 0)
+	if (!T)
+		return FALSE
+	var/list/range = core_hooks().storey_range(T)
+	if (storey < range[2])
+		return storey_open_above(T, storey)
+	return turf_above(T) && core_hooks().open_to_level_above(T)
+
+/// TRUE when things can pass from storey on T to the place below it.
+/proc/place_open_below(turf/T, storey = 0)
+	var/datum/place/P = place_below(T, storey)
+	return P && place_open_above(P.turf, P.storey)
+
+/// The open places above (steps > 0) or below (steps < 0) storey on T, nearest first, stopping at
+/// the first floor. For things that rise or fall: smoke, a blast, a dropped stone, a climber's view.
+/proc/vertical_path(turf/T, storey, steps)
+	. = list()
+	var/up = steps > 0
+	steps = min(abs(steps), PLACES_MAX_STEPS)
+	for (var/i in 1 to steps)
+		if (!(up ? place_open_above(T, storey) : place_open_below(T, storey)))
+			break
+		var/datum/place/next = up ? place_above(T, storey) : place_below(T, storey)
+		if (!next)
+			break
+		. += next
+		T = next.turf
+		storey = next.storey
+
+// ---------------------------------------------------------------------------
+// Reach and effects between floors
+
+/// TRUE when A and B are on different floors (storeys or z-levels) and neither belongs to both, so
+/// neither can reach the other. Turfs are the ground of every storey.
+/proc/storey_out_of_reach(atom/A, atom/B)
+	if (A == B || !istype(A, /atom) || !istype(B, /atom) || isturf(A) || isturf(B) || isarea(A) || isarea(B))
+		return FALSE
+	if (core_hooks().storey_connector(A) || core_hooks().storey_connector(B))
+		return FALSE
+	return !same_storey(A, B)
+
+/// TRUE when A can reach B: within one tile on the same z-level and on a floor it can reach.
+/proc/in_reach(atom/A, atom/B)
+	var/turf/TA = turf_of(A)
+	var/turf/TB = turf_of(B)
+	if (!TA || !TB || TA.z != TB.z || get_dist(TA, TB) > 1)
+		return FALSE
+	return !storey_out_of_reach(A, B)
+
+/// TRUE when A and B are connected like neighbouring floors: the same floor, either is a connector,
+/// or every floor between them is open where A or B stands (across storeys and stacked z-levels).
+/// Distance is left to the caller.
+/proc/places_connected(atom/A, atom/B)
+	if (A == B || !istype(A, /atom) || !istype(B, /atom) || isarea(A) || isarea(B) || isturf(A) || isturf(B))
+		return TRUE
+	if (core_hooks().storey_connector(A) || core_hooks().storey_connector(B))
+		return TRUE
+	var/datum/place/PA = place_of(A)
+	var/datum/place/PB = place_of(B)
+	if (!PA || !PB)
+		return FALSE
+	if (PA.same_level(PB))
+		return TRUE
+	return column_reaches(PA, PB) || column_reaches(PB, PA)
+
+/// TRUE when a floor stands between A and B with no connector: the inverse of places_connected().
+/proc/places_blocked(atom/A, atom/B)
+	return !places_connected(A, B)
+
+/// TRUE when an open column at origin's x and y reaches target's floor.
+/proc/column_reaches(datum/place/origin, datum/place/target)
+	for (var/direction in list(PLACES_MAX_STEPS, -PLACES_MAX_STEPS))
+		for (var/datum/place/P in vertical_path(origin.turf, origin.storey, direction))
+			if (P.same_level(target))
+				return TRUE
+	return FALSE
+
+/// Movables within range tiles of center on its own floor, plus those on the floors within
+/// vertical steps above and below that are open to it at center's column: what an effect there
+/// (a blast, a shout, a gas) can touch. Held and stored things count where their holder is.
+/proc/places_in_range(atom/center, range, vertical = 0)
+	. = list()
+	var/datum/place/origin = place_of(center)
+	if (!origin)
+		return
+	var/list/floors = list(origin)
+	if (vertical)
+		floors += vertical_path(origin.turf, origin.storey, vertical)
+		floors += vertical_path(origin.turf, origin.storey, -vertical)
+	for (var/datum/place/P in floors)
+		for (var/atom/movable/M in range(range, P.turf))
+			if (isturf(M.loc) && storey_of(M) == P.storey)
+				. += M
+
+#undef PLACES_MAX_STEPS
