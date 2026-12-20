@@ -59,4 +59,43 @@ thing.AddComponent(/datum/component/burning, 40)
 
 - Components are filed under their `dupe_key`, which is their own type unless set. `GetComponent` is one lookup and never walks parent types; give related components the same `dupe_key` when one should stand in for another.
 - `AddComponent` takes plain arguments, with no wrapper list.
-- There are no elements or signal sources yet. They will be added when a game needs them.
+- There are no signal sources yet. They will be added when a game needs them.
+
+## Elements
+
+An element is one shared datum that gives the same behaviour to many targets. Use one when the behaviour keeps no
+state per target; a component costs one datum per target.
+
+```dm
+/datum/element/slippery
+	bespoke = TRUE
+
+/datum/element/slippery/Attach(datum/target, strength)
+	. = ..()
+	RegisterSignal(target, COMSIG_MOVABLE_CROSSED, PROC_REF(on_crossed)) // a signal the game defines
+
+thing.AddElement(/datum/element/slippery, 4)
+thing.RemoveElement(/datum/element/slippery, 4)
+```
+
+- A plain element has one instance and ignores later arguments. A `bespoke` element has one instance per set of
+  arguments, so its arguments are part of its key.
+- `Attach()` returns `ELEMENT_INCOMPATIBLE` to refuse a target; `AddElement` then returns null.
+- A destroyed target is detached on its own (the base `Attach()` listens for `COMSIG_QDELETING`, so call `..()`).
+
+## Traits
+
+A trait is a named flag on any datum, given by one or more sources. It stays while any source still gives it.
+
+```dm
+ADD_TRAIT(mob, "magnetic", "belt")
+ADD_TRAIT(mob, "magnetic", REF(boots))
+HAS_TRAIT(mob, "magnetic")                 // TRUE
+REMOVE_TRAIT(mob, "magnetic", "belt")      // still magnetic from the boots
+REMOVE_TRAITS_FROM(mob, REF(boots))        // gone
+```
+
+- A source is a text or a datum's `REF()`; `trait_sources(trait)` lists them.
+- `COMSIG_TRAIT_GAINED(trait)` is sent when the first source gives a trait and `COMSIG_TRAIT_LOST(trait)` when the
+  last one takes it away, so listeners never see the same change twice.
+- Trait names belong to games. The core defines none.

@@ -47,6 +47,7 @@ the foundations, and your game supplies the content.
 | Repositories and cache backends | `core/datums/repository.dm` | In core |
 | Subsystem scheduler, callbacks and timers (see [docs/scheduler.md](docs/scheduler.md)) | `core/controllers/scheduler.dm`, `core/controllers/subsystems/timer.dm`, `core/datums/callback.dm` | In core |
 | Signals and components (see [docs/components.md](docs/components.md)) | `core/datums/signals.dm`, `core/datums/components.dm` | In core |
+| Traits with sources and elements (shared behaviour datums), see [docs/components.md](docs/components.md) | `core/datums/traits.dm`, `core/datums/elements.dm` | In core |
 | Region directory: group settings, peer records, doorman sleep states, polling with timeouts | `core/modules/regions/region_directory.dm` | In core |
 | Transfer agent client: journalled effects, save captures, reconciliation after a load, hold | `core/modules/regions/transfer_agent.dm` | In core |
 | Character travel and the gateway: escrowed departures, arrivals waiting for their player, replays, home routing | `core/modules/regions/region_travel.dm` | In core |
