@@ -561,6 +561,19 @@ var/global/smoke_failed = FALSE
 		smoke_agent(api, "bot", "wrongwrongwrongwrongwrongwrong00", "status", null, "10.0.0.9:1")
 	smoke_check(smoke_agent(api, "bot", good, "status", null, "10.0.0.9:1")["error"] == "locked_out" && smoke_agent(api, "bot", good, "status")["ok"], "five failed logins lock that address out and no other")
 
+	// Markdown.
+	var/datum/markdown/md = new
+	smoke_check(md.render("**bold** and *it* `a<b`") == "<p><b>bold</b> and <i>it</i> <code>a&lt;b</code></p>", "Markdown makes bold, italic and inline code, escaping inside code")
+	var/md_html = md.render("<script>alert(1)</script>\nuse crude_twine here")
+	smoke_check(!findtext(md_html, "<script") && findtext(md_html, "&lt;script&gt;") && findtext(md_html, "crude_twine"), "Markdown escapes raw HTML and keeps underscores inside names")
+	md_html = md.render("# Title\n- one\n2. two\n```\n<b>x</b>\n```")
+	smoke_check(findtext(md_html, "<h1>Title</h1>") && findtext(md_html, "&bull; one") && findtext(md_html, "2. two") && findtext(md_html, "<pre>&lt;b&gt;x&lt;/b&gt;\n</pre>"), "Markdown makes headings, list lines and escaped code blocks")
+	smoke_check(md.render("\[wiki](https://example.org/a)") == "<p><a href=\"https://example.org/a\">wiki</a></p>" && !findtext(md.render("\[x](javascript:alert(1))"), "<a"), "Markdown makes web links and leaves other schemes as text")
+	md.link_prefixes = list("https://civ13.github.io/")
+	smoke_check(!findtext(md.render("\[wiki](https://example.org/a)"), "<a") && findtext(md.render("\[wiki](https://civ13.github.io/wiki)"), "<a href"), "link prefixes keep links to the game's own sites")
+	md.max_length = 10
+	smoke_check(isnull(md.render("much too long for this")) && player_help().answer_markup("a & b", "plain-v1") == "<pre>a &amp; b</pre>" && findtext(player_help().answer_markup("**hi**"), "<b>hi</b>"), "over-long text is refused and help answers become safe HTML by format")
+
 	// Ask for Help.
 	var/datum/player_help/smoke/help = new
 	smoke_check(help.configure("help_spool") && help.root == "help_spool/", "Ask for Help turns on with a spool folder")

@@ -15,7 +15,8 @@
 // flight.
 //
 // Game-neutral: the game supplies the question's context (what the character carries, where it
-// is) and shows answers and refusals through hooks.
+// is) and shows answers and refusals through hooks. answer_markup() turns an answer into safe HTML
+// for the game's own window.
 // Ported from Civ13's Ask for Help (code/game/mob/player_help.dm).
 
 #define PLAYER_HELP_SLOTS 8
@@ -227,6 +228,17 @@ var/global/datum/player_help/player_help_instance = null
 	if (response["render_protocol"] != 1)
 		return null
 	return (response["answer_format"] in list("plain-v1", "markdown-basic-v1")) ? response["answer_format"] : null
+
+/// An answer as safe HTML for the game's window: plain answers are escaped whole, Markdown goes
+/// through markdown_to_html() (core/datums/markdown.dm). The only place model output becomes HTML.
+/datum/player_help/proc/answer_markup(answer, answer_format = "markdown-basic-v1")
+	if (!istext(answer) || length(answer) > 4000)
+		return "<p>The helper's answer could not be shown.</p>"
+	if (answer_format == "plain-v1")
+		return "<pre>[html_encode(answer)]</pre>"
+	if (answer_format == "markdown-basic-v1")
+		return markdown_to_html(answer)
+	return null
 
 /// Collects answers and timeouts for every question in flight.
 /datum/player_help/proc/poll()
