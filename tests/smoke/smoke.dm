@@ -234,6 +234,19 @@ var/global/list/smoke_timer_hits = null
 		input["args"] = json_encode(args)
 	return json_decode(api.handle(input, addr))
 
+/datum/player_help/smoke
+	var/list/answers = null
+	var/list/refusals = null
+
+/datum/player_help/smoke/context_for(asker)
+	return list("where" = "smoke room")
+
+/datum/player_help/smoke/answered(asker, question, answer, answer_format, followed_up)
+	LAZYADD(answers, list(list(asker, question, answer, answer_format, followed_up)))
+
+/datum/player_help/smoke/refused(asker, notice, question)
+	LAZYADD(refusals, list(list(asker, notice, question)))
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -432,6 +445,29 @@ var/global/smoke_failed = FALSE
 	for (var/attempt in 1 to 5)
 		smoke_agent(api, "bot", "wrongwrongwrongwrongwrongwrong00", "status", null, "10.0.0.9:1")
 	smoke_check(smoke_agent(api, "bot", good, "status", null, "10.0.0.9:1")["error"] == "locked_out" && smoke_agent(api, "bot", good, "status")["ok"], "five failed logins lock that address out and no other")
+
+	// Ask for Help.
+	var/datum/player_help/smoke/help = new
+	smoke_check(help.configure("help_spool") && help.root == "help_spool/", "Ask for Help turns on with a spool folder")
+	smoke_check(findtext(help.ask("alice", "Alice", "How do I eat?"), "unavailable"), "without a beating bridge, questions are refused")
+	text2file(json_encode(list("enabled" = TRUE, "sequence" = "1", "conversation_protocol" = 1)), "help_spool/health.json")
+	smoke_check(!help.available(), "a first heartbeat alone does not prove the bridge is alive")
+	fdel("help_spool/health.json")
+	text2file(json_encode(list("enabled" = TRUE, "sequence" = "2", "conversation_protocol" = 1)), "help_spool/health.json")
+	smoke_check(help.available() && isnull(help.account_key("Guest-123")) && length(help.account_key("Alice")) == 32, "a changing heartbeat means the bridge is up; guests have no account")
+	smoke_check(findtext(help.ask("guest", "Guest-123", "hi"), "Sign in") && findtext(help.ask("alice", "Alice", ""), "1 through 500"), "guests and empty questions are refused")
+	smoke_check(help.ask("alice", "Alice", "How do I eat?", list(list("question" = "hi", "answer" = "hello"))) == TRUE && fexists("help_spool/1.ready"), "a question is written to a free slot")
+	var/list/sent = json_decode(file2text("help_spool/1.request.json"))
+	smoke_check(sent["account"] == help.account_key("Alice") && sent["game_context"]["where"] == "smoke room" && sent["conversation"]["turns"].len == 1 && !findtext(file2text("help_spool/1.request.json"), "alice"), "the request carries a hashed account, the game's context and the conversation")
+	smoke_check(findtext(help.ask("alice", "Alice", "And drink?"), "still pending"), "one question at a time per account")
+	text2file(json_encode(list("id" = sent["id"], "status" = "ok", "answer" = "Use your mouth.", "render_protocol" = 1, "answer_format" = "plain-v1", "conversation_protocol" = 1)), "help_spool/1.response.json")
+	help.poll()
+	smoke_check(help.answers && help.answers[1][1] == "alice" && help.answers[1][3] == "Use your mouth." && help.answers[1][4] == "plain-v1" && help.answers[1][5] && !fexists("help_spool/1.ready"), "an answer reaches the asker and the slot is cleared")
+	smoke_check(findtext(help.ask("alice", "Alice", "And drink?"), "faster"), "an account that just asked waits out its cooldown")
+	smoke_check(help.ask("bob", "Bob", "Where am I?") == TRUE, "another account can ask")
+	help.pending["1"]["deadline"] = world.time - 1
+	help.poll()
+	smoke_check(help.refusals && help.refusals[help.refusals.len][1] == "bob" && findtext(help.refusals[help.refusals.len][2], "too long"), "a question with no answer in time is refused")
 
 	// Chat translation.
 	var/datum/chat_translator/smoke/tr = new
