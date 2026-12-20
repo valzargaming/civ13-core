@@ -28,6 +28,7 @@ These are hooks on `/datum/core_hooks`. The defaults describe a flat world with 
 | `vertical_path(T, s, steps)` | The open places above (steps > 0) or below (steps < 0), nearest first, up to the first floor: for smoke, blasts, falling and views |
 | `storey_out_of_reach(A, B)`, `in_reach(A, B)` | Reach. Another floor blocks it unless a connector bridges the two |
 | `places_connected(A, B)`, `places_blocked(A, B)` | Whether every floor between A and B is open where A or B stands |
+| `storey_locate(type, T, who)`, `storey_locate_at(type, T, s)`, `storey_contents(T, who)`, `storey_contents_at(T, s)`, `turf_has_storeys(T)` | Tile lookups on one storey, instead of `locate(type) in T` and `for (var/x in T)`, which see every storey. A turf with only the ground storey is looked up as it is. See [storey-lookups.md](storey-lookups.md) |
 | `places_in_range(center, range, vertical)` | The movables an effect at `center` touches: its own floor within `range`, plus the floors within `vertical` steps that are open at center's column |
 
 A turf counts as the ground of every storey on it, so reach and connection checks pass when one side is a turf, and the game's building rules decide those cases.

@@ -66,6 +66,44 @@
 	var/turf/TB = turf_of(B)
 	return TA && TB && TA.z == TB.z && storey_of(A) == storey_of(B)
 
+// Tile lookups on one storey. locate() and for-in over a turf see every storey on it, so a bed in
+// the loft above or a body in the cellar below would answer for the tile beside someone. These ask
+// about one storey; tools/storeys/check_storey_lookups.py flags lookups that don't. A turf whose
+// storey_range() is only the ground storey costs the same as the plain lookup.
+
+/// TRUE when T has more than the ground storey.
+/proc/turf_has_storeys(turf/T)
+	var/list/range = T ? core_hooks().storey_range(T) : null
+	return length(range) == 2 && (range[1] || range[2])
+
+/// The first thing of type on T on who's storey (storey_of(who)), or null.
+/proc/storey_locate(type, turf/T, atom/who)
+	return storey_locate_at(type, T, storey_of(who))
+
+/// The first thing of type on T on storey (0: the ground storey), or null.
+/proc/storey_locate_at(type, turf/T, storey = 0)
+	if (!isturf(T))
+		return T ? locate(type) in T : null
+	if (!turf_has_storeys(T))
+		return locate(type) in T
+	for (var/atom/movable/A in T)
+		if (istype(A, type) && !QDELETED(A) && core_hooks().storey_of(A) == storey)
+			return A
+	return null
+
+/// What stands on T on who's storey, for a for-in loop over a tile (T itself when T has one storey).
+/proc/storey_contents(turf/T, atom/who)
+	return storey_contents_at(T, storey_of(who))
+
+/// What stands on T on storey (0: the ground storey); T itself when T has one storey.
+/proc/storey_contents_at(turf/T, storey = 0)
+	if (!isturf(T) || !turf_has_storeys(T))
+		return T
+	. = list()
+	for (var/atom/movable/A in T)
+		if (core_hooks().storey_of(A) == storey)
+			. += A
+
 /// The turf stacked above T on the level above, or null.
 /proc/turf_above(turf/T)
 	var/z = T ? core_hooks().level_above(T.z) : null

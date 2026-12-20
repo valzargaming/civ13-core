@@ -955,6 +955,12 @@ var/global/smoke_failed = FALSE
 	smoke_check(storey_out_of_reach(ground, loft) && in_reach(loft, loft2) && !in_reach(ground, loft2) && in_reach(steps, loft2) && !storey_out_of_reach(col_a, loft), "reach stops at another floor except through connectors, and turfs belong to every storey")
 	smoke_check(!storey_open_above(col_a, 0) && storey_open_above(col_b, 0) && storey_column_open(col_b, -1, 1) && !storey_column_open(col_a, -1, 1), "a floor between storeys closes the column there and nowhere else")
 	smoke_check(!places_connected(ground, loft) && places_connected(ground, loft2), "floors connect where either thing's column is open")
+	var/list/on_loft = list()
+	for (var/obj/smoke_thing/S in storey_contents(col_a, loft))
+		on_loft += S
+	smoke_check(storey_locate(/obj/smoke_thing, col_a, loft) == loft && storey_locate(/obj/smoke_thing, col_a, ground) == ground && on_loft.len == 1 && on_loft[1] == loft, "tile lookups see only the asker's storey")
+	var/turf/flat = locate(2, 2, 2)
+	smoke_check(storey_contents(flat, loft) == flat && isnull(storey_locate_at(/obj/smoke_thing, flat, 1)), "a turf with one storey is looked up as it is")
 	var/datum/place/up = place_above(col_b, 1)
 	smoke_check(up && up.turf == locate(3, 2, 2) && up.storey == 0 && turf_below(up.turf) == col_b && !place_open_above(col_b, 1), "above the top storey is the lowest storey of the level above, closed without a hole")
 	smoke_holes += "3,2"

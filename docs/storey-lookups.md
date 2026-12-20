@@ -1,0 +1,48 @@
+# Storey lookups
+
+A turf on a storey map holds several floors. `locate(/obj/bed) in T` and `for (var/mob/M in T)` see what stands
+on every storey of T, so a bed in the loft above, or a body in the cellar below, answers for the tile beside
+someone. Most storey bugs come from this: items made on the ground under an upper floor, bodies on another storey
+acting as walls, water or fire passing through floors.
+
+## Helpers (core/datums/places.dm)
+
+| Instead of | Use |
+| --- | --- |
+| `locate(type) in T` | `storey_locate(type, T, who)`: the first thing of type on who's storey of T |
+| `for (var/x in T)` | `for (var/x in storey_contents(T, who))` |
+| a known storey number | `storey_locate_at(type, T, storey)`, `storey_contents_at(T, storey)` |
+
+`who` is whoever is asking (usually `src`; a held item counts as being on its holder's storey). A turf with only
+the ground storey (`storey_range()` of `list(0, 0)`) is looked up as it is, so maps without storeys pay nothing.
+
+A lookup that must see every storey (an explosion that breaks every floor, clearing a tile, map generation) says so
+with `// any storey` on its line.
+
+## The check (tools/storeys/check_storey_lookups.py)
+
+    python3 tools/storeys/check_storey_lookups.py scan  --dme game.dme [--config storeys.json]
+    python3 tools/storeys/check_storey_lookups.py check --dme game.dme --baseline storey-baseline.json [--allowed-baseline base.json] [--json]
+    python3 tools/storeys/check_storey_lookups.py baseline --dme game.dme --baseline storey-baseline.json
+    python3 tools/storeys/check_storey_lookups.py fix   --dme game.dme --baseline storey-baseline.json (--new | --prefix code/x | --file code/x.dm)
+
+It flags `locate(type) in X` and `for (var/... in X)` when X is a tile: `get_turf()`, `get_step()` and their kin,
+`locate(x, y, z)`, a typed turf variable or field, or `loc` in a proc of a type that stands on a tile
+(`loc_is_tile`). `check` fails on lookups the baseline doesn't list, and on baseline entries that are gone, so the
+baseline only shrinks. Entries are counted per file, proc and line text, so moving a line doesn't change them.
+
+`fix` rewrites flagged lookups in procs of a type that has a storey of its own (`who_roots`) to ask about src's
+storey. A lookup in a global proc, a turf or a plain datum is listed for a person, who picks whose storey it means.
+
+The config is JSON. Every key is optional:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `locate`, `contents` | `storey_locate`, `storey_contents` | The game's helper names, if it has its own |
+| `who_roots` | `/obj`, `/mob`, `/atom/movable` | Procs of these types are fixed with src as the asker |
+| `loc_is_tile` | `/mob`, `/obj/structure`, `/obj/machinery` | Types whose `loc` is a tile |
+| `skip_prefixes` | none | Files the check ignores (the game's own storey helpers) |
+
+Game CI runs it like the raw reference check: the base branch's tool and baseline decide, a fix commit is pushed to
+same-repository branches when it compiles, and anything else becomes a review (`tools/refs/ci_review.py report
+--kind storeys`). Tests: `tools/storeys/test_check_storey_lookups.py`.
