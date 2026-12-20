@@ -16,6 +16,7 @@
 #include "core\datums\lazy_ref.dm"
 #include "core\datums\repository.dm"
 #include "core\modules\agent\agent_api.dm"
+#include "core\modules\agent\agent_jobs.dm"
 #include "core\modules\chat\chat_translate.dm"
 #include "core\modules\discord\discord_bridge.dm"
 #include "core\modules\discord\discord_link.dm"

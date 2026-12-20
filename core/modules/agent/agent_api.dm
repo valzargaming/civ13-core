@@ -15,7 +15,8 @@
 // answer is JSON: {"ok": true, "action", "result"} or {"ok": false, "error", "detail"}.
 //
 // Actions are /datum/agent_action subtypes with a name, a scope and perform(); a game adds its own by
-// subtyping. The core has discover, status, get_vars and set_var.
+// subtyping. The core has discover, status, get_vars and set_var, and call_proc and job
+// (agent_jobs.dm).
 // Ported from Civ13's agent control (code/modules/agent_control/agent_control.dm).
 
 #define AGENT_API_MAX_RESPONSE 60000
@@ -128,7 +129,7 @@ var/global/datum/agent_api/agent_api_instance = null
 // Settings
 
 /datum/agent_api/proc/scopes()
-	return list("*", "observe", "vars_read", "vars_write") + extra_scopes()
+	return list("*", "observe", "vars_read", "vars_write", "call_proc") + extra_scopes()
 
 /// Reads the settings text. Invalid lines are skipped and reported by line number, never by content.
 /datum/agent_api/proc/configure(text)

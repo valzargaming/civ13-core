@@ -18,6 +18,17 @@
 	src.id = id
 	src.colour = colour
 
+/datum/smoke_entry/proc/paint(new_colour)
+	colour = new_colour
+	return "painted [new_colour]"
+
+/proc/smoke_slow(x)
+	sleep(2)
+	return x * 2
+
+/proc/smoke_boom()
+	CRASH("boom")
+
 /datum/repository/smoke
 	var/loads = 0
 
@@ -521,7 +532,7 @@ var/global/smoke_failed = FALSE
 	var/good = "abcdefghijklmnopqrstuvwxyz012345"
 	var/viewer = "zyxwvutsrqponmlkjihgfedcba543210"
 	smoke_check(!api.configure("") && smoke_agent(api, "bot", good, "status")["error"] == "disabled", "an agent API without agents refuses everything")
-	smoke_check(api.configure("# agents\nagent bot [good] observe,vars_read,vars_write,bogus\nagent viewer [viewer] observe\nagent bad short observe\nallow_address 10.0.0.9\nmystery line") && api.agents.len == 2 && !("bogus" in api.agents["bot"].scopes), "valid agents and scopes are read; invalid lines are skipped")
+	smoke_check(api.configure("# agents\nagent bot [good] observe,vars_read,vars_write,call_proc,bogus\nagent viewer [viewer] observe\nagent bad short observe\nallow_address 10.0.0.9\nmystery line") && api.agents.len == 2 && !("bogus" in api.agents["bot"].scopes), "valid agents and scopes are read; invalid lines are skipped")
 	smoke_check(smoke_agent(api, "bot", good, "status", null, "192.0.2.1:1")["error"] == "address_not_allowed", "a request from an address not allowed is refused")
 	var/list/discovered = smoke_agent(api, "bot", good, "discover")
 	smoke_check(discovered["ok"] && discovered["request_id"] == "r1" && discovered["result"]["actions"]["set_var"]["allowed"] && discovered["result"]["actions"]["smoke_echo"], "discover lists core and game actions")
@@ -536,6 +547,16 @@ var/global/smoke_failed = FALSE
 	var/obj/smoke_item/marked = new(locate(2, 3, 1))
 	var/datum/lazy_ref/mark = lazy_ref(marked)
 	smoke_check(smoke_agent(api, "bot", good, "get_vars", list("target" = "id:[mark.target_id]", "names" = list("x")))["result"]["vars"]["x"] == 2, "a target can be named by its persistent id")
+	var/list/called = smoke_agent(api, "bot", good, "call_proc", list("proc" = "smoke_add", "arguments" = list(2, 3)))
+	smoke_check(called["ok"] && called["result"]["done"] && called["result"]["result"] == 5, "call_proc runs a global proc and answers at once when it does not sleep")
+	called = smoke_agent(api, "bot", good, "call_proc", list("target" = REF(subject), "proc" = "paint", "arguments" = list(list("text" = "red"))))
+	smoke_check(called["result"]["result"] == "painted red" && subject.colour == "red", "call_proc runs a proc on a target with decoded arguments")
+	called = smoke_agent(api, "bot", good, "call_proc", list("proc" = "smoke_boom"))
+	smoke_check(called["result"]["done"] && findtext(called["result"]["error"], "boom"), "a proc that fails reports its error instead of breaking the reply")
+	smoke_check(smoke_agent(api, "bot", good, "call_proc", list("proc" = "no_such_proc"))["error"] == "missing_proc" && smoke_agent(api, "bot", good, "call_proc", list("target" = REF(api), "proc" = "configure"))["error"] == "forbidden" && smoke_agent(api, "viewer", viewer, "call_proc", list("proc" = "smoke_add"))["error"] == "forbidden", "call_proc refuses missing procs, the API's own state and agents without the scope")
+	var/list/slow_job = smoke_agent(api, "bot", good, "call_proc", list("proc" = "smoke_slow", "arguments" = list(21)))
+	var/slow_id = slow_job["result"]["job"]
+	smoke_check(slow_job["ok"] && !slow_job["result"]["done"] && slow_id && smoke_agent(api, "viewer", viewer, "job", list("job" = slow_id))["error"] == "not_found", "a sleeping call answers with a job id only its agent can follow")
 	for (var/attempt in 1 to 5)
 		smoke_agent(api, "bot", "wrongwrongwrongwrongwrongwrong00", "status", null, "10.0.0.9:1")
 	smoke_check(smoke_agent(api, "bot", good, "status", null, "10.0.0.9:1")["error"] == "locked_out" && smoke_agent(api, "bot", good, "status")["ok"], "five failed logins lock that address out and no other")
@@ -737,3 +758,5 @@ var/global/smoke_failed = FALSE
 	sched.stop()
 	life_reply = smoke_life("status", null)
 	smoke_check(life_reply["error"] == "save_failed" && !life_reply["busy"] && life.stopped == op1 && life.saved == 2 && isnull(countdown.remaining()), "a failed save leaves the world running and tells the host")
+	slow_job = smoke_agent(api, "bot", good, "job", list("job" = slow_id))
+	smoke_check(slow_job["ok"] && slow_job["result"]["done"] && slow_job["result"]["result"] == 42, "a job reports its result once the call finishes")

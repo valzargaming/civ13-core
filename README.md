@@ -54,7 +54,8 @@ the foundations, and your game supplies the content.
 | Generic sparse saver (per-level untouched-tile baselines) | New | Being built |
 | Chat translation: players read other players' words in their own language (server side, cached, rate limited) | `core/modules/chat/chat_translate.dm` | In core |
 | Agent API: authenticated world/Topic control for LLM players, staff tools and bots (scopes, lockout, rate limit, audit; game actions by subtype) | `core/modules/agent/agent_api.dm` | In core |
-| Agent characters, jobs, proc and verb calls | Civ13 `code/modules/agent_control` | Moving in |
+| Agent jobs: proc calls that answer at once or run as a job the agent follows | `core/modules/agent/agent_jobs.dm` | In core |
+| Agent characters and admin verb calls | Each game's own bodies and staff ranks, built as `/datum/agent_action` subtypes (Civ13 `code/modules/agent_control`) | Stays in games |
 | Ask for Help: questions to a helper bridge through a spool folder, hashed accounts, per-account and global limits, conversation turns | `core/modules/help/player_help.dm` | In core |
 | Ask for Help window and Markdown answers | Civ13 Player Help | Moving in |
 | Discord account links: in-game codes checked with the bot over https or loopback, link list | `core/modules/discord/discord_link.dm` | In core |
