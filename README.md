@@ -62,7 +62,7 @@ the foundations, and your game supplies the content.
 | Discord Social SDK: chat, voice, friends and joins through Discord (world side) | Discord Social SDK thread | Being built |
 | MFD frame (pop-out instrument windows) | Civ13 `code/modules/mfd` | Moving in |
 | world/Topic routing: launcher status and ping, region directory, agent API, flood guard, game handlers by subtype | `core/modules/host/world_topic.dm` | In core |
-| Launcher update and restart hooks (host scripts, graceful restarts) | Civ13 + byond-server-manager | Moving in |
+| Launcher update and restart hooks: host lifecycle control (status, planned notices, save and stop, game actions by subtype) and planned stop countdowns | `core/modules/host/host_lifecycle.dm`, `host_countdown.dm`, [docs/host.md](docs/host.md) | In core |
 
 ## Using it
 
