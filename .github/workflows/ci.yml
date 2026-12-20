@@ -38,6 +38,9 @@ jobs:
       - name: Storey map tool tests
         run: python3 tools/storeys/test_build_storeys.py
 
+      - name: Raw reference tool tests
+        run: python3 tools/refs/test_check_refs.py
+
   windows:
     name: Compile and boot (Windows)
     runs-on: windows-2022
