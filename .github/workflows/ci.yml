@@ -35,6 +35,8 @@ jobs:
         run: |
           source "$BYOND_BIN/byondsetup"
           python3 tools/ci/smoke.py --byond-bin "$BYOND_BIN"
+      - name: Storey map tool tests
+        run: python3 tools/storeys/test_build_storeys.py
 
   windows:
     name: Compile and boot (Windows)

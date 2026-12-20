@@ -51,7 +51,8 @@ the foundations, and your game supplies the content.
 | Transfer agent client: journalled effects, save captures, reconciliation after a load, hold | `core/modules/regions/transfer_agent.dm` | In core |
 | Character travel and the gateway: escrowed departures, arrivals waiting for their player, replays, home routing | `core/modules/regions/region_travel.dm` | In core |
 | Places across storeys and z-levels: storey of a thing, above and below, open floors, reach, vertical walks, what an effect touches | `core/datums/places.dm`, [docs/places.md](docs/places.md) | In core |
-| Storeys and the z-level to storey map pipeline | Civ13 `code/modules/multiz`, byond-devtools `storeys` | Moving in |
+| Z-level to storey map build step: games declare maps and profiles in `storeys.json`, one command for CI, PCs and host updates | `tools/storeys/build_storeys.py`, [docs/storey-maps.md](docs/storey-maps.md) | In core |
+| Storey pieces and storey gameplay (lofts, decks, rock storeys) | Each game's own types (Civ13 `code/modules/multiz`, PS13 `dwarfs/code/modules/storeys`), on the core's place helpers | Stays in games |
 | Generic sparse saver (per-level untouched-tile baselines) | New | Being built |
 | Chat translation: players read other players' words in their own language (server side, cached, rate limited) | `core/modules/chat/chat_translate.dm` | In core |
 | Agent API: authenticated world/Topic control for LLM players, staff tools and bots (scopes, lockout, rate limit, audit; game actions by subtype) | `core/modules/agent/agent_api.dm` | In core |
