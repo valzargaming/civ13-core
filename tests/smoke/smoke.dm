@@ -192,6 +192,34 @@ var/global/list/smoke_timer_hits = null
 /proc/smoke_add(a, b)
 	return a + b
 
+/datum/smoke_reader
+	var/list/choice = list("auto", "es", "all")
+
+/datum/chat_translator/smoke
+	var/posts = 0
+	var/fail = FALSE
+	var/list/answers = null
+	var/list/saved = null
+
+/datum/chat_translator/smoke/reader_choice(datum/smoke_reader/C)
+	return C.choice.Copy()
+
+/datum/chat_translator/smoke/save_choice(datum/smoke_reader/C, mode, lang, scope)
+	saved = list(mode, lang, scope)
+	C.choice = saved.Copy()
+
+/datum/chat_translator/smoke/deliver(C, id, source, translation)
+	LAZYADD(answers, list(list(id, source, translation)))
+
+/datum/chat_translator/smoke/post(body)
+	posts++
+	if (fail)
+		return null
+	var/list/asked = json_decode(body)
+	if (asked["text"] == "hola amigos")
+		return json_encode(list("source" = "es", "translation" = "hello friends"))
+	return json_encode(list("source" = asked["target"], "translation" = asked["text"]))
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -366,6 +394,30 @@ var/global/smoke_failed = FALSE
 	V.replay(list("kind" = "return", "payloads" = list(json_encode(list("owner" = "back", "name" = "Cal")))))
 	smoke_check(V.waiting["back"] && V.waiting["back"].name == "Cal", "a replayed return builds the body again")
 	smoke_check(V.destination("someone")["home"] == "south" && V.player_link(null, "south") == "byond://play.example.org:2005", "the gateway finds a character's home region and its link")
+
+	// Chat translation.
+	var/datum/chat_translator/smoke/tr = new
+	var/datum/smoke_reader/reader = new
+	smoke_check(chat_translate_mark("hi", TRUE) == "<span class='chat-tr'>hi</span>" && findtext(chat_translate_mark("hi", FALSE), "chat-notr"), "player words are marked for translation unless the reader did not understand them")
+	tr.handle_topic(reader, list("chat_translate" = "1", "lang" = "en", "text" = "hola amigos"))
+	smoke_check(!tr.enabled() && tr.answers.len == 1 && tr.answers[1][3] == "" && !tr.posts, "a world without a translator answers every request with no translation")
+	smoke_check(tr.configure("http://127.0.0.1:5000/") && tr.url == "http://127.0.0.1:5000", "a translator service URL turns translation on")
+	tr.handle_topic(reader, list("chat_translate" = "2", "lang" = "en", "text" = "where are you going now"))
+	smoke_check(tr.answers[2][2] == "en" && tr.answers[2][3] == "" && !tr.posts, "a plainly English line never reaches the translator")
+	tr.handle_topic(reader, list("chat_translate" = "3", "lang" = "en", "text" = "hola amigos"))
+	tr.handle_topic(reader, list("chat_translate" = "4", "lang" = "en", "text" = "hola amigos"))
+	smoke_check(tr.answers[3][1] == 3 && tr.answers[3][3] == "hello friends" && tr.answers[4][3] == "hello friends" && tr.posts == 1, "a foreign line is translated once and then served from the cache")
+	tr.handle_topic(reader, list("chat_translate" = "0", "lang" = "en", "text" = "hola"))
+	tr.handle_topic(reader, list("chat_translate" = "5", "lang" = "xx", "text" = "hola"))
+	smoke_check(tr.answers.len == 4, "malformed requests are ignored")
+	smoke_check(!tr.save_reader_choice(reader, "loud", "en", "all") && tr.save_reader_choice(reader, "off", "en", "") && tr.saved[1] == "off" && tr.saved[3] == "all", "a reader's valid choice is saved and keeps its scope")
+	tr.handle_topic(reader, list("chat_translate" = "6", "lang" = "en", "text" = "bonjour"))
+	smoke_check(tr.answers[5][3] == "" && tr.posts == 1, "a reader who turned translation off never reaches the translator")
+	reader.choice[1] = "auto"
+	tr.fail = TRUE
+	for (var/attempt in 1 to 3)
+		tr.handle_topic(reader, list("chat_translate" = "[10 + attempt]", "lang" = "en", "text" = "guten tag [attempt]"))
+	smoke_check(tr.paused_until > world.time && tr.answers.len == 8 && tr.answers[8][3] == "", "three translator failures in a row pause translation and every request is still answered")
 
 	// Scheduler.
 	var/datum/scheduler/sched = scheduler()
