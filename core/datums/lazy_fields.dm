@@ -205,6 +205,15 @@
 	R.bind(owner, field)
 	return R.resolve()
 
+/// After a load sets an object's fields: binds every field the save guard saved as a lazy reference.
+/proc/lazy_ref_guard_restore_fields(datum/D, list/fields)
+	for (var/field in fields)
+		if (copytext(field, -4) == "_ref" || !(field in D.vars))
+			continue
+		var/value = D.vars[field]
+		if (istype(value, /datum/lazy_ref))
+			D.vars[field] = lazy_ref_guard_restore(D, field, value)
+
 var/global/datum/lazy_ref_report/lazy_ref_report_instance = null
 
 /// The raw reference report, made on first use.
