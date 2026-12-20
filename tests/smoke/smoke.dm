@@ -38,6 +38,17 @@
 	var/list/replayed = null
 	var/load_answer = null
 	var/next_effect = 0
+	var/escrowed = null
+
+/mob/smoke_traveller
+
+/datum/region_travel/smoke/pack(mob/M)
+	return list("owner" = M.ckey, "name" = M.name)
+
+/datum/region_travel/smoke/build(list/payload, incoming)
+	var/mob/smoke_traveller/M = new(locate(2, 2, 1))
+	M.name = payload["name"]
+	return M
 
 /datum/transfer_agent/smoke/send(path, payload)
 	LAZYADD(paths, path)
@@ -47,10 +58,23 @@
 		if ("/move")
 			next_effect++
 			return json_encode(list("ok" = TRUE, "result" = list("effect_id" = "e[next_effect]")))
+		if ("/escrow")
+			next_effect++
+			escrowed = payload
+			return json_encode(list("ok" = TRUE, "result" = list("effect_id" = "e[next_effect]")))
+		if ("/status")
+			return json_encode(list("ok" = TRUE, "result" = list("pending_transfers" = list("t1", "t2"), "active" = list(list("transfer_id" = "t1", "direction" = "in"), list("transfer_id" = "t2", "direction" = "in")), "pending_kinds" = list("t1" = list("character"), "t2" = list("freight")))))
+		if ("/import")
+			next_effect++
+			return json_encode(list("ok" = TRUE, "result" = list("effect_id" = "e[next_effect]", "payloads" = list(json_encode(list("owner" = "arriver", "name" = "Ada"))))))
+		if ("/account")
+			return json_encode(list("ok" = TRUE, "result" = list("verdict" = "ELSEWHERE", "home" = "south")))
 		if ("/save")
 			var/list/body = json_decode(payload)
 			return json_encode(list("ok" = TRUE, "result" = list("ledger_seq" = body["ledger_seq"] + length(body["effects"]))))
 	return null
+
+/datum/region_travel/smoke
 
 /datum/transfer_agent/smoke/replay_effect(list/entry)
 	LAZYADD(replayed, entry["effect_id"])
@@ -175,3 +199,20 @@ var/global/smoke_failed = FALSE
 	var/datum/transfer_agent/smoke/off = new
 	off.loaded(saved_capture, "g1")
 	smoke_check(off.capture("g2")["ledger_seq"] == 4 && !off.paths, "a world without its agent carries the loaded capture and sends nothing")
+
+	// Region travel and the gateway.
+	transfer_agent_instance = T
+	var/datum/region_travel/smoke/V = new
+	var/mob/smoke_traveller/walker = new(locate(1, 2, 1))
+	walker.name = "Bea"
+	walker.key = "walker"
+	smoke_check(istext(V.depart(walker, "moon")) && !QDELETED(walker), "a trip to a region the agent does not serve is refused and the body stays")
+	smoke_check(isnull(V.depart(walker, "south")) && QDELETED(walker) && findtext(T.escrowed, "Bea"), "a recorded trip removes the body after the agent holds its payload")
+	smoke_check(V.poll() == 1 && V.waiting && V.waiting["arriver"] && V.waiting["arriver"].name == "Ada", "an arriving character is built and waits for its player")
+	var/mob/smoke_traveller/ghost = new(locate(3, 3, 1))
+	ghost.key = "ghost"
+	V.replay(list("kind" = "remove", "payloads" = list(json_encode(list("owner" = "ghost")))))
+	smoke_check(QDELETED(ghost), "a replayed departure removes the body again")
+	V.replay(list("kind" = "return", "payloads" = list(json_encode(list("owner" = "back", "name" = "Cal")))))
+	smoke_check(V.waiting["back"] && V.waiting["back"].name == "Cal", "a replayed return builds the body again")
+	smoke_check(V.destination("someone")["home"] == "south" && V.player_link(null, "south") == "byond://play.example.org:2005", "the gateway finds a character's home region and its link")

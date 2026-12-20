@@ -47,7 +47,7 @@ the foundations, and your game supplies the content.
 | Repositories and cache backends | `core/datums/repository.dm` | In core |
 | Region directory: group settings, peer records, doorman sleep states, polling with timeouts | `core/modules/regions/region_directory.dm` | In core |
 | Transfer agent client: journalled effects, save captures, reconciliation after a load, hold | `core/modules/regions/transfer_agent.dm` | In core |
-| Character travel and the gateway | Civ13 `code/modules/persistence` | Moving in |
+| Character travel and the gateway: escrowed departures, arrivals waiting for their player, replays, home routing | `core/modules/regions/region_travel.dm` | In core |
 | Storeys and the z-level to storey map pipeline | Civ13 `code/modules/multiz`, byond-devtools `storeys` | Moving in |
 | Generic sparse saver (per-level untouched-tile baselines) | New | Being built |
 | Chat translation (players read chat in their own language) | Civ13 chat translator bridge | Moving in |
