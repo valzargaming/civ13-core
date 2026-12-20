@@ -55,7 +55,8 @@ the foundations, and your game supplies the content.
 | Chat translation: players read other players' words in their own language (server side, cached, rate limited) | `core/modules/chat/chat_translate.dm` | In core |
 | Agent API: authenticated world/Topic control for LLM players, staff tools and bots (scopes, lockout, rate limit, audit; game actions by subtype) | `core/modules/agent/agent_api.dm` | In core |
 | Agent characters, jobs, proc and verb calls | Civ13 `code/modules/agent_control` | Moving in |
-| Ask for Help assistant | Civ13 Player Help | Moving in |
+| Ask for Help: questions to a helper bridge through a spool folder, hashed accounts, per-account and global limits, conversation turns | `core/modules/help/player_help.dm` | In core |
+| Ask for Help window and Markdown answers | Civ13 Player Help | Moving in |
 | Discord account verification and chat bridge | Civ13 accounts, webhooks; CivilizationBot | Moving in |
 | MFD frame (pop-out instrument windows) | Civ13 `code/modules/mfd` | Moving in |
 | Launcher and host hooks (updates, restarts, region groups) | Civ13 + byond-server-manager | Moving in |

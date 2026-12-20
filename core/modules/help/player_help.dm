@@ -1,0 +1,277 @@
+// Ask for Help: players ask a helper (a language model run by a bridge outside the world) about
+// the game, and the answer comes back to them.
+//
+// The world never makes the model call itself. It writes each question to a spool folder and a
+// bridge process answers there (Civ13's scripts/player_help_bridge.py is one):
+//   <root>health.json        {"enabled": true, "sequence": "<changes every beat>",
+//                             "conversation_protocol": 1, "request_timeout_seconds": n}
+//   <root>limits.json        optional overrides of the limits below
+//   <root><slot>.request.json, <root><slot>.ready     written by the world
+//   <root><slot>.response.json {"id", "status": ok|rate_limited|busy|failed, "answer", ...}
+// The helper counts as up only while health.json keeps changing.
+//
+// Accounts are salted hashes of the ckey, so the bridge never sees who asked. Each account has a
+// cooldown, a burst cap and a window cap; the world has a global cap and up to 8 questions in
+// flight.
+//
+// Game-neutral: the game supplies the question's context (what the character carries, where it
+// is) and shows answers and refusals through hooks.
+// Ported from Civ13's Ask for Help (code/game/mob/player_help.dm).
+
+#define PLAYER_HELP_SLOTS 8
+#define PLAYER_HELP_MAX_REQUEST 16384
+
+var/global/player_help_type = /datum/player_help
+var/global/datum/player_help/player_help_instance = null
+
+/// Returns the Ask for Help service, made on first use.
+/proc/player_help()
+	if (!player_help_instance)
+		player_help_instance = new player_help_type
+	return player_help_instance
+
+/datum/player_help
+	// The spool folder, ending in "/"; null while Ask for Help is off.
+	var/root = null
+	var/list/limits = list("cooldown_seconds" = 10, "burst_requests" = 5, "burst_seconds" = 120, "window_requests" = 10, "window_seconds" = 600, "global_requests" = 30, "global_seconds" = 60, "max_accounts" = 2048, "queue_slots" = 8)
+	var/tmp/list/pending = null // "slot" -> entry
+	var/tmp/list/accounts = null // account -> ask times
+	var/tmp/list/global_times = null
+	var/tmp/sequence = null
+	var/tmp/heartbeat_confirmed = FALSE
+	var/tmp/heartbeat_time = -1000
+	var/tmp/conversation_supported = FALSE
+	var/tmp/request_timeout_seconds = 60
+	var/tmp/account_salt = null
+	var/tmp/serial = 0
+
+// ---------------------------------------------------------------------------
+// Game hooks
+
+/// What the helper should know about the asker's situation (a list of plain values).
+/datum/player_help/proc/context_for(asker)
+	return list()
+
+/// Delivers an answer. answer_format is "plain-v1" or "markdown-basic-v1"; followed_up is TRUE when
+/// the helper used the conversation sent with the question.
+/datum/player_help/proc/answered(asker, question, answer, answer_format, followed_up)
+	return
+
+/// Tells the asker why their question was not answered, giving the question back.
+/datum/player_help/proc/refused(asker, notice, question)
+	return
+
+/// TRUE while asker is still waiting where it asked (connected, same character).
+/datum/player_help/proc/still_there(asker, list/entry)
+	return !isnull(asker)
+
+// ---------------------------------------------------------------------------
+// Settings and limits
+
+/// Turns Ask for Help on with the spool folder spool_root, or off when it is empty.
+/datum/player_help/proc/configure(spool_root)
+	root = null
+	if (istext(spool_root) && length(spool_root))
+		root = copytext(spool_root, -1) == "/" ? spool_root : "[spool_root]/"
+	return root ? TRUE : FALSE
+
+/// The salted hash the bridge knows an account by, or null for guests.
+/datum/player_help/proc/account_key(key)
+	key = ckey(key)
+	if (!length(key) || findtext(key, "guest") == 1)
+		return null
+	if (!account_salt)
+		account_salt = "[world.realtime]-[rand(1, 1000000000)]"
+	return md5("[account_salt]:[key]")
+
+/datum/player_help/proc/read_json(path, limit)
+	var/raw = fexists(path) ? file2text(path) : null
+	if (!istext(raw) || length(raw) > limit)
+		return null
+	var/list/data = null
+	try
+		data = json_decode(raw)
+	catch
+		return null
+	return data
+
+/datum/player_help/proc/refresh_limits()
+	var/list/settings = read_json("[root]limits.json", 1024)
+	if (!islist(settings))
+		return
+	for (var/key in limits)
+		var/value = settings[key]
+		var/ceiling = key == "queue_slots" ? PLAYER_HELP_SLOTS : (findtext(key, "seconds") ? 86400 : 4096)
+		if (isnum(value) && value == round(value) && value >= 1 && value <= ceiling)
+			limits[key] = value
+
+/// TRUE while the bridge is beating. Reads health.json; poll() calls it twice a second.
+/datum/player_help/proc/available()
+	if (!root)
+		return FALSE
+	refresh_limits()
+	conversation_supported = FALSE
+	var/list/health = read_json("[root]health.json", 256)
+	if (!islist(health) || health["enabled"] != TRUE || !istext(health["sequence"]))
+		return FALSE
+	conversation_supported = health["conversation_protocol"] == 1
+	if (isnum(health["request_timeout_seconds"]))
+		request_timeout_seconds = clamp(health["request_timeout_seconds"], 60, 600)
+	if (sequence != health["sequence"])
+		if (sequence)
+			heartbeat_confirmed = TRUE
+		sequence = health["sequence"]
+		heartbeat_time = world.time
+	return heartbeat_confirmed && world.time - heartbeat_time < 100
+
+/// Takes a queue slot for account. Returns the slot number, or text saying why not. Never sleeps.
+/datum/player_help/proc/reserve(account)
+	if (!istext(account) || length(account) != 32)
+		return "Sign in to a BYOND account to ask for help. Guests cannot use it."
+	LAZYINITLIST(accounts)
+	LAZYINITLIST(global_times)
+	LAZYINITLIST(pending)
+	var/now = world.time
+	var/retention = max(limits["cooldown_seconds"], limits["burst_seconds"], limits["window_seconds"]) * 10
+	for (var/key in accounts.Copy())
+		var/list/times = accounts[key]
+		while (times.len && now - times[1] >= retention)
+			times.Cut(1, 2)
+		if (!times.len)
+			accounts -= key
+	while (global_times.len && now - global_times[1] >= limits["global_seconds"] * 10)
+		global_times.Cut(1, 2)
+	var/slot = 0
+	for (var/i in 1 to PLAYER_HELP_SLOTS)
+		var/list/entry = pending["[i]"]
+		if (entry && entry["account"] == account)
+			return "Your previous question is still pending. Wait for its answer, then ask again."
+		if (!entry && !slot && i <= limits["queue_slots"])
+			slot = i
+	var/list/history = accounts[account]
+	if (history)
+		var/retry = 0
+		var/list/caps = list(1, limits["burst_requests"], limits["window_requests"])
+		var/list/spans = list(limits["cooldown_seconds"], limits["burst_seconds"], limits["window_seconds"])
+		for (var/index in 1 to 3)
+			var/count = 0
+			var/first = 0
+			for (var/stamp in history)
+				if (now - stamp < spans[index] * 10)
+					if (!count)
+						first = stamp
+					count++
+			if (count >= caps[index])
+				retry = max(retry, spans[index] * 10 - (now - first))
+		if (retry)
+			return "You are asking faster than the helper allows. Wait [round(retry / 10) + 1] seconds, then ask again."
+	if (!slot || global_times.len >= limits["global_requests"] || (!history && accounts.len >= limits["max_accounts"]))
+		return "The helper is busy with other questions. Wait a few seconds, then ask again."
+	if (!history)
+		history = list()
+		accounts[account] = history
+	history += now
+	global_times += now
+	pending["[slot]"] = list("account" = account, "deadline" = now + request_timeout_seconds * 10)
+	return slot
+
+// ---------------------------------------------------------------------------
+// Questions and answers
+
+/// Sends a question from asker (whatever the game uses: a client, a mob) for account key.
+/// turns is the earlier conversation, a list of list("question", "answer"). Returns TRUE when sent,
+/// or text saying why not.
+/datum/player_help/proc/ask(asker, key, question, list/turns = null)
+	if (!available())
+		return "The helper is unavailable right now. Try again later."
+	if (!istext(question) || !length(question) || length(question) > 500)
+		return "Please keep your question to 1 through 500 characters."
+	if (length(turns) && !conversation_supported)
+		return "This helper cannot carry follow-up context. Start a new conversation, then ask again."
+	var/account = account_key(key)
+	var/slot = reserve(account)
+	if (!isnum(slot))
+		return slot
+	var/id = "[world.realtime]-[rand(1, 999999)]-[++serial]"
+	var/list/request = list("id" = id, "account" = account, "question" = question, "game_context" = context_for(asker), "render_contract" = list("version" = 1, "capabilities" = list("markdown-basic-v1")))
+	if (length(turns) && conversation_supported)
+		request["conversation"] = list("version" = 1, "turns" = turns.Copy())
+	// Keep the newest complete exchanges when the request would be too large.
+	while (length(json_encode(request)) > PLAYER_HELP_MAX_REQUEST && request["conversation"])
+		var/list/sent = request["conversation"]["turns"]
+		if (!sent.len)
+			break
+		sent.Cut(1, 2)
+	if (length(json_encode(request)) > PLAYER_HELP_MAX_REQUEST)
+		clear_slot(slot)
+		return "That question and your character's details are too long to send together. Try a shorter question."
+	fdel("[root][slot].response.json")
+	if (!text2file(json_encode(request), "[root][slot].request.json") || !text2file(id, "[root][slot].ready"))
+		clear_slot(slot)
+		return "The helper could not send your question. Try again in a moment."
+	var/list/sent_conversation = request["conversation"]
+	pending["[slot]"] = list("id" = id, "account" = account, "asker" = asker, "question" = question, "conversation" = sent_conversation ? TRUE : FALSE, "deadline" = world.time + request_timeout_seconds * 10)
+	return TRUE
+
+/datum/player_help/proc/clear_slot(slot)
+	fdel("[root][slot].ready")
+	fdel("[root][slot].request.json")
+	fdel("[root][slot].response.json")
+	if (pending)
+		pending -= "[slot]"
+
+/// The answer format a response names, or null when it is not one the world can show.
+/datum/player_help/proc/response_format(list/response)
+	if (!("render_protocol" in response) && !("answer_format" in response))
+		return "markdown-basic-v1"
+	if (response["render_protocol"] != 1)
+		return null
+	return (response["answer_format"] in list("plain-v1", "markdown-basic-v1")) ? response["answer_format"] : null
+
+/// Collects answers and timeouts for every question in flight.
+/datum/player_help/proc/poll()
+	if (!root)
+		return
+	available()
+	for (var/i in 1 to PLAYER_HELP_SLOTS)
+		var/list/entry = pending ? pending["[i]"] : null
+		if (!islist(entry) || !entry["id"])
+			continue
+		var/asker = entry["asker"]
+		if (!still_there(asker, entry))
+			asker = null
+		var/question = entry["question"]
+		var/list/response = read_json("[root][i].response.json", 24000)
+		if (!islist(response) || response["id"] != entry["id"])
+			if (world.time >= entry["deadline"])
+				if (asker)
+					refused(asker, "The helper took too long to answer. Try again in a moment.", question)
+				clear_slot(i)
+			continue
+		var/answer_format = response_format(response)
+		var/answer = response["answer"]
+		if (!asker)
+			// Gone before the answer came: nothing to show.
+		else if (response["status"] == "ok" && answer_format && istext(answer) && length(answer) && length(answer) <= 4000)
+			answered(asker, question, answer, answer_format, entry["conversation"] && response["conversation_protocol"] == 1)
+		else if (response["status"] == "rate_limited")
+			refused(asker, "You are asking faster than the helper allows. Wait [clamp(text2num("[response["retry_seconds"]]"), 1, 86400)] seconds, then ask again.", question)
+		else if (response["status"] == "busy" || response["status"] == "pending")
+			refused(asker, "The helper is busy with other questions. Wait [clamp(text2num("[response["retry_seconds"]]"), 1, 86400)] seconds, then ask again.", question)
+		else
+			refused(asker, "The helper could not answer that. Try again in a moment.", question)
+		clear_slot(i)
+
+/// Polls the spool twice a second while Ask for Help is on.
+/datum/subsystem/player_help
+	name = "Ask for Help"
+	wait = 5
+	priority = 20
+	flags = SS_NO_INIT | SS_BACKGROUND
+
+/datum/subsystem/player_help/fire(resumed)
+	if (player_help_instance && player_help_instance.root)
+		player_help_instance.poll()
+
+#undef PLAYER_HELP_SLOTS
+#undef PLAYER_HELP_MAX_REQUEST
