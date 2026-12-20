@@ -1,0 +1,45 @@
+# Lazy references and lazy fields
+
+A field that points at something elsewhere in the world (a ladder's other end, a followed mob, a connected drone)
+must survive saves, loads, unloaded areas and travel to other regions. A raw pointer does none of that, and it keeps a
+deleted object alive. Lazy references do all of it.
+
+## Which kind of field
+
+| The field points at | Declare and set it with | Saved as |
+| --- | --- | --- |
+| Something elsewhere in the world | `LAZY_VAR(/obj/structure/drone, drone)` and `SET_LAZY(drone, D)` | `drone_ref`, a lazy reference |
+| Something the holder carries (in its contents) | a plain `var/obj/item/cell/cell` | the object, with its holder |
+| Someone busy right now, not saved | a `var/tmp/mob/user` and `SET_WEAK(user, M)` | not saved |
+| Several things elsewhere | `var/datum/lazy_list/followers` (`add`, `remove`, `has`, `live`, `prune`) | lazy references |
+
+```dm
+/obj/structure/ladder
+	LAZY_VAR(/obj/structure/ladder, target)
+
+/obj/structure/ladder/proc/link_to(obj/structure/ladder/other)
+	SET_LAZY(target, other)        // other.SET_LAZY... -> SET_LAZY_ON(other, target, src)
+
+/obj/structure/ladder/proc/climb(mob/M)
+	if (target)                    // reads as usual
+		M.forceMove(target.loc)
+```
+
+- `LAZY_VAR` declares the field as `tmp` and a saved `<name>_ref` beside it, so reading code never changes.
+- After a load, `lazy_ref_note_restored(D)` binds every lazy field of `D`: at once when the target is loaded, or the
+  moment it arrives later in the load.
+- When the target is destroyed, lazy and weak fields are cleared, so they never keep a deleted object alive.
+
+## The save guard
+
+A field that still points straight at something elsewhere is fixed when the world saves:
+
+- The game's saver passes each field that holds a movable through `lazy_ref_guard(owner, field, value)`. A carried
+  thing or a plain value comes back unchanged. A movable outside the owner comes back as a lazy reference, and a
+  destroyed one as null.
+- The loader passes the saved value through `lazy_ref_guard_restore(owner, field, value)`, which binds the field
+  again and returns the live target.
+- Each fixed field is noted once per type and field in `lazy_ref_report()`, with a count and no values or names.
+  `flush()` writes it to `data/logs/raw_refs.json`. `tools/refs/check_refs.py --from-report` turns the report into
+  a code fix.
+- `core_hooks().lazy_guard_skip(owner, field, value)` lets a game keep a raw pointer it already saves another way.

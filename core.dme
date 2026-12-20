@@ -19,6 +19,7 @@
 #include "core\datums\traits.dm"
 #include "core\datums\weakref.dm"
 #include "core\datums\lazy_ref.dm"
+#include "core\datums\lazy_fields.dm"
 #include "core\datums\markdown.dm"
 #include "core\datums\places.dm"
 #include "core\datums\repository.dm"

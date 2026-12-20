@@ -559,6 +559,14 @@ var/global/list/smoke_remote_peers = null
 		return null
 	return json_encode(P.topic(params2list(query), "127.0.0.1:9"))
 
+/obj/smoke_linker
+	LAZY_VAR(/obj/smoke_item, partner)
+	var/tmp/obj/smoke_item/user = null
+	var/obj/smoke_item/raw = null
+
+/datum/core_hooks/smoke_loading/load_in_progress()
+	return TRUE
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -667,6 +675,69 @@ var/global/smoke_failed = FALSE
 	store.kept_id = null
 	smoke_check(link.state() == LAZY_REF_GONE && !atoms.exists(id), "an object in neither the world nor the store is gone")
 	lazy_ref_store = null
+
+	// Lazy fields, weak fields, lazy lists and the save guard.
+	var/obj/smoke_linker/linker = new(locate(1, 1, 1))
+	var/obj/smoke_item/far = new(locate(4, 4, 1))
+	SET_LAZY_ON(linker, partner, far)
+	smoke_check(linker.partner == far && linker.partner_ref && linker.partner_ref.names(far) && !issaved(linker.partner) && issaved(linker.partner_ref), "a lazy field reads as the object and saves only its reference")
+	smoke_check(length(lazy_fields_of(linker)) == 1 && lazy_fields_of(linker)[1] == "partner", "lazy fields are found by their saved reference")
+	var/obj/smoke_linker/restored = new(locate(1, 1, 1))
+	restored.partner_ref = lazy_ref(far)
+	lazy_ref_note_restored(restored)
+	smoke_check(restored.partner == far, "a restored datum binds its lazy fields again")
+	qdel(far)
+	smoke_check(isnull(linker.partner) && isnull(restored.partner), "a lazy field clears when its target is destroyed")
+	core_hooks_instance = new /datum/core_hooks/smoke_loading
+	var/obj/smoke_linker/waiter = new(locate(1, 1, 1))
+	var/datum/lazy_ref/late_ref = new
+	late_ref.target_id = "w-late-1"
+	waiter.partner_ref = late_ref
+	lazy_ref_note_restored(waiter)
+	var/obj/smoke_item/late = new(locate(2, 2, 1))
+	late.persistent_id = "w-late-1"
+	lazy_ref_register(late)
+	smoke_check(waiter.partner == late, "a lazy field whose target loads later is set when it arrives")
+	core_hooks_instance = new /datum/core_hooks
+	SET_LAZY_ON(waiter, partner, null)
+	smoke_check(isnull(waiter.partner) && isnull(waiter.partner_ref), "setting a lazy field to null clears its reference")
+	var/obj/smoke_item/busy_a = new(locate(2, 2, 1))
+	var/obj/smoke_item/busy_b = new(locate(2, 2, 1))
+	SET_WEAK_ON(linker, user, busy_a)
+	SET_WEAK_ON(linker, user, busy_b)
+	qdel(busy_a)
+	smoke_check(linker.user == busy_b, "a weak field that moved on ignores its old target's destruction")
+	qdel(busy_b)
+	smoke_check(isnull(linker.user) && !length(linker._weak_fields), "a weak field clears when its target is destroyed")
+	var/datum/lazy_list/crowd = new
+	var/obj/smoke_item/c1 = new(locate(2, 2, 1))
+	var/obj/smoke_item/c2 = new(locate(2, 3, 1))
+	smoke_check(crowd.add(c1) && crowd.add(c2) && !crowd.add(c1) && crowd.count() == 2 && crowd.has(c2), "a lazy list adds each thing once")
+	qdel(c1)
+	smoke_check(crowd.live().len == 1 && crowd.prune() == 1 && crowd.count() == 1 && crowd.remove(c2) && !crowd.count(), "a lazy list skips and prunes destroyed things")
+	qdel(c2)
+	var/obj/smoke_item/held = new(linker)
+	var/obj/smoke_item/outside = new(locate(5, 5, 1))
+	var/datum/lazy_ref_report/raw_report = lazy_ref_report()
+	raw_report.path = "smoke_raw_refs.json"
+	smoke_check(lazy_ref_guard(linker, "raw", held) == held && lazy_ref_guard(linker, "raw", 5) == 5 && !raw_report.entries, "the save guard keeps carried things and plain values")
+	var/datum/lazy_ref/guarded = lazy_ref_guard(linker, "raw", outside)
+	lazy_ref_guard(linker, "raw", outside)
+	smoke_check(istype(guarded) && guarded.names(outside) && raw_report.entries.len == 1 && raw_report.entries["/obj/smoke_linker|raw"]["count"] == 2, "the save guard saves a lazy reference for a raw pointer and reports the field once")
+	linker.raw = null
+	smoke_check(lazy_ref_guard_restore(linker, "raw", guarded) == outside && linker.raw == outside && lazy_ref_guard_restore(linker, "partner_ref", guarded) == guarded, "the loader binds a guarded field again")
+	qdel(outside)
+	smoke_check(isnull(linker.raw), "a guarded field clears when its target is destroyed")
+	smoke_check(raw_report.flush() && !raw_report.flush() && findtext(file2text("smoke_raw_refs.json"), "\"field\":\"raw\""), "the report is written once per change, without values")
+	var/obj/smoke_item/doomed = new(locate(5, 5, 1))
+	qdel(doomed)
+	smoke_check(isnull(lazy_ref_guard(linker, "raw", doomed)), "a destroyed target saves as nothing")
+	qdel(held)
+	qdel(linker)
+	qdel(restored)
+	qdel(waiter)
+	qdel(late)
+	lazy_ref_report_instance = null
 
 	// Region directory.
 	var/datum/region_directory/D = new
