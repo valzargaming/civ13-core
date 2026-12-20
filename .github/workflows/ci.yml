@@ -18,12 +18,13 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libc6:i386 libstdc++6:i386 unzip
+          sudo apt-get install -y -qq unzip make libc6-i386 libstdc++6:i386 libgcc-s1:i386 libcurl4t64:i386 lib32z1
           url=$(python3 -c 'import json;print(json.load(open("tools/byond/version.json"))["linux"]["communityMirrorUrl"])')
           sum=$(python3 -c 'import json;print(json.load(open("tools/byond/version.json"))["linux"]["sha256"])')
           curl -fsSL "$url" -o byond.zip
           echo "$sum  byond.zip" | sha256sum -c -
           unzip -q byond.zip -d "$HOME"
+          (cd "$HOME/byond" && make here >/dev/null)
           echo "BYOND_BIN=$HOME/byond/bin" >> "$GITHUB_ENV"
       - name: Compile core.dme
         run: |
