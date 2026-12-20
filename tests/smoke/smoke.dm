@@ -281,6 +281,21 @@ var/global/list/smoke_timer_hits = null
 /datum/discord_bridge/smoke/proc/took_record(closer, ckey, how)
 	LAZYADD(records_seen, list(list(closer, ckey, how)))
 
+/datum/discord_tickets/smoke
+	var/list/told = null
+
+/datum/discord_tickets/smoke/round_id()
+	return "r9"
+
+/datum/discord_tickets/smoke/staff_online()
+	return 2
+
+/datum/discord_tickets/smoke/notify_player(ckey, message)
+	LAZYADD(told, "[ckey]: [message]")
+
+/datum/discord_tickets/smoke/notify_staff(message)
+	LAZYADD(told, "staff: [message]")
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -529,6 +544,26 @@ var/global/smoke_failed = FALSE
 	text2file("Mod:::alice:::resolved\nbroken line\nAdmin:::bob:::closed:::extra[ascii2text(13)]\n", "bridge_records/discord2smoke.txt")
 	smoke_check(br.poll() == 1 && br.records_seen.len == 1 && br.records_seen[1][2] == "alice" && !fexists("bridge_records/discord2smoke.txt"), "only records with the right field count reach their handler and the file is removed")
 	smoke_check(br.poll() == 0, "a missing record file is nothing to do")
+
+	// Discord tickets (over the bridge above).
+	discord_bridge_instance = br
+	br.delivered = null
+	var/datum/discord_tickets/smoke/tk = new
+	var/datum/discord_ticket/ticket = tk.note("Alice", "Alice", "ahelp", "Alice", "I'm stuck")
+	smoke_check(ticket && ticket.id == "r9-1" && ticket.state == "open" && tk.note("alice", "Alice", "ahelp", "Mod", "Coming", TRUE) == ticket, "an admin help opens a ticket and replies join it")
+	smoke_check(isnull(tk.note("bob", "Bob", "ahelp", "Mod", "Hi", TRUE, FALSE)), "a staff line never opens a ticket on its own")
+	sleep(1)
+	var/list/first_event = json_decode(params2list(copytext(br.delivered[1], findtext(br.delivered[1], "?") + 1))["data"])
+	smoke_check(br.delivered.len == 2 && first_event["event"] == "open" && first_event["id"] == "r9-1" && first_event["staff_online"] == 2 && first_event["region"] == "smoke", "ticket events reach the bot with the ticket id and staff count")
+	text2file("Mod:::alice:::resolved:::r9-0\n", "bridge_records/discord2ticket.txt")
+	br.poll()
+	smoke_check(ticket.state == "open", "a close for another ticket id is ignored")
+	text2file("Mod:::alice:::resolved:::r9-1\n", "bridge_records/discord2ticket.txt")
+	br.poll()
+	smoke_check(ticket.state == "resolved" && ticket.closed_by == "Mod (Discord)" && br.delivered.len == 2 && length(tk.told) == 2, "a close from Discord closes its ticket, tells the player and staff, and is not echoed back")
+	smoke_check(tk.note("alice", "Alice", "ahelp", "Alice", "Still stuck") == ticket && ticket.state == "open", "a player writing again soon reopens their ticket")
+	ticket.last_activity = world.time - tk.idle_time - 1
+	smoke_check(isnull(tk.ticket_of("alice")) && ticket.state == "expired" && !tk.close("alice", "Mod"), "an idle ticket expires and can no longer be closed")
 
 	// Topic routing.
 	world_topic_router_instance = new /datum/world_topic_router/smoke
