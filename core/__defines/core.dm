@@ -17,3 +17,5 @@
 
 // Lists made on first use.
 #define LAZYADD(L, I) if(!L) { L = list(); } L += I
+#define LAZYSET(L, K, V) if(!L) { L = list(); } L[K] = V
+#define LAZYREMOVE(L, I) if(L) { L -= I; if(!length(L)) { L = null; } }

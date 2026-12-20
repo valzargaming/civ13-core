@@ -74,8 +74,9 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 // Game hooks
 
 /// Applies one confirmed effect that the loaded save does not hold yet. Never sleeps.
+/// The base replays character trips (region_travel.dm); a game with other cargo extends it.
 /datum/transfer_agent/proc/replay_effect(list/entry)
-	return
+	region_travel().replay(entry)
 
 /// Adds the game's fields to a reconciliation request.
 /datum/transfer_agent/proc/reconcile_extra(list/asked)
@@ -85,9 +86,10 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 /datum/transfer_agent/proc/save_confirmed(list/capture, list/result)
 	return
 
-/// Called every poll interval while transfers are ready: the game asks for arrivals here.
+/// Called every poll interval while transfers are ready. The base takes in arriving characters
+/// (region_travel.dm); a game with other cargo extends it.
 /datum/transfer_agent/proc/poll_tick()
-	return
+	region_travel().poll()
 
 /// Sends one request body to the agent and returns its answer as text, or null. Sleeps.
 /datum/transfer_agent/proc/send(path, payload)
