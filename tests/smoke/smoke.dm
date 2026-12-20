@@ -266,6 +266,21 @@ var/global/list/smoke_timer_hits = null
 /datum/world_topic_router/smoke/status_extra(list/out)
 	out["map_name"] = "Smoke Station"
 
+/datum/discord_bridge/smoke
+	var/list/delivered = null
+	var/list/records_seen = null
+
+/datum/discord_bridge/smoke/context(list/data)
+	data["region"] = "smoke"
+	return data
+
+/datum/discord_bridge/smoke/deliver(query)
+	LAZYADD(delivered, query)
+	return TRUE
+
+/datum/discord_bridge/smoke/proc/took_record(closer, ckey, how)
+	LAZYADD(records_seen, list(list(closer, ckey, how)))
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -498,6 +513,22 @@ var/global/smoke_failed = FALSE
 	smoke_check(!dl.verify("carol", "ABCDEFGJ")["ok"] && findtext(dl.verify("carol", "ABCDEFGJ")["message"], "Wait"), "an account waits between codes")
 	dl.set_links(list("Carol" = "123456789"))
 	smoke_check(dl.linked_id("carol") == "123456789" && findtext(dl.verify("carol", "ABCDEFGH")["message"], "already linked") && !dl.parse_answer("garbage")["ok"], "the link list answers who is linked, and a bad reply never reads as success")
+
+	// Discord bridge.
+	var/datum/discord_bridge/smoke/br = new
+	smoke_check(!br.send("oocmessage", list("ckey" = "a")) && !br.configure("http://127.0.0.1:55555/webhook/test", "") && br.configure("http://127.0.0.1:55555/webhook/test", "k&y"), "the bridge stays off without an address and key")
+	smoke_check(!br.send("Bad Method!", list()) && br.send("oocmessage", list("ckey" = "alice", "message" = "a & b")), "only routable method names are sent")
+	sleep(1)
+	var/sent_query = length(br.delivered) ? br.delivered[1] : ""
+	var/list/sent_params = params2list(copytext(sent_query, findtext(sent_query, "?") + 1))
+	smoke_check(br.sent == 1 && sent_params["key"] == "k&y" && sent_params["method"] == "oocmessage", "a request carries the key and method")
+	var/list/sent_data = json_decode(sent_params["data"] || "{}")
+	smoke_check(sent_data["message"] == "a & b" && sent_data["region"] == "smoke", "a request carries its data and the game's context")
+	br.record_dir = "bridge_records/"
+	br.on_record("smoke", br, TYPE_PROC_REF(/datum/discord_bridge/smoke, took_record), 3)
+	text2file("Mod:::alice:::resolved\nbroken line\nAdmin:::bob:::closed:::extra[ascii2text(13)]\n", "bridge_records/discord2smoke.txt")
+	smoke_check(br.poll() == 1 && br.records_seen.len == 1 && br.records_seen[1][2] == "alice" && !fexists("bridge_records/discord2smoke.txt"), "only records with the right field count reach their handler and the file is removed")
+	smoke_check(br.poll() == 0, "a missing record file is nothing to do")
 
 	// Topic routing.
 	world_topic_router_instance = new /datum/world_topic_router/smoke
