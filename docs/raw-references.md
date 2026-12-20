@@ -28,6 +28,10 @@ Each field it finds is one of three kinds:
 | `weak` | `tmp` fields, and fields of types the game never saves | `SET_WEAK` |
 | `place` | turf fields | Counted by `scan` only, for a later move to places |
 
+`fix --new`, `--prefix` and `--from-report` convert only `lazy` fields. A `weak` field they find is listed for a
+person, because `SET_WEAK` forgets a value that is being deleted: a field that holds a unit while it is removed would
+lose it. Convert one after checking its uses with `fix --field owner.name`.
+
 `refs.json` holds the game's settings. `unsaved_when` names a type-level variable that marks types the game never
 saves, for example `{"unsaved_when": {"should_save": "FALSE"}}`.
 
