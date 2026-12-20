@@ -75,6 +75,14 @@ class StoreyLookupsTest(unittest.TestCase):
         # Not: src contents, a plain list, loc of an item (not a tile), a line marked "any storey".
         self.assertEqual(found, [(2, 'locate'), (3, 'for'), (6, 'locate'), (10, 'for'), (15, 'locate'), (16, 'locate'), (26, 'for'), (30, 'for')])
 
+    def test_whole_tile_types_are_not_flagged(self):
+        # Line 2 asks for a /obj/bed, line 3 loops over /mob, line 10 over /obj/item.
+        scanner = cs.Scanner(self.dme, {'any_storey_types': ['/obj/bed', '/mob']})
+        found = sorted(l.line for l in scanner.lookups)
+        self.assertNotIn(2, found)
+        self.assertNotIn(3, found)
+        self.assertIn(10, found)
+
     def test_check_ratchets_and_flags_stale(self):
         scanner = cs.Scanner(self.dme)
         counts = scanner.keys()

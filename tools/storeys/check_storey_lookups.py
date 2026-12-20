@@ -12,7 +12,8 @@ storey: storey_locate(type, T, who) and storey_contents(T, who).
     check_storey_lookups.py fix   --dme game.dme --baseline storey-baseline.json (--new | --prefix code/x | --file code/x.dm)
 
 A lookup is flagged when it searches a tile: get_turf(), get_step(), locate(x, y, z), a typed turf
-variable, or loc in a proc of a type that stands on a tile (config "loc_is_tile"). A lookup that
+variable, or loc in a proc of a type that stands on a tile (config "loc_is_tile"). Types that belong
+to the whole tile (roofs, lighting; config "any_storey_types") are never flagged. A lookup that
 must see every storey (an explosion, deleting a tile) says so with "// any storey" on its line.
 
 fix rewrites lookups in procs of a type that has a storey (config "who_roots") to ask about src's
@@ -39,17 +40,18 @@ DEFAULTS = {
     'who_roots': ['/obj', '/mob', '/atom/movable'],
     'loc_is_tile': ['/mob', '/obj/structure', '/obj/machinery'],
     'skip_prefixes': [],
+    'any_storey_types': [],
 }
 MARK = re.compile(r'//\s*any storey\b', re.I)
 TILE_CALL = re.compile(r'^(?:get_turf|get_step|get_step_towards|get_step_away|get_ranged_target_turf)\s*\(')
 LOCATE_IN = re.compile(r'\blocate\s*\((?P<type>[^()]*?)\)\s+in\s+(?P<expr>[\w.]+(?:\([^()]*(?:\([^()]*\)[^()]*)*\))?)')
-FOR_IN = re.compile(r'\bfor\s*\(\s*var/[\w/]+(?:\s+as\s+[\w|]+)?\s+in\s+(?P<expr>[\w.]+(?:\([^()]*(?:\([^()]*\)[^()]*)*\))?)\s*\)')
-
+FOR_IN = re.compile(r'\bfor\s*\(\s*var/(?:(?P<type>[\w/]+)/)?\w+(?:\s+as\s+[\w|]+)?\s+in\s+(?P<expr>[\w.]+(?:\([^()]*(?:\([^()]*\)[^()]*)*\))?)\s*\)')
 
 
 def proc_label(proc):
     owner = proc.owner.rstrip('/')
     return f'{owner}/{proc.name}' if owner else f'/proc/{proc.name}'
+
 
 def under(path, roots):
     return any(path == r or path.startswith(r.rstrip('/') + '/') for r in roots)
@@ -90,11 +92,20 @@ class Scanner:
                 if ' in ' not in text:
                     continue
                 for m in LOCATE_IN.finditer(text):
-                    if self.is_tile(proc, m.group('expr')):
+                    if self.is_tile(proc, m.group('expr')) and not self.any_storey(m.group('type')):
                         self.lookups.append(Lookup(proc, number, 'locate', m, text))
                 for m in FOR_IN.finditer(text):
-                    if self.is_tile(proc, m.group('expr')):
+                    if self.is_tile(proc, m.group('expr')) and not self.any_storey(m.group('type')):
                         self.lookups.append(Lookup(proc, number, 'for', m, text))
+
+    def any_storey(self, looked):
+        """TRUE when the looked-up type belongs to the whole tile, not one storey (config "any_storey_types")."""
+        looked = (looked or '').strip()
+        if not looked:
+            return False
+        if not looked.startswith('/'):
+            looked = '/' + looked
+        return under(looked, self.config['any_storey_types'])
 
     def is_tile(self, proc, expr):
         if TILE_CALL.match(expr):
