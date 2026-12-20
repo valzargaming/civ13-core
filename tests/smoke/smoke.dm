@@ -564,8 +564,17 @@ var/global/list/smoke_remote_peers = null
 	var/tmp/obj/smoke_item/user = null
 	var/obj/smoke_item/raw = null
 
+/obj/smoke_floor_linker
+	LAZY_VAR(/obj/smoke_thing, spot)
+
 /datum/core_hooks/smoke_loading/load_in_progress()
 	return TRUE
+
+/datum/core_hooks/smoke_loading/storey_of(atom/movable/A)
+	if (istype(A, /obj/smoke_thing))
+		var/obj/smoke_thing/S = A
+		return S.storey
+	return 0
 
 var/global/smoke_failed = FALSE
 
@@ -788,6 +797,21 @@ var/global/smoke_failed = FALSE
 	lazy_ref_note_restored(failed_link)
 	lazy_ref_settle_waiting(FALSE)
 	smoke_check(isnull(failed_link.partner) && !contested.persistent_id, "a failed load does not guess")
+	core_hooks_instance = new /datum/core_hooks/smoke_loading
+	var/obj/smoke_thing/floor_twin_low = new(locate(4, 1, 1), 0)
+	var/obj/smoke_thing/floor_twin_high = new(locate(4, 1, 1), 1)
+	var/obj/smoke_floor_linker/floor_link = new(locate(1, 1, 1))
+	var/datum/lazy_ref/floor_ref = new
+	floor_ref.target_id = "w-floor-1"
+	floor_ref.target_type = /obj/smoke_thing
+	floor_ref.last_x = 4
+	floor_ref.last_y = 1
+	floor_ref.last_z = 1
+	floor_ref.last_storey = 1
+	floor_link.spot_ref = floor_ref
+	lazy_ref_note_restored(floor_link)
+	lazy_ref_settle_waiting()
+	smoke_check(floor_link.spot == floor_twin_high && !floor_twin_low.persistent_id, "a target is found again only on the storey it was last seen on")
 	core_hooks_instance = new /datum/core_hooks
 	var/obj/smoke_item/shell_target = new(locate(2, 2, 1))
 	shell_target.persistent_id = "w-shell-1"

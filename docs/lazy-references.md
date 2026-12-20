@@ -41,7 +41,7 @@ A field that still points straight at something elsewhere is fixed when the worl
   again and returns the live target. `lazy_ref_guard_restore_fields(owner, fields)` does it for every field a load
   just set.
 - A target may have been written by an earlier level's file before any link gave it a persistent id. When the load
-  ends, `lazy_ref_settle_waiting()` looks on the reference's last tile (and inside what stands there) for the one
+  ends, `lazy_ref_settle_waiting()` looks on the reference's last tile and storey (and inside what stands there) for the one
   thing of the target's type without an id, gives it the id and binds the links. Two candidates bind neither, and
   neither does one object that two ids would claim. A failed load passes `guess = FALSE` and skips this. The saver
   should record the place where the target's own level wrote it (it may have moved since), not where it stands now.
