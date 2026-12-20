@@ -46,6 +46,11 @@ LOCATE_IN = re.compile(r'\blocate\s*\((?P<type>[^()]*?)\)\s+in\s+(?P<expr>[\w.]+
 FOR_IN = re.compile(r'\bfor\s*\(\s*var/[\w/]+(?:\s+as\s+[\w|]+)?\s+in\s+(?P<expr>[\w.]+(?:\([^()]*(?:\([^()]*\)[^()]*)*\))?)\s*\)')
 
 
+
+def proc_label(proc):
+    owner = proc.owner.rstrip('/')
+    return f'{owner}/{proc.name}' if owner else f'/proc/{proc.name}'
+
 def under(path, roots):
     return any(path == r or path.startswith(r.rstrip('/') + '/') for r in roots)
 
@@ -162,7 +167,7 @@ def fix(scanner, targets):
     manual = []
     for lookup in targets:
         if not under(lookup.proc.owner, config['who_roots']):
-            manual.append(f'{lookup.file}:{lookup.line}: tile lookup in {lookup.proc.owner}/{lookup.proc.name}, '
+            manual.append(f'{lookup.file}:{lookup.line}: tile lookup in {proc_label(lookup.proc)}, '
                           f'which has no storey of its own; pass whose storey it asks about to {config["locate"]}() '
                           f'or {config["contents"]}(), or mark it "// any storey"')
             continue

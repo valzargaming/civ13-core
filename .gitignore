@@ -4,3 +4,4 @@
 *.lk
 compile.log
 byond.zip
+__pycache__/

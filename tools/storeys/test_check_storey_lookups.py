@@ -100,7 +100,7 @@ class StoreyLookupsTest(unittest.TestCase):
         self.assertEqual(text[14], '\tvar/obj/structure/toilet/W = storey_locate(/obj/structure/toilet, src.loc, src)')
         self.assertEqual(text[15], '\tif (locate() in loc)')  # no type to name  # a global proc has no storey of its own
         manual = '\n'.join(out['manual'])
-        self.assertIn('code/beds.dm:26: tile lookup in //blast, which has no storey of its own', manual)
+        self.assertIn('code/beds.dm:26: tile lookup in /proc/blast, which has no storey of its own', manual)
         self.assertIn('code/beds.dm:16: locate() with no type', manual)
         self.assertIn('code/beds.dm:30: tile lookup in /turf/clear', manual)
         # The rewritten lines no longer count; the two left are still new.
