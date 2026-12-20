@@ -60,7 +60,8 @@ the foundations, and your game supplies the content.
 | Discord account links: in-game codes checked with the bot over https or loopback, link list | `core/modules/discord/discord_link.dm` | In core |
 | Discord chat bridge | Civ13 webhooks; CivilizationBot | Moving in |
 | MFD frame (pop-out instrument windows) | Civ13 `code/modules/mfd` | Moving in |
-| Launcher and host hooks (updates, restarts, region groups) | Civ13 + byond-server-manager | Moving in |
+| world/Topic routing: launcher status and ping, region directory, agent API, flood guard, game handlers by subtype | `core/modules/host/world_topic.dm` | In core |
+| Launcher update and restart hooks (host scripts, graceful restarts) | Civ13 + byond-server-manager | Moving in |
 
 ## Using it
 
