@@ -45,7 +45,8 @@ the foundations, and your game supplies the content.
 | Game hooks (world id, storeys, load state, logging) | `core/datums/hooks.dm` | In core |
 | Lazy references and the unloaded-object store | `core/datums/lazy_ref.dm` | In core |
 | Repositories and cache backends | `core/datums/repository.dm` | In core |
-| Region hosting and transfers (shard group, gateway, transfer agent bridge) | Civ13 `code/modules/persistence` | Moving in |
+| Region directory: group settings, peer records, doorman sleep states, polling with timeouts | `core/modules/regions/region_directory.dm` | In core |
+| Region transfers (transfer agent bridge, character travel, gateway) | Civ13 `code/modules/persistence` | Moving in |
 | Storeys and the z-level to storey map pipeline | Civ13 `code/modules/multiz`, byond-devtools `storeys` | Moving in |
 | Generic sparse saver (per-level untouched-tile baselines) | New | Being built |
 | Chat translation (players read chat in their own language) | Civ13 chat translator bridge | Moving in |

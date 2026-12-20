@@ -6,4 +6,5 @@
 #include "core\datums\weakref.dm"
 #include "core\datums\lazy_ref.dm"
 #include "core\datums\repository.dm"
+#include "core\modules\regions\region_directory.dm"
 // END_INCLUDE
