@@ -220,6 +220,20 @@ var/global/list/smoke_timer_hits = null
 		return json_encode(list("source" = "es", "translation" = "hello friends"))
 	return json_encode(list("source" = asked["target"], "translation" = asked["text"]))
 
+/datum/agent_action/smoke_echo
+	name = "smoke_echo"
+
+/datum/agent_action/smoke_echo/perform(datum/agent_api/api, datum/agent_identity/A, list/req)
+	if (!istext(req["say"]))
+		agent_fail("bad_args", "say is required")
+	return req["say"]
+
+/proc/smoke_agent(datum/agent_api/api, agent, token, action, list/args, addr = "127.0.0.1:5000")
+	var/list/input = list("agent" = agent, "token" = token, "action" = action, "request_id" = "r1")
+	if (args)
+		input["args"] = json_encode(args)
+	return json_decode(api.handle(input, addr))
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -394,6 +408,30 @@ var/global/smoke_failed = FALSE
 	V.replay(list("kind" = "return", "payloads" = list(json_encode(list("owner" = "back", "name" = "Cal")))))
 	smoke_check(V.waiting["back"] && V.waiting["back"].name == "Cal", "a replayed return builds the body again")
 	smoke_check(V.destination("someone")["home"] == "south" && V.player_link(null, "south") == "byond://play.example.org:2005", "the gateway finds a character's home region and its link")
+
+	// Agent API.
+	var/datum/agent_api/api = new
+	var/good = "abcdefghijklmnopqrstuvwxyz012345"
+	var/viewer = "zyxwvutsrqponmlkjihgfedcba543210"
+	smoke_check(!api.configure("") && smoke_agent(api, "bot", good, "status")["error"] == "disabled", "an agent API without agents refuses everything")
+	smoke_check(api.configure("# agents\nagent bot [good] observe,vars_read,vars_write,bogus\nagent viewer [viewer] observe\nagent bad short observe\nallow_address 10.0.0.9\nmystery line") && api.agents.len == 2 && !("bogus" in api.agents["bot"].scopes), "valid agents and scopes are read; invalid lines are skipped")
+	smoke_check(smoke_agent(api, "bot", good, "status", null, "192.0.2.1:1")["error"] == "address_not_allowed", "a request from an address not allowed is refused")
+	var/list/discovered = smoke_agent(api, "bot", good, "discover")
+	smoke_check(discovered["ok"] && discovered["request_id"] == "r1" && discovered["result"]["actions"]["set_var"]["allowed"] && discovered["result"]["actions"]["smoke_echo"], "discover lists core and game actions")
+	smoke_check(smoke_agent(api, "bot", good, "smoke_echo", list("say" = "hi"))["result"] == "hi" && smoke_agent(api, "bot", good, "smoke_echo")["error"] == "bad_args", "a game action answers, and agent_fail() becomes an error answer")
+	smoke_check(smoke_agent(api, "bot", good, "nope")["error"] == "unknown_action" && smoke_agent(api, "viewer", viewer, "set_var", list("target" = "world", "name" = "name", "value" = "x"))["error"] == "forbidden", "unknown actions and missing scopes are refused")
+	var/datum/smoke_entry/subject = new("s-1", "green")
+	var/list/read = smoke_agent(api, "bot", good, "get_vars", list("target" = REF(subject), "names" = list("colour", "nothing")))
+	smoke_check(read["ok"] && read["result"]["vars"]["colour"] == "green" && read["result"]["vars"]["nothing"]["missing"], "get_vars reads named variables")
+	var/list/wrote = smoke_agent(api, "bot", good, "set_var", list("target" = REF(subject), "name" = "colour", "value" = "blue"))
+	smoke_check(wrote["ok"] && subject.colour == "blue" && wrote["result"]["old"] == "green", "set_var changes a variable and reports the old value")
+	smoke_check(smoke_agent(api, "bot", good, "set_var", list("target" = REF(subject), "name" = "type", "value" = "x"))["error"] == "locked_var" && smoke_agent(api, "bot", good, "get_vars", list("target" = REF(api.agents["bot"])))["error"] == "forbidden", "locked variables and the API's own state are out of reach")
+	var/obj/smoke_item/marked = new(locate(2, 3, 1))
+	var/datum/lazy_ref/mark = lazy_ref(marked)
+	smoke_check(smoke_agent(api, "bot", good, "get_vars", list("target" = "id:[mark.target_id]", "names" = list("x")))["result"]["vars"]["x"] == 2, "a target can be named by its persistent id")
+	for (var/attempt in 1 to 5)
+		smoke_agent(api, "bot", "wrongwrongwrongwrongwrongwrong00", "status", null, "10.0.0.9:1")
+	smoke_check(smoke_agent(api, "bot", good, "status", null, "10.0.0.9:1")["error"] == "locked_out" && smoke_agent(api, "bot", good, "status")["ok"], "five failed logins lock that address out and no other")
 
 	// Chat translation.
 	var/datum/chat_translator/smoke/tr = new
