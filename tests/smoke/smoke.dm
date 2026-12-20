@@ -427,6 +427,34 @@ var/global/list/smoke_holes = list()
 /datum/core_hooks/smoke/open_to_level_above(turf/T)
 	return "[T.x],[T.y]" in smoke_holes
 
+/datum/smoke_trait_ear
+	var/gained = 0
+	var/lost = 0
+
+/datum/smoke_trait_ear/proc/on_gained(datum/source, trait)
+	SIGNAL_HANDLER
+	gained++
+
+/datum/smoke_trait_ear/proc/on_lost(datum/source, trait)
+	SIGNAL_HANDLER
+	lost++
+
+/datum/element/smoke_tag
+	bespoke = TRUE
+
+/datum/element/smoke_tag/Attach(datum/target, tag)
+	. = ..()
+	ADD_TRAIT(target, "tagged_[tag]", REF(src))
+
+/datum/element/smoke_tag/Detach(datum/target)
+	REMOVE_TRAITS_FROM(target, REF(src))
+	return ..()
+
+/datum/element/smoke_objects_only/Attach(datum/target)
+	if (!isobj(target))
+		return ELEMENT_INCOMPATIBLE
+	return ..()
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -689,6 +717,29 @@ var/global/smoke_failed = FALSE
 		qdel(thing)
 	qdel(carried)
 	core_hooks_instance = new /datum/core_hooks
+
+	// Traits and elements.
+	var/datum/smoke_entry/wearer = new("w-1", "grey")
+	var/datum/smoke_trait_ear/trait_ear = new
+	trait_ear.RegisterSignal(wearer, COMSIG_TRAIT_GAINED("magnetic"), TYPE_PROC_REF(/datum/smoke_trait_ear, on_gained))
+	trait_ear.RegisterSignal(wearer, COMSIG_TRAIT_LOST("magnetic"), TYPE_PROC_REF(/datum/smoke_trait_ear, on_lost))
+	ADD_TRAIT(wearer, "magnetic", "boots")
+	ADD_TRAIT(wearer, "magnetic", "belt")
+	smoke_check(HAS_TRAIT(wearer, "magnetic") && HAS_TRAIT_FROM(wearer, "magnetic", "belt") && !HAS_TRAIT_FROM(wearer, "magnetic", "hat") && trait_ear.gained == 1, "a trait from two sources is gained once")
+	REMOVE_TRAIT(wearer, "magnetic", "boots")
+	var/kept = HAS_TRAIT(wearer, "magnetic") && trait_ear.lost == 0
+	REMOVE_TRAITS_FROM(wearer, "belt")
+	smoke_check(kept && !HAS_TRAIT(wearer, "magnetic") && trait_ear.lost == 1 && !length(wearer.trait_sources("magnetic")), "a trait stays while any source gives it and is lost with the last")
+	var/datum/smoke_entry/tag_a = new("t-a", "red")
+	var/datum/smoke_entry/tag_b = new("t-b", "red")
+	var/datum/element/red_a = tag_a.AddElement(/datum/element/smoke_tag, "red")
+	var/datum/element/red_b = tag_b.AddElement(/datum/element/smoke_tag, "red")
+	var/datum/element/blue_a = tag_a.AddElement(/datum/element/smoke_tag, "blue")
+	smoke_check(red_a && red_a == red_b && blue_a && blue_a != red_a && HAS_TRAIT(tag_a, "tagged_red") && HAS_TRAIT(tag_a, "tagged_blue"), "a bespoke element is shared per set of arguments")
+	tag_a.RemoveElement(/datum/element/smoke_tag, "red")
+	qdel(tag_b)
+	smoke_check(!HAS_TRAIT(tag_a, "tagged_red") && HAS_TRAIT(tag_a, "tagged_blue") && !HAS_TRAIT(tag_b, "tagged_red"), "an element detaches when removed and when its target is destroyed")
+	smoke_check(isnull(tag_a.AddElement(/datum/element/smoke_objects_only)) && new /obj/smoke_item(locate(1, 1, 1)).AddElement(/datum/element/smoke_objects_only), "an element can refuse a target")
 
 	// Markdown.
 	var/datum/markdown/md = new
