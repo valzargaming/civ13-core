@@ -55,6 +55,7 @@ the foundations, and your game supplies the content.
 | Rulesets: how a round plays apart from the map; included rulesets, rules as traits, settings, start, end and report | `core/modules/rounds/rulesets.dm`, [docs/rounds.md](docs/rounds.md) | In core |
 | Tech levels: named levels and techs per scope (world, land, faction), asked by name instead of era numbers, with save data | `core/modules/tech/tech_levels.dm`, [docs/tech-levels.md](docs/tech-levels.md) | In core |
 | Places across storeys and z-levels: storey of a thing, above and below, open floors, reach, vertical walks, what an effect touches | `core/datums/places.dm`, [docs/places.md](docs/places.md) | In core |
+| Raw reference check and fixer: finds fields that point straight at other objects, CI ratchet against a baseline, rewrites them as lazy or weak fields, reads the save guard's report | `tools/refs/check_refs.py`, [docs/raw-references.md](docs/raw-references.md) | In core |
 | Z-level to storey map build step: games declare maps and profiles in `storeys.json`, one command for CI, PCs and host updates | `tools/storeys/build_storeys.py`, [docs/storey-maps.md](docs/storey-maps.md) | In core |
 | Storey pieces and storey gameplay (lofts, decks, rock storeys) | Each game's own types (Civ13 `code/modules/multiz`, PS13 `dwarfs/code/modules/storeys`), on the core's place helpers | Stays in games |
 | Generic sparse saver (per-level untouched-tile baselines) | New | Being built |
