@@ -42,7 +42,11 @@ A field that still points straight at something elsewhere is fixed when the worl
   just set.
 - A target may have been written by an earlier level's file before any link gave it a persistent id. When the load
   ends, `lazy_ref_settle_waiting()` looks on the reference's last tile (and inside what stands there) for the one
-  thing of the target's type without an id, gives it the id and binds the links. Two candidates bind neither.
+  thing of the target's type without an id, gives it the id and binds the links. Two candidates bind neither, and
+  neither does one object that two ids would claim. A failed load passes `guess = FALSE` and skips this. The saver
+  should record the place where the target's own level wrote it (it may have moved since), not where it stands now.
+- A reference imported as an empty shell (past an importer's defer depth) and bound before its fields arrive is
+  bound again when `lazy_ref_note_restored()` sees it.
 - Each fixed field is noted once per type and field in `lazy_ref_report()`, with a count and no values or names.
   `flush()` writes it to `data/logs/raw_refs.json`. `tools/refs/check_refs.py --from-report` turns the report into
   a code fix.
