@@ -53,7 +53,8 @@ the foundations, and your game supplies the content.
 | Storeys and the z-level to storey map pipeline | Civ13 `code/modules/multiz`, byond-devtools `storeys` | Moving in |
 | Generic sparse saver (per-level untouched-tile baselines) | New | Being built |
 | Chat translation: players read other players' words in their own language (server side, cached, rate limited) | `core/modules/chat/chat_translate.dm` | In core |
-| Agent and operator API (LLM players and staff tools) | Civ13 `code/modules/agent_control` | Moving in |
+| Agent API: authenticated world/Topic control for LLM players, staff tools and bots (scopes, lockout, rate limit, audit; game actions by subtype) | `core/modules/agent/agent_api.dm` | In core |
+| Agent characters, jobs, proc and verb calls | Civ13 `code/modules/agent_control` | Moving in |
 | Ask for Help assistant | Civ13 Player Help | Moving in |
 | Discord account verification and chat bridge | Civ13 accounts, webhooks; CivilizationBot | Moving in |
 | MFD frame (pop-out instrument windows) | Civ13 `code/modules/mfd` | Moving in |

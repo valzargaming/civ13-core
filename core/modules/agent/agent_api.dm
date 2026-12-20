@@ -1,0 +1,502 @@
+// The agent API: authenticated control of a world over world/Topic, for LLM players, staff tools
+// and bots.
+//
+// Every request names an agent and its secret token, comes from an allowed address (loopback
+// unless the settings name another) and may only use the scopes that agent was granted. Tokens
+// never reach a log. Failed logins lock the address out for ten minutes after five tries; each
+// agent may make 30 requests a second. Changes are logged and staff are told; reads are logged.
+//
+// Settings (configure(text), one per line, # for comments):
+//   agent <name> <token> <scope,scope,...>
+//   allow_address <ip>
+// Other lines go to the read_line() hook.
+//
+// A request is the Topic list: agent, token, action, args (a JSON object) and request_id. The
+// answer is JSON: {"ok": true, "action", "result"} or {"ok": false, "error", "detail"}.
+//
+// Actions are /datum/agent_action subtypes with a name, a scope and perform(); a game adds its own by
+// subtyping. The core has discover, status, get_vars and set_var.
+// Ported from Civ13's agent control (code/modules/agent_control/agent_control.dm).
+
+#define AGENT_API_MAX_RESPONSE 60000
+#define AGENT_API_MAX_FAILURES 5
+#define AGENT_API_LOCKOUT 6000
+#define AGENT_API_RATE_PER_SECOND 30
+#define AGENT_API_MAX_TEXT 4096
+#define AGENT_API_MAX_LIST 200
+
+var/global/agent_api_type = /datum/agent_api
+var/global/datum/agent_api/agent_api_instance = null
+
+/// Returns the agent API, made on first use.
+/proc/agent_api()
+	if (!agent_api_instance)
+		agent_api_instance = new agent_api_type
+	return agent_api_instance
+
+/// Stops the current request with an error code and detail; handle() turns it into {"ok": false}.
+/proc/agent_fail(code, detail = "")
+	var/exception/E = new("agent_api_error")
+	E.desc = "[code]:[detail]"
+	throw E
+
+/proc/agent_valid_name(name)
+	if (!istext(name) || length(name) < 1 || length(name) > 32)
+		return FALSE
+	var/static/regex/allowed = regex(@"^[A-Za-z0-9_-]+$")
+	return allowed.Find(name) ? TRUE : FALSE
+
+/proc/agent_valid_token(token)
+	if (!istext(token) || length(token) < 32 || length(token) > 128)
+		return FALSE
+	var/static/regex/allowed = regex(@"^[A-Za-z0-9_-]+$")
+	return allowed.Find(token) ? TRUE : FALSE
+
+/// Compares every character, so the time taken says nothing about where a guess went wrong.
+/proc/agent_token_matches(supplied, expected)
+	if (!istext(supplied) || !istext(expected) || length(supplied) != length(expected))
+		return FALSE
+	var/diff = 0
+	for (var/i in 1 to length(expected))
+		if (text2ascii(supplied, i) != text2ascii(expected, i))
+			diff++
+	return diff == 0
+
+/proc/agent_ref(datum/D)
+	return REF(D)
+
+/// Text without tags, cut to 1024 characters, for logs and answers.
+/proc/agent_plain_text(message)
+	var/static/regex/tags = regex(@"<[^>]*>", "g")
+	var/text = html_decode(tags.Replace("[message]", ""))
+	return length(text) > 1024 ? copytext(text, 1, 1025) : text
+
+/datum/agent_identity
+	var/name = null
+	var/tmp/token = null
+	var/list/scopes = null
+	var/tmp/rate_window = 0
+	var/tmp/rate_count = 0
+
+/datum/agent_identity/proc/has_scope(scope)
+	return ("*" in scopes) || (scope in scopes)
+
+/datum/agent_action
+	// The action's name in requests; a subtype without one is abstract.
+	var/name = null
+	var/scope = "observe"
+	// TRUE when the action only reads. Changes are logged for staff.
+	var/reads_only = TRUE
+
+/// Runs the action for agent A with the decoded request req and returns its result. Use agent_fail() to refuse.
+/datum/agent_action/proc/perform(datum/agent_api/api, datum/agent_identity/A, list/req)
+	agent_fail("unknown_action")
+
+/datum/agent_api
+	var/tmp/config_text = null
+	var/tmp/list/agents = null
+	var/tmp/list/allowed_addresses = null
+	var/tmp/list/failures = null
+	var/tmp/list/locked_until = null
+	var/tmp/list/action_table = null
+	var/tmp/datum/agent_identity/current_agent = null
+
+// ---------------------------------------------------------------------------
+// Game hooks
+
+/// Reads a settings line the core does not know. Returns TRUE when the game used it.
+/datum/agent_api/proc/read_line(list/words, line_number)
+	return FALSE
+
+/// The game's own scopes, added to the core's.
+/datum/agent_api/proc/extra_scopes()
+	return list()
+
+/// Adds the game's fields to the status action's answer.
+/datum/agent_api/proc/status_extra(list/out)
+	return
+
+/// Called before an action that changes the world runs (a persistent world may note it was played).
+/datum/agent_api/proc/before_change(datum/agent_identity/A, action)
+	return
+
+/// TRUE when an agent may not read or change the variable name on target.
+/datum/agent_api/proc/protected_var(target, name)
+	return name in list("token", "config_text", "agents", "current_agent", "computer_id", "lastKnownIP", "address")
+
+// ---------------------------------------------------------------------------
+// Settings
+
+/datum/agent_api/proc/scopes()
+	return list("*", "observe", "vars_read", "vars_write") + extra_scopes()
+
+/// Reads the settings text. Invalid lines are skipped and reported by line number, never by content.
+/datum/agent_api/proc/configure(text)
+	if (!istext(text))
+		text = ""
+	if (text == config_text)
+		return enabled()
+	config_text = text
+	agents = list()
+	allowed_addresses = list("127.0.0.1")
+	var/list/known_scopes = scopes()
+	var/line_number = 0
+	for (var/raw in splittext(text, "\n"))
+		line_number++
+		var/line = trim(replacetext(raw, ascii2text(13), ""))
+		if (!length(line) || copytext(line, 1, 2) == "#")
+			continue
+		var/list/words = list()
+		for (var/part in splittext(line, " "))
+			if (length(part))
+				words += part
+		switch (lowertext(words[1]))
+			if ("agent")
+				if (words.len < 4 || !agent_valid_name(words[2]) || !agent_valid_token(words[3]))
+					core_hooks().log_core("agent-api: ignored invalid agent line [line_number]")
+					continue
+				var/datum/agent_identity/A = new
+				A.name = words[2]
+				A.token = words[3]
+				A.scopes = list()
+				for (var/scope in splittext(lowertext(words[4]), ","))
+					if (scope in known_scopes)
+						A.scopes += scope
+				agents[A.name] = A
+			if ("allow_address")
+				if (words.len >= 2)
+					allowed_addresses |= words[2]
+			else
+				if (!read_line(words, line_number))
+					core_hooks().log_core("agent-api: ignored unknown line [line_number]")
+	return enabled()
+
+/datum/agent_api/proc/enabled()
+	return length(agents) > 0
+
+/// Action name -> action, made on first use.
+/datum/agent_api/proc/actions()
+	if (!action_table)
+		action_table = list()
+		for (var/path in typesof(/datum/agent_action))
+			var/datum/agent_action/T = path
+			if (initial(T.name))
+				var/datum/agent_action/action = new path
+				action_table[action.name] = action
+	return action_table
+
+// ---------------------------------------------------------------------------
+// Requests
+
+/datum/agent_api/proc/respond(list/payload, request_id)
+	if (request_id)
+		payload["request_id"] = request_id
+	var/text = json_encode(payload)
+	if (length(text) > AGENT_API_MAX_RESPONSE)
+		var/list/short = list("ok" = FALSE, "error" = "response_too_large", "detail" = "Narrow the request.")
+		if (request_id)
+			short["request_id"] = request_id
+		text = json_encode(short)
+	return text
+
+/datum/agent_api/proc/error(code, detail, request_id)
+	var/list/payload = list("ok" = FALSE, "error" = code)
+	if (detail)
+		payload["detail"] = "[detail]"
+	return respond(payload, request_id)
+
+/// Handles one request from world/Topic (input is the decoded Topic list, addr the caller). Returns JSON text.
+/datum/agent_api/proc/handle(list/input, addr)
+	var/request_id = input["request_id"]
+	if (!istext(request_id) || length(request_id) > 64)
+		request_id = null
+	if (!enabled())
+		return error("disabled", null, request_id)
+	var/list/peer = istext(addr) ? splittext(addr, ":") : list("")
+	var/host = peer[1]
+	if (!(host in allowed_addresses))
+		return error("address_not_allowed", null, request_id)
+	LAZYINITLIST(failures)
+	LAZYINITLIST(locked_until)
+	if (locked_until[host] && world.time < locked_until[host])
+		return error("locked_out", "Too many failed logins; try again later.", request_id)
+	var/datum/agent_identity/A = agents[input["agent"]]
+	if (!A || !agent_token_matches(input["token"], A.token))
+		failures[host] = (failures[host] || 0) + 1
+		core_hooks().log_core("AGENT: failed login from [host] (attempt [failures[host]]).")
+		if (failures[host] >= AGENT_API_MAX_FAILURES)
+			locked_until[host] = world.time + AGENT_API_LOCKOUT
+			failures -= host
+			core_hooks().alert_staff("AGENT: logins from [host] are locked out after repeated failures.")
+		if (failures.len > 256)
+			failures.Cut(1, 2)
+		if (locked_until.len > 256)
+			locked_until.Cut(1, 2)
+		return error("unauthorized", null, request_id)
+	failures -= host
+	var/now = world.timeofday
+	if (now - A.rate_window >= 10 || now < A.rate_window)
+		A.rate_window = now
+		A.rate_count = 0
+	if (++A.rate_count > AGENT_API_RATE_PER_SECOND)
+		return error("rate_limited", null, request_id)
+	var/action_name = input["action"]
+	var/list/req = list()
+	if (istext(input["args"]) && length(input["args"]))
+		try
+			req = json_decode(input["args"])
+		catch
+			return error("invalid_args", "args must be a JSON object", request_id)
+		if (!islist(req))
+			return error("invalid_args", "args must be a JSON object", request_id)
+	var/datum/agent_action/action = actions()[action_name]
+	if (!action)
+		return error("unknown_action", "Use the discover action for the catalog.", request_id)
+	if (!A.has_scope(action.scope))
+		core_hooks().log_core("AGENT [A.name] denied [action_name]: missing scope [action.scope].")
+		return error("forbidden", "Requires scope [action.scope].", request_id)
+	if (!action.reads_only)
+		before_change(A, action_name)
+	current_agent = A
+	var/result = null
+	try
+		result = action.perform(src, A, req)
+	catch (var/exception/E)
+		current_agent = null
+		if (E.name == "agent_api_error")
+			var/split = findtext(E.desc, ":")
+			return error(copytext(E.desc, 1, split), copytext(E.desc, split + 1), request_id)
+		core_hooks().log_core("AGENT [A.name] [action_name] raised [E.name] ([E.file]:[E.line]).")
+		return error("runtime_error", "[E.name] ([E.file]:[E.line])", request_id)
+	current_agent = null
+	return respond(list("ok" = TRUE, "action" = action_name, "result" = result), request_id)
+
+/// Logs a change an agent made and tells staff.
+/datum/agent_api/proc/audit(datum/agent_identity/A, action, detail)
+	core_hooks().alert_staff("AGENT [A.name]: [action][detail ? " - [detail]" : ""]")
+
+/// Logs something an agent read.
+/datum/agent_api/proc/audit_read(datum/agent_identity/A, action, detail)
+	core_hooks().log_core("AGENT [A.name]: [action][detail ? " - [detail]" : ""]")
+
+// ---------------------------------------------------------------------------
+// Values in and out
+
+/// value as JSON-safe data, bounded in size and depth.
+/datum/agent_api/proc/encode(value, depth = 0)
+	if (isnull(value))
+		return null
+	if (isnum(value))
+		if (value != value)
+			return "NaN"
+		if (value == 1.#INF || value == -1.#INF)
+			return value > 0 ? "Infinity" : "-Infinity"
+		return value
+	if (istext(value))
+		return length(value) > AGENT_API_MAX_TEXT ? copytext(value, 1, AGENT_API_MAX_TEXT + 1) : value
+	if (ispath(value))
+		return list("type" = "[value]")
+	if (value == world)
+		return list("ref" = "world", "type" = "/world")
+	if (istype(value, /client))
+		var/client/C = value
+		return list("ref" = agent_ref(C), "type" = "/client", "ckey" = C.ckey)
+	if (istype(value, /datum))
+		var/datum/D = value
+		var/list/out = list("ref" = agent_ref(D), "type" = "[D.type]")
+		if (istype(D, /atom))
+			var/atom/At = D
+			out["name"] = At.name
+			var/turf/T = get_step(At, 0)
+			if (T)
+				out["x"] = T.x
+				out["y"] = T.y
+				out["z"] = T.z
+			if (ismovable(At))
+				var/atom/movable/AM = At
+				if (AM.persistent_id)
+					out["id"] = AM.persistent_id
+		return out
+	if (islist(value))
+		var/list/L = value
+		if (depth >= 2)
+			return list("list_len" = L.len)
+		var/assoc = FALSE
+		var/list/pairs = list()
+		var/count = 0
+		for (var/key in L)
+			if (++count > AGENT_API_MAX_LIST)
+				break
+			var/assoc_value = isnum(key) ? null : L[key]
+			if (!isnull(assoc_value))
+				assoc = TRUE
+			pairs += list(list(encode(key, depth + 1), encode(assoc_value, depth + 1)))
+		var/list/flat = list()
+		for (var/list/pair in pairs)
+			flat += list(assoc ? pair : pair[1])
+		var/list/out = list("list_len" = L.len, "truncated" = L.len > AGENT_API_MAX_LIST)
+		out[assoc ? "assoc" : "list"] = flat
+		return out
+	return "[value]"
+
+/// A value from a request: scalars as they are; {"ref"}, {"id"}, {"type"}, {"turf": [x, y, z]},
+/// {"text"} and {"list"} objects resolved.
+/datum/agent_api/proc/decode(value)
+	if (!islist(value))
+		return value
+	var/list/L = value
+	if (istext(L["ref"]))
+		return resolve(L["ref"])
+	if (istext(L["id"]))
+		return resolve("id:[L["id"]]")
+	if (istext(L["type"]))
+		var/path = text2path(L["type"])
+		if (!path)
+			agent_fail("bad_type", L["type"])
+		return path
+	if (islist(L["turf"]))
+		var/list/c = L["turf"]
+		var/turf/T = c.len == 3 ? locate(c[1], c[2], c[3]) : null
+		if (!T)
+			agent_fail("bad_turf", "turf needs \[x, y, z] on the map")
+		return T
+	if ("text" in L)
+		return "[L["text"]]"
+	if (islist(L["list"]))
+		var/list/out = list()
+		for (var/item in L["list"])
+			out += list(decode(item))
+		return out
+	agent_fail("bad_value", "Objects must be ref, id, type, turf, text or list.")
+
+/// The thing a target names: world, global, a ref, id:<persistent id> (atom_repository()),
+/// client:<ckey>, ckey:<ckey> (that player's mob) or turf:x,y,z.
+/datum/agent_api/proc/resolve(target)
+	if (!istext(target) || !length(target))
+		agent_fail("bad_target", "target is required")
+	if (target == "world")
+		return world
+	if (target == "global")
+		return "global"
+	if (copytext(target, 1, 4) == "id:")
+		var/datum/D = atom_repository().get(copytext(target, 4))
+		if (!D)
+			agent_fail("not_found", "nothing live with id [copytext(target, 4)]")
+		return D
+	if (copytext(target, 1, 6) == "ckey:" || copytext(target, 1, 8) == "client:")
+		var/is_client = copytext(target, 1, 8) == "client:"
+		var/key = ckey(copytext(target, is_client ? 8 : 6))
+		for (var/client/C)
+			if (C.ckey == key)
+				if (is_client)
+					return C
+				if (C.mob)
+					return C.mob
+		agent_fail("not_found", "no [is_client ? "client" : "mob"] for [key]")
+	if (copytext(target, 1, 6) == "turf:")
+		var/list/c = splittext(copytext(target, 6), ",")
+		var/turf/T = c.len == 3 ? locate(text2num(c[1]), text2num(c[2]), text2num(c[3])) : null
+		if (!T)
+			agent_fail("not_found", "no turf there")
+		return T
+	if (copytext(target, 1, 4) == "\[0x")
+		var/datum/D = locate(target)
+		if (!D || (istype(D) && QDELETED(D)))
+			agent_fail("not_found", "ref [target] no longer exists")
+		return D
+	agent_fail("bad_target", "Use world, global, a ref, id:, client:, ckey: or turf:x,y,z")
+
+/// The variables of target (global.vars for "global"). The agent API's own state is never reachable.
+/datum/agent_api/proc/vars_of(target)
+	if (target == "global")
+		return global.vars
+	if (istype(target, /datum/agent_api) || istype(target, /datum/agent_identity))
+		agent_fail("forbidden", "the agent API's own state is not reachable")
+	var/datum/D = target
+	return D.vars
+
+// ---------------------------------------------------------------------------
+// Core actions
+
+/datum/agent_action/discover
+	name = "discover"
+
+/datum/agent_action/discover/perform(datum/agent_api/api, datum/agent_identity/A, list/req)
+	var/list/available = list()
+	var/list/table = api.actions()
+	for (var/action_name in table)
+		var/datum/agent_action/action = table[action_name]
+		available[action_name] = list("scope" = action.scope, "allowed" = A.has_scope(action.scope) ? TRUE : FALSE, "reads_only" = action.reads_only ? TRUE : FALSE)
+	return list("agent" = A.name, "scopes" = A.scopes.Copy(), "actions" = available)
+
+/datum/agent_action/status
+	name = "status"
+
+/datum/agent_action/status/perform(datum/agent_api/api, datum/agent_identity/A, list/req)
+	api.audit_read(A, "status")
+	var/players = 0
+	for (var/client/C)
+		players++
+	var/list/out = list("world" = list("name" = world.name, "port" = world.port, "time" = world.time, "timeofday" = world.timeofday, "cpu" = world.cpu, "tick_usage" = world.tick_usage, "tick_lag" = world.tick_lag, "maxx" = world.maxx, "maxy" = world.maxy, "maxz" = world.maxz), "players" = players)
+	if (scheduler_instance)
+		out["subsystems"] = scheduler_instance.report()
+	api.status_extra(out)
+	return out
+
+/datum/agent_action/get_vars
+	name = "get_vars"
+	scope = "vars_read"
+
+/datum/agent_action/get_vars/perform(datum/agent_api/api, datum/agent_identity/A, list/req)
+	var/target = api.resolve(req["target"])
+	var/list/V = api.vars_of(target)
+	var/list/names = req["names"]
+	api.audit_read(A, "get_vars", "[req["target"]] [islist(names) ? jointext(names, ",") : "all"]")
+	var/list/out = list()
+	if (islist(names))
+		if (names.len > 100)
+			agent_fail("bad_args", "at most 100 names")
+		for (var/var_name in names)
+			if (api.protected_var(target, var_name))
+				out[var_name] = list("protected" = TRUE)
+			else if (!(var_name in V))
+				out[var_name] = list("missing" = TRUE)
+			else
+				out[var_name] = api.encode(V[var_name])
+	else
+		for (var/var_name in V)
+			if (api.protected_var(target, var_name))
+				continue
+			var/value = V[var_name]
+			out[var_name] = islist(value) ? list("list_len" = length(value)) : api.encode(value, 2)
+	return list("target" = target == "global" ? "global" : api.encode(target), "vars" = out)
+
+/datum/agent_action/set_var
+	name = "set_var"
+	scope = "vars_write"
+	reads_only = FALSE
+
+/datum/agent_action/set_var/perform(datum/agent_api/api, datum/agent_identity/A, list/req)
+	var/target = api.resolve(req["target"])
+	var/var_name = req["name"]
+	if (!istext(var_name))
+		agent_fail("bad_args", "name is required")
+	if (api.protected_var(target, var_name) || (var_name in list("type", "parent_type", "vars", "ckey", "key", "gc_destroyed", "weak_reference")))
+		agent_fail("locked_var", "[var_name] cannot be edited by agents")
+	var/list/V = api.vars_of(target)
+	if (!(var_name in V))
+		agent_fail("missing_var", "no variable [var_name]")
+	if (!("value" in req))
+		agent_fail("bad_args", "value is required (null is allowed)")
+	var/value = api.decode(req["value"])
+	var/old = V[var_name]
+	V[var_name] = value
+	api.audit(A, "set_var", "[target == "global" ? "global" : "[target] ([agent_ref(target)])"].[var_name]: [agent_plain_text("[old]")] -> [agent_plain_text("[value]")]")
+	return list("name" = var_name, "old" = api.encode(old), "new" = api.encode(V[var_name]))
+
+#undef AGENT_API_MAX_RESPONSE
+#undef AGENT_API_MAX_FAILURES
+#undef AGENT_API_LOCKOUT
+#undef AGENT_API_RATE_PER_SECOND
+#undef AGENT_API_MAX_TEXT
+#undef AGENT_API_MAX_LIST
