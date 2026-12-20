@@ -1,0 +1,69 @@
+# Civ13 core
+
+The engine layer of [Civilization 13](https://github.com/Civ13/Civ13), packaged as a framework for any
+SS13-family game on BYOND. A game includes `core.dme`, pins a core version and builds its own content on top.
+Civ13 is the first game on it. Station Crew (a traditional station round) and Pocket Stronghold 13 are next.
+
+Civ13 core is its own framework. It borrows from /tg/station where tg's approach is good, but it is not a tg
+fork and it does not promise tg's interfaces. Each core system is designed for long-running, persistent,
+multi-server worlds first.
+
+## Why build on Civ13 core instead of forking /tg/station
+
+| | Civ13 core | A /tg/station fork |
+| --- | --- | --- |
+| **Starting point** | A small engine layer. You add only the systems your game needs | A complete space station game. You start by deleting or working around the station, jobs, antagonists and maps you don't want |
+| **Staying current** | Pin a core version, then bump it when you're ready. Your game code is yours, so there are no upstream merges | You keep merging a very active upstream into a diverging fork. Merges get harder every month, and most forks stop syncing |
+| **Persistence** | Built in: lazy references survive saves and level edges, objects have persistent ids, and repositories can load what isn't in memory. A generic sparse saver writes only the cells players changed | Round-based. Every round starts from the map, so long-term persistence is a custom project |
+| **Several servers, one world** | Region hosting and transfers come from Civ13's shard group: worlds that link to each other, a gateway, and characters and cargo that travel between regions through a journalled transfer agent | One server, one world. Linking servers is out of scope |
+| **Multi-storey maps** | Storeys: several floors on one z-level, so every floor of a building or a multi-deck vehicle shares one level. Mappers still draw in ordinary z-levels, and an automated build step converts each map | Stacked z-levels with open-space turfs: each floor is a separate level |
+| **Finding objects** | Repositories with pluggable cache backends (weak, memory with time to live, more to come) look objects up by id. No world scans | Global lists and `for (... in world)` loops, which get slower as worlds grow |
+| **Game-specific rules** | Kept out of the core. The core asks the game through one hooks datum (`/datum/core_hooks`), so nothing in the core names your maps, jobs or factions | Station assumptions live in base types: access, departments, the shuttle, game modes |
+| **CI** | Lean and focused on compilation, like DiscordPHP's: the core compiles cleanly on Linux and Windows and boots. Game repositories run only their own checks | You inherit tg's full CI and its maintenance load |
+| **Global initialiser size** | Registries are created on first use, so the core adds nothing to BYOND's capped global initialiser | Large eager global lists |
+| **Tooling** | Built for the same ecosystem as Civ13: the BYOND server manager launcher (several games, one host), byond-devtools (map render, lint, edit, storey conversion, MCP server), and the CivilizationBot Discord bridge | tgstation-server and tg's own tools |
+| **Licence** | AGPL-3.0, the same as tg, so code can move between the two | AGPL-3.0 |
+
+### When a tg fork is still the better choice
+
+Pick tg if you want a classic station round running this month and its content library (thousands of items,
+every job, every antagonist) matters more than persistence or several linked servers. Civ13 core gives you
+the foundations, and your game supplies the content.
+
+## What is in the core today
+
+| System | Files | Status |
+| --- | --- | --- |
+| Datum lifecycle (`qdel`, `Destroy`) and weak references | `core/datums/datum.dm`, `core/datums/weakref.dm` | In core |
+| Game hooks (world id, storeys, load state, logging) | `core/datums/hooks.dm` | In core |
+| Lazy references and the unloaded-object store | `core/datums/lazy_ref.dm` | In core |
+| Repositories and cache backends | `core/datums/repository.dm` | In core |
+| Region hosting and transfers (shard group, gateway, transfer agent bridge) | Civ13 `code/modules/persistence` | Moving in |
+| Storeys and the z-level to storey map pipeline | Civ13 `code/modules/multiz`, byond-devtools `storeys` | Moving in |
+| Generic sparse saver (per-level untouched-tile baselines) | New | Being built |
+| Component/signal composition layer | New, grown from Civ13's observer events and extensions | Planned |
+| Subsystem scheduler | New, modelled on tg's master controller | Planned |
+
+## Using it
+
+1. Add this repository to your game, for example as a git submodule at `core/`, pinned to a tag.
+2. Include `core.dme` before your own sources.
+3. Subtype `/datum/core_hooks` for your game and set `core_hook_type` to it, so the core can ask for your
+   world id, storeys, load state and logging.
+4. Find objects with `repository(kind)` and `atom_repository()`, and keep long-lived links with `lazy_ref()`.
+   See [docs/repositories.md](docs/repositories.md).
+
+The BYOND version is pinned in `tools/byond/version.json`.
+
+## Checks
+
+```bash
+DreamMaker -max_errors 0 core.dme                    # expect 0 errors, 0 warnings
+python3 tools/ci/smoke.py --byond-bin <BYOND bin>    # builds and boots the core, prints PASS
+```
+
+CI runs the same on Linux and Windows for every push and pull request.
+
+## Licence
+
+GNU Affero General Public License v3.0; see [LICENSE](LICENSE).

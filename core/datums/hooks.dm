@@ -1,0 +1,36 @@
+// Game hooks. The core asks the game through one datum instead of global procs
+// a game would have to redefine. A game subtypes /datum/core_hooks and sets
+// core_hook_type (or assigns core_hooks_instance) before world start-up.
+
+var/global/core_hook_type = /datum/core_hooks
+var/global/datum/core_hooks/core_hooks_instance = null
+
+/// Returns the game's hooks, made on first use.
+/proc/core_hooks()
+	if (!core_hooks_instance)
+		core_hooks_instance = new core_hook_type
+	return core_hooks_instance
+
+/datum/core_hooks
+
+/// A short id for this world, unique among the worlds of one host group. Part of every persistent id.
+/datum/core_hooks/proc/world_id()
+	return "w"
+
+/// The storey A stands on (0 = the ground storey). Games with storeys override it.
+/datum/core_hooks/proc/storey_of(atom/movable/A)
+	return 0
+
+/// TRUE while a world load is under way and links should wait for it to finish.
+/datum/core_hooks/proc/load_in_progress()
+	return FALSE
+
+/// Writes a line to the game's log.
+/datum/core_hooks/proc/log_core(message)
+	world.log << message
+
+/// Finishes qdel(): the base drops the datum from the map so BYOND can free it.
+/datum/core_hooks/proc/qdel_finish(datum/D)
+	if (istype(D, /atom/movable))
+		var/atom/movable/A = D
+		A.loc = null
