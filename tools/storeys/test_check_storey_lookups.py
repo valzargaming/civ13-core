@@ -27,6 +27,9 @@ FIXTURE = {
 	var/list/things = list()
 	for (var/thing in things)
 		return thing
+	var/obj/structure/toilet/W = locate() in src.loc
+	if (locate() in loc)
+		return W
 
 /obj/item/proc/land()
 	for (var/obj/O in loc) // any storey
@@ -70,7 +73,7 @@ class StoreyLookupsTest(unittest.TestCase):
         found = sorted((l.line, l.kind) for l in scanner.lookups)
         # loc on a mob, get_turf, typed turf, get_step (as obj), turf argument, locate(x, y, z).
         # Not: src contents, a plain list, loc of an item (not a tile), a line marked "any storey".
-        self.assertEqual(found, [(2, 'locate'), (3, 'for'), (6, 'locate'), (10, 'for'), (23, 'for'), (27, 'for')])
+        self.assertEqual(found, [(2, 'locate'), (3, 'for'), (6, 'locate'), (10, 'for'), (15, 'locate'), (16, 'locate'), (26, 'for'), (30, 'for')])
 
     def test_check_ratchets_and_flags_stale(self):
         scanner = cs.Scanner(self.dme)
@@ -93,13 +96,16 @@ class StoreyLookupsTest(unittest.TestCase):
         self.assertEqual(text[2], '\tfor (var/mob/M in storey_contents(get_turf(src), src))')
         self.assertEqual(text[5], '\tif (storey_locate(/obj/table, T, src))')
         self.assertEqual(text[9], '\tfor (var/obj/item/I as obj in storey_contents(get_step(src, 2), src))')
-        self.assertEqual(text[22], '\tfor (var/mob/M in T)')  # a global proc has no storey of its own
+        self.assertEqual(text[25], '\tfor (var/mob/M in T)')
+        self.assertEqual(text[14], '\tvar/obj/structure/toilet/W = storey_locate(/obj/structure/toilet, src.loc, src)')
+        self.assertEqual(text[15], '\tif (locate() in loc)')  # no type to name  # a global proc has no storey of its own
         manual = '\n'.join(out['manual'])
-        self.assertIn('code/beds.dm:23: tile lookup in //blast, which has no storey of its own', manual)
-        self.assertIn('code/beds.dm:27: tile lookup in /turf/clear', manual)
+        self.assertIn('code/beds.dm:26: tile lookup in //blast, which has no storey of its own', manual)
+        self.assertIn('code/beds.dm:16: locate() with no type', manual)
+        self.assertIn('code/beds.dm:30: tile lookup in /turf/clear', manual)
         # The rewritten lines no longer count; the two left are still new.
         status, out = self.run_tool(['check'])
-        self.assertEqual(sorted(p['line'] for p in out['problems']), [23, 27])
+        self.assertEqual(sorted(p['line'] for p in out['problems']), [16, 26, 30])
 
     def test_custom_helper_names(self):
         config = self.root / 'storeys.json'
