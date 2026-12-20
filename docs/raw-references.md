@@ -67,6 +67,13 @@ Use `--dry-run` to change nothing and `--json` for machine-readable output.
 
 ## In a game's CI
 
-Run `check` on every pull request. When it fails on a branch of the game's own repository, run `fix --new`, compile,
-and push the result to the pull request branch as a commit. A pull request from a fork gets the `check` output
-instead, since CI can't push there.
+Run `check` on every pull request. When it fails:
+
+1. CI runs `fix --new --json`, compiles, and pushes the rewrite to the pull request branch as a commit.
+2. If the fix can't be pushed, the problem goes on the pull request as a review comment on the line that declares
+   the field, with the rewrite to apply. This happens for a pull request from a fork, or when the fixed code doesn't
+   compile.
+3. Writes the fixer lists for a person (its `manual` list) also become review comments, on their own lines.
+
+The `--json` output gives everything those steps need: `fixed` holds the field keys, `files` the changed files, and
+`manual` holds `file:line: what to do`.
