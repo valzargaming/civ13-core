@@ -171,7 +171,15 @@ def fix(scanner, targets):
         expr = lookup.match.group('expr')
         if lookup.kind == 'locate':
             old = lookup.match.group(0)
-            new = f'{config["locate"]}({lookup.match.group("type").strip()}, {expr}, src)'
+            wanted = lookup.match.group('type').strip()
+            if not wanted:
+                # locate() in T takes its type from the variable it is assigned to.
+                declared = re.search(r'\bvar/((?:\w+/)+)\w+\s*=\s*$', current[: current.find(old)] if old in current else '')
+                if not declared:
+                    manual.append(f'{lookup.file}:{lookup.line}: locate() with no type; name the type and use {config["locate"]}()')
+                    continue
+                wanted = '/' + declared.group(1).rstrip('/')
+            new = f'{config["locate"]}({wanted}, {expr}, src)'
         else:
             old = lookup.match.group(0)
             new = old[: old.rindex(expr)] + f'{config["contents"]}({expr}, src)' + old[old.rindex(expr) + len(expr):]
