@@ -352,6 +352,45 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 /datum/discord_tickets/smoke/notify_staff(message)
 	LAZYADD(told, "staff: [message]")
 
+/obj/smoke_panel
+	name = "smoke panel"
+	var/speed = 0
+	var/usable = TRUE
+
+/obj/smoke_panel/mfd_pages(mob/user)
+	return list("DRIVE", "MAP")
+
+/obj/smoke_panel/mfd_usable(mob/user)
+	return usable
+
+/obj/smoke_panel/mfd_reading(page, mob/user, datum/mfd/view)
+	return list("speed" = speed, "page" = page)
+
+/obj/smoke_panel/mfd_order(page, order, value, mob/user, datum/mfd/view)
+	if (order == "faster")
+		speed++
+		return null
+	return "No."
+
+/mob/smoke_pilot
+
+/datum/mfd_frame/smoke
+	var/list/shown = list()
+	var/list/closed = list()
+	var/list/pushed = list()
+
+/datum/mfd_frame/smoke/viewer_ok(mob/M)
+	return M && !QDELETED(M)
+
+/datum/mfd_frame/smoke/show_window(mob/M, html, window)
+	shown += window
+
+/datum/mfd_frame/smoke/close_window(mob/M, window)
+	closed += window
+
+/datum/mfd_frame/smoke/push(mob/M, window, fn, text)
+	pushed += "[fn]:[text]"
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -560,6 +599,33 @@ var/global/smoke_failed = FALSE
 	for (var/attempt in 1 to 5)
 		smoke_agent(api, "bot", "wrongwrongwrongwrongwrongwrong00", "status", null, "10.0.0.9:1")
 	smoke_check(smoke_agent(api, "bot", good, "status", null, "10.0.0.9:1")["error"] == "locked_out" && smoke_agent(api, "bot", good, "status")["ok"], "five failed logins lock that address out and no other")
+
+	// Multi-function displays.
+	mfd_frame_type = /datum/mfd_frame/smoke
+	var/datum/mfd_frame/smoke/frame = mfd_frame()
+	var/mob/smoke_pilot/pilot = new(locate(1, 1, 1))
+	var/mob/smoke_pilot/stranger = new(locate(1, 1, 1))
+	var/obj/smoke_panel/panel = new(locate(1, 1, 1))
+	smoke_check(isnull(frame.open_display(pilot, panel)) && isnull(frame.open_display(pilot, panel)) && frame.open_display(pilot, panel) == "Every display is open already.", "a player opens up to the frame's number of displays")
+	var/datum/mfd/mfd1 = frame.display_of(pilot, 1)
+	var/datum/mfd/mfd2 = frame.display_of(pilot, 2)
+	smoke_check(mfd1 && mfd2 && mfd1.page == "DRIVE" && mfd2.page == "MAP" && ("mfd1" in frame.shown) && mfd1.reading()["other"] && mfd1.reading()["d"]["page"] == "DRIVE", "a second display opens on the first page the other does not show")
+	mfd1.handle(pilot, list("mfd" = "page", "v" = "MAP"))
+	smoke_check(mfd1.page == "MAP" && findtext(frame.pushed[frame.pushed.len], "mfdData:") == 1, "turning a page sends a fresh reading")
+	mfd1.handle(pilot, list("mfd" = "faster", "p" = "DRIVE"))
+	var/speed_before = panel.speed
+	mfd1.handle(pilot, list("mfd" = "faster", "p" = "MAP"))
+	mfd1.handle(pilot, list("mfd" = "faster", "p" = "MAP"))
+	stranger.name = "stranger"
+	mfd2.handle(stranger, list("mfd" = "faster", "p" = "MAP"))
+	smoke_check(speed_before == 0 && panel.speed == 1, "an order reaches the source only from its viewer, on the shown page, no faster than the order gap")
+	mfd2.handle(pilot, list("mfd" = "nope", "p" = "MAP"))
+	smoke_check("mfdSay:No." in frame.pushed, "a refused order shows the source's reason")
+	panel.usable = FALSE
+	mfd1.tick()
+	smoke_check(QDELETED(mfd1) && !frame.display_of(pilot, 1) && ("mfd1" in frame.closed), "a display the viewer can no longer use closes on its next reading")
+	frame.close_all(pilot)
+	smoke_check(!frame.display_of(pilot, 2) && !length(frame.open), "closing all of a player's displays empties the frame")
 
 	// Markdown.
 	var/datum/markdown/md = new

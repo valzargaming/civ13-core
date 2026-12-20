@@ -24,6 +24,7 @@
 #include "core\modules\discord\discord_tickets.dm"
 #include "core\modules\discord\discord_voice.dm"
 #include "core\modules\help\player_help.dm"
+#include "core\modules\mfd\mfd.dm"
 #include "core\modules\host\host_countdown.dm"
 #include "core\modules\host\host_lifecycle.dm"
 #include "core\modules\host\world_topic.dm"
