@@ -57,7 +57,8 @@ the foundations, and your game supplies the content.
 | Agent characters, jobs, proc and verb calls | Civ13 `code/modules/agent_control` | Moving in |
 | Ask for Help: questions to a helper bridge through a spool folder, hashed accounts, per-account and global limits, conversation turns | `core/modules/help/player_help.dm` | In core |
 | Ask for Help window and Markdown answers | Civ13 Player Help | Moving in |
-| Discord account verification and chat bridge | Civ13 accounts, webhooks; CivilizationBot | Moving in |
+| Discord account links: in-game codes checked with the bot over https or loopback, link list | `core/modules/discord/discord_link.dm` | In core |
+| Discord chat bridge | Civ13 webhooks; CivilizationBot | Moving in |
 | MFD frame (pop-out instrument windows) | Civ13 `code/modules/mfd` | Moving in |
 | Launcher and host hooks (updates, restarts, region groups) | Civ13 + byond-server-manager | Moving in |
 
