@@ -37,6 +37,7 @@
 #include "core\modules\regions\region_directory.dm"
 #include "core\modules\regions\transfer_agent.dm"
 #include "core\modules\regions\region_travel.dm"
+#include "core\modules\regions\remote_lookup.dm"
 #include "core\modules\rounds\rulesets.dm"
 #include "core\modules\tech\tech_levels.dm"
 // END_INCLUDE
