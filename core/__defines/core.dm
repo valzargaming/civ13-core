@@ -14,3 +14,6 @@
 
 // A string reference to a datum, usable with locate().
 #define REF(thing) ("\ref[thing]")
+
+// Lists made on first use.
+#define LAZYADD(L, I) if(!L) { L = list(); } L += I
