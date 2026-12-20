@@ -37,6 +37,56 @@ Pick tg if you want a classic station round running this month and its content l
 every job, every antagonist) matters more than persistence or several linked servers. Civ13 core gives you
 the foundations, and your game supplies the content.
 
+## Storeys: several floors on one tile
+
+BYOND allows one turf and one area per tile of a z-level. A building's upper floor, a ship's lower deck and a
+cellar can't each have their own turf on the same tile. /tg/station solves this with more z-levels, one per floor.
+Civ13 folds the floors onto one z-level as storeys.
+
+### How storeys get around one turf per tile
+
+| What a turf normally gives a floor | How a storey gets it |
+| --- | --- |
+| Something to stand on | The ground storey keeps the tile's turf. Every other storey's floor is an object (a floor piece) that wears the look of the turf it stands in for |
+| Walls | A wall piece on that storey. Rock that nobody dug is no object at all: a rock face appears only beside a dug tile |
+| Empty air | Nothing. Only floors someone built or mapped exist, so empty storeys cost no memory |
+| Which floor a thing is on | A storey number on the thing (`storey_of()`); 0 is the ground and negative storeys are cellars and holds. A held thing counts as being on its holder's storey |
+| Footsteps, slowdown, flooding, fire | Asked of the floor piece on the thing's storey, through the game's storey helpers, instead of the turf |
+| Moving, reach, sight, blasts | Storey-aware helpers (`core/datums/places.dm`). Another floor blocks reach unless stairs or a ladder join the two, and things on other storeys are hidden from view |
+
+Mappers never place floor pieces by hand. They draw each floor as an ordinary z-level, and the build step
+(`tools/storeys/build_storeys.py` with byond-devtools, [docs/storey-maps.md](docs/storey-maps.md)) folds the levels
+into storeys:
+
+- a floor turf becomes a floor piece in its look;
+- a dense turf becomes a wall piece;
+- open air or undug rock becomes nothing;
+- stairs become stairs between storeys;
+- everything else moves onto its storey's floor.
+
+### What the storeys of a tile share
+
+- **The area.** One area per tile, so its storeys share it. Facts that differ by floor, such as rooms or
+  temperature, live on the pieces or in the game's room records.
+- **Lighting corners.** In Civ13 a lamp upstairs still casts a glow on the room below, as a sensory effect.
+  Anything that needs light to work, such as reading or creatures that shun light, counts only light from its own
+  storey or from storeys open to it.
+- **Turf procs.** `ChangeTurf()` and a turf's `density` describe the ground storey only. Code that asks "can I walk
+  here" or "is this blocked" must ask the storey helpers on a storey map, not the turf.
+
+### How this differs from /tg/station
+
+| | Civ13 storeys | /tg/station multi-z |
+| --- | --- | --- |
+| Floors on a tile | Many storeys on one z-level; upper floors are objects | One turf per z-level; each floor is its own level |
+| Memory | Only built floors cost anything | Every tile of every level is a turf (255 x 255 x 5 is about 325,000 turfs) |
+| Seeing other floors | Each storey is hidden or shown per viewer; turfs are never put in `vis_contents` (it costs bandwidth) | Open-space turfs show the level below through `vis_contents` and transparency planes |
+| Above and below | `place_above()` and `place_below()` walk storeys inside a turf, then the next z-level | `GET_TURF_ABOVE` / `GET_TURF_BELOW` from the mapping subsystem's level links |
+| Falling, gas, light | Stop at a floor piece, pass where a floor is open | Pass through open-space turfs; each level has its own atmos and lighting |
+| Areas | One per tile, shared by its storeys | One per tile on each level |
+| Maps | Drawn in z-levels, folded into storeys by the build step, which runs in CI and on host updates | Drawn and run as z-levels |
+| Mixing both | The places helpers walk storeys, then stacked z-levels, so one game can use both | Z-levels only |
+
 ## What is in the core today
 
 | System | Files | Status |
