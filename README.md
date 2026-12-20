@@ -58,7 +58,7 @@ the foundations, and your game supplies the content.
 | Ask for Help: questions to a helper bridge through a spool folder, hashed accounts, per-account and global limits, conversation turns | `core/modules/help/player_help.dm` | In core |
 | Ask for Help window and Markdown answers | Civ13 Player Help | Moving in |
 | Discord account links: in-game codes checked with the bot over https or loopback, link list | `core/modules/discord/discord_link.dm` | In core |
-| Discord chat bridge | Civ13 webhooks; CivilizationBot | Moving in |
+| Discord bridge: queued world-to-bot requests (chat relays, tickets, lobby chat, voice rosters) and the bot-to-world record files, read by `poll()` | `core/modules/discord/discord_bridge.dm` | In core |
 | Discord Social SDK: chat, voice, friends and joins through Discord (world side) | Discord Social SDK thread | Being built |
 | MFD frame (pop-out instrument windows) | Civ13 `code/modules/mfd` | Moving in |
 | world/Topic routing: launcher status and ping, region directory, agent API, flood guard, game handlers by subtype | `core/modules/host/world_topic.dm` | In core |
