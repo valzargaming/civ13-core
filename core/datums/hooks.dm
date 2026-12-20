@@ -61,6 +61,19 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/tech_start_level(scope_key)
 	return null
 
+/// The region id of the world that made persistent ids starting with world_id.
+/datum/core_hooks/proc/region_of_world_id(world_id)
+	return world_id
+
+/// The region a game's own index (for example a transfer agent that tracks moves) says id is in, or null.
+/datum/core_hooks/proc/locate_remote(id)
+	return null
+
+/// TRUE when other regions may read field of a thing (A is null when it is in the unloaded store).
+/// Nothing is readable unless the game allows it.
+/datum/core_hooks/proc/remote_field_allowed(field, atom/movable/A)
+	return FALSE
+
 /// TRUE while a world load is under way and links should wait for it to finish.
 /datum/core_hooks/proc/load_in_progress()
 	return FALSE

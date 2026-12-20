@@ -527,6 +527,38 @@ var/global/list/smoke_holes = list()
 	LAZYINITLIST(changes)
 	changes += "[old_id]>[new_id]"
 
+/datum/core_hooks/smoke_remote/remote_field_allowed(field, atom/movable/A)
+	return field == "name"
+
+var/global/list/smoke_remote_peers = null
+
+/datum/remote_lookup/smoke_peer
+	var/region_name = null
+	var/list/held = null
+
+/datum/remote_lookup/smoke_peer/local_answer(id, list/fields)
+	if (held && held[id])
+		var/list/stored = held[id]
+		var/list/out = list()
+		for (var/field in fields)
+			if (core_hooks().remote_field_allowed(field, null))
+				var/value = stored[field]
+				out[field] = (istext(value) || isnum(value)) ? value : null
+		return list("state" = "loaded", "region" = region_name, "fields" = out)
+	if (forwards && forwards[id])
+		return list("state" = "moved", "region" = forwards[id])
+	return list("state" = "gone", "region" = region_name)
+
+/datum/remote_lookup/smoke_home
+	var/asks = 0
+
+/datum/remote_lookup/smoke_home/export(address, query)
+	asks++
+	var/datum/remote_lookup/smoke_peer/P = smoke_remote_peers ? smoke_remote_peers[address] : null
+	if (!P)
+		return null
+	return json_encode(P.topic(params2list(query), "127.0.0.1:9"))
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -872,6 +904,58 @@ var/global/smoke_failed = FALSE
 	qdel(tool)
 	qdel(copy)
 	tech_levels_instance = null
+	core_hooks_instance = new /datum/core_hooks
+
+	// Remote lookups.
+	core_hooks_instance = new /datum/core_hooks/smoke_remote
+	var/datum/region_directory/old_directory = region_directory_instance
+	var/datum/region_directory/group = new
+	group.region = "home"
+	group.peers = list("north" = list("address" = "10.0.0.1:2001"), "south" = list("address" = "10.0.0.2:2002"), "east" = list("address" = "10.0.0.3:2003"))
+	region_directory_instance = group
+	var/group_token = "0123456789abcdef0123456789abcdef"
+	var/datum/remote_lookup/smoke_home/home = new
+	var/datum/remote_lookup/smoke_peer/north = new
+	north.region_name = "north"
+	var/datum/remote_lookup/smoke_peer/south = new
+	south.region_name = "south"
+	smoke_remote_peers = list("10.0.0.1:2001" = north, "10.0.0.2:2002" = south)
+	var/obj/smoke_item/local_thing = new(locate(1, 1, 1))
+	local_thing.name = "lantern"
+	var/local_id = persistent_id_of(local_thing)
+	var/list/found = home.read(local_id, list("name", "desc", "bad name"))
+	smoke_check(found["state"] == "loaded" && found["region"] == "home" && found["fields"]["name"] == "lantern" && !("desc" in found["fields"]) && home.asks == 0, "a live thing is read here, with only the fields the game allows")
+	smoke_check(isnull(home.read("north-abc-1", list("name"))) && home.asks == 0 && !home.configure("short"), "lookups stay off without a long enough group token")
+	smoke_check(home.configure(group_token) && north.configure(group_token) && south.configure(group_token), "the group token turns lookups on")
+	north.note_departed("north-abc-1", "south")
+	south.held = list("north-abc-1" = list("name" = "Bo", "secret" = 5, "gear" = list(1)))
+	found = home.read("north-abc-1", list("name", "secret"))
+	smoke_check(found && found["state"] == "loaded" && found["region"] == "south" && found["fields"]["name"] == "Bo" && !("secret" in found["fields"]) && home.asks == 2, "a lookup starts at the region that made the id and follows where it went")
+	smoke_check(home.where("north-abc-1") == "south" && home.asks == 3, "the region it was found in is asked first next time")
+	smoke_check(home.read("north-zzz-9")["state"] == "gone" && home.read("west-abc-1") == null, "an unknown thing is gone and a lookup with no reachable region fails")
+	north.note_departed("north-loop-1", "south")
+	south.note_departed("north-loop-1", "north")
+	var/asks_before = home.asks
+	found = home.read("north-loop-1")
+	smoke_check(found && found["state"] == "moved" && home.asks - asks_before == 2, "a loop of forward records stops instead of going round")
+	home.note_departed("home-gone-1", "south")
+	south.held["home-gone-1"] = list("name" = "Cy")
+	smoke_check(home.where("home-gone-1") == "south" && home.save_data()["home-gone-1"] == "south", "a thing that left here is followed from this world's own forward record")
+	var/datum/remote_lookup/reloaded = new
+	reloaded.load_data(home.save_data())
+	reloaded.note_arrived("home-gone-1")
+	smoke_check(reloaded.forwards["north-loop-1"] == null && !reloaded.forwards["home-gone-1"] && reloaded.save_data().len == 0, "forward records save, load, and clear when the thing comes back")
+	group.peers["east"] = list("address" = "10.0.0.3:2003")
+	smoke_check(isnull(home.ask_region("east", "x-1", list())) && isnull(home.ask_region("nowhere", "x-1", list())), "a region that doesn't answer or isn't in the group gives no answer")
+	for (var/i in 1 to 5)
+		north.topic(list("id" = "north-abc-1", "token" = "wrong"), "10.9.9.9:1")
+	var/list/locked = north.topic(list("id" = "north-abc-1", "token" = group_token), "10.9.9.9:1")
+	var/list/other_host = north.topic(list("id" = "north-zzz-1", "token" = group_token), "10.9.9.8:1")
+	smoke_check(locked["error"] == "Locked out." && other_host["state"] == "gone", "five bad tokens lock out that host only")
+	smoke_check(home.clean_fields(list("name", "a b", "x;y", "name", 5)).len == 1, "field names are checked and deduplicated")
+	qdel(local_thing)
+	smoke_remote_peers = null
+	region_directory_instance = old_directory
 	core_hooks_instance = new /datum/core_hooks
 
 	// Markdown.
