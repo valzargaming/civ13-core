@@ -7,4 +7,5 @@
 #include "core\datums\lazy_ref.dm"
 #include "core\datums\repository.dm"
 #include "core\modules\regions\region_directory.dm"
+#include "core\modules\regions\transfer_agent.dm"
 // END_INCLUDE

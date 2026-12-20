@@ -34,3 +34,16 @@ var/global/datum/core_hooks/core_hooks_instance = null
 	if (istype(D, /atom/movable))
 		var/atom/movable/A = D
 		A.loc = null
+
+/// TRUE while the game is writing a world save. Transfer effects wait for it.
+/datum/core_hooks/proc/save_in_progress()
+	return FALSE
+
+/// One HTTP POST to a host helper on this machine. Returns the response body as text, or null when
+/// it could not be sent or did not answer within a few seconds. Sleeps. The base has no HTTP client.
+/datum/core_hooks/proc/http_post(url, body, list/headers)
+	return null
+
+/// Tells the game's staff something they must act on.
+/datum/core_hooks/proc/alert_staff(message)
+	log_core(message)

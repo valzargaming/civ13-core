@@ -33,6 +33,28 @@
 /datum/unloaded_store/smoke/has(id)
 	return id == kept_id
 
+/datum/transfer_agent/smoke
+	var/list/paths = null
+	var/list/replayed = null
+	var/load_answer = null
+	var/next_effect = 0
+
+/datum/transfer_agent/smoke/send(path, payload)
+	LAZYADD(paths, path)
+	switch (path)
+		if ("/load")
+			return load_answer
+		if ("/move")
+			next_effect++
+			return json_encode(list("ok" = TRUE, "result" = list("effect_id" = "e[next_effect]")))
+		if ("/save")
+			var/list/body = json_decode(payload)
+			return json_encode(list("ok" = TRUE, "result" = list("ledger_seq" = body["ledger_seq"] + length(body["effects"]))))
+	return null
+
+/datum/transfer_agent/smoke/replay_effect(list/entry)
+	LAZYADD(replayed, entry["effect_id"])
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -127,3 +149,29 @@ var/global/smoke_failed = FALSE
 	region_directory_instance = D
 	var/list/topic = json_decode(region_directory_topic(list("peers" = 1)))
 	smoke_check(topic["group"] == "earth" && topic["region"] == "north" && topic["peers"]["moon"] == "COLD", "the topic answer describes this world and its peers")
+
+	// Transfer agent client.
+	var/token = "0123456789abcdef0123456789abcdef"
+	var/datum/transfer_agent/smoke/T = new
+	smoke_check(!T.configure(list("port" = 80), token) && !T.enabled(), "a transfer agent on a privileged port stays off")
+	smoke_check(!T.configure(list("port" = 5000), "short") && !T.enabled(), "a transfer agent with a short token stays off")
+	smoke_check(T.configure(list("port" = 5000, "poll_seconds" = 30, "peers" = list("south", "Bad", "south")), token) && T.enabled() && T.poll_interval == 300 && T.peers.len == 1, "a transfer agent configures and keeps valid peers once")
+	smoke_check(!T.ready() && isnull(T.begin_effect("/move", list("who" = "a"))), "no effect is applied before reconciliation")
+	var/list/saved_capture = list("generation" = "g1", "effects" = list("e0"), "ledger_seq" = 4)
+	smoke_check(transfer_capture_valid(saved_capture) && !transfer_capture_valid(list("generation" = "g1", "effects" = list(), "ledger_seq" = -1)), "save captures validate")
+	T.load_answer = json_encode(list("ok" = TRUE, "result" = list("ledger_seq" = 5, "replay" = list(list("effect_id" = "e0"), list("effect_id" = "r1")))))
+	T.loaded(saved_capture, "g1")
+	smoke_check(T.ready() && T.ledger_base == 5 && T.replayed && T.replayed.len == 2 && ("r1" in T.applied), "reconciliation sets the ledger position and replays confirmed effects")
+	var/list/moved = T.begin_effect("/move", list("who" = "a"))
+	smoke_check(moved && moved["effect_id"] == "e1" && ("e1" in T.applied), "an effect the agent recorded is listed as applied")
+	var/list/cap = T.capture("g2")
+	smoke_check(transfer_capture_valid(cap) && cap["ledger_seq"] == 5 && cap["effects"].len == 3, "a capture lists the effects applied since the ledger position")
+	smoke_check(T.report_save(cap) && T.ledger_base == 8 && !length(T.applied), "a confirmed save advances the ledger and clears applied effects")
+	var/datum/transfer_agent/smoke/refused = new
+	refused.configure(list("port" = 5001), token)
+	refused.load_answer = json_encode(list("ok" = FALSE, "held" = TRUE, "error" = "ledger mismatch"))
+	refused.loaded(null, "g9")
+	smoke_check(refused.held() && !refused.ready() && refused.hold_reason == "ledger mismatch" && refused.capture("g10")["generation"] == "g9", "a refused reconciliation puts transfers on hold and saves repeat the loaded capture")
+	var/datum/transfer_agent/smoke/off = new
+	off.loaded(saved_capture, "g1")
+	smoke_check(off.capture("g2")["ledger_seq"] == 4 && !off.paths, "a world without its agent carries the loaded capture and sends nothing")
