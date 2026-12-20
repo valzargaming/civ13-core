@@ -18,6 +18,7 @@
 #include "core\modules\chat\chat_translate.dm"
 #include "core\modules\discord\discord_bridge.dm"
 #include "core\modules\discord\discord_link.dm"
+#include "core\modules\discord\discord_tickets.dm"
 #include "core\modules\help\player_help.dm"
 #include "core\modules\host\world_topic.dm"
 #include "core\modules\regions\region_directory.dm"
