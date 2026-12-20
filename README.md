@@ -45,6 +45,7 @@ the foundations, and your game supplies the content.
 | Game hooks (world id, storeys, load state, logging) | `core/datums/hooks.dm` | In core |
 | Lazy references and the unloaded-object store | `core/datums/lazy_ref.dm` | In core |
 | Repositories and cache backends | `core/datums/repository.dm` | In core |
+| Subsystem scheduler (see [docs/scheduler.md](docs/scheduler.md)) | `core/controllers/scheduler.dm` | In core |
 | Signals and components (see [docs/components.md](docs/components.md)) | `core/datums/signals.dm`, `core/datums/components.dm` | In core |
 | Region directory: group settings, peer records, doorman sleep states, polling with timeouts | `core/modules/regions/region_directory.dm` | In core |
 | Transfer agent client: journalled effects, save captures, reconciliation after a load, hold | `core/modules/regions/transfer_agent.dm` | In core |
@@ -57,7 +58,6 @@ the foundations, and your game supplies the content.
 | Discord account verification and chat bridge | Civ13 accounts, webhooks; CivilizationBot | Moving in |
 | MFD frame (pop-out instrument windows) | Civ13 `code/modules/mfd` | Moving in |
 | Launcher and host hooks (updates, restarts, region groups) | Civ13 + byond-server-manager | Moving in |
-| Subsystem scheduler | New, modelled on tg's master controller | Planned |
 
 ## Using it
 

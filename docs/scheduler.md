@@ -1,0 +1,60 @@
+# Subsystem scheduler
+
+Runs every subsystem's periodic work inside a share of each tick. It is modelled on tg's master controller but written for the core.
+
+```dm
+/datum/subsystem/weather
+	name = "Weather"
+	wait = 50 // deciseconds between fires
+	priority = 40 // higher fires first within a tick
+	init_order = 10 // higher initializes first
+	var/list/queue = null
+
+/datum/subsystem/weather/Initialize()
+	queue = list()
+	return SS_INIT_SUCCESS
+
+/datum/subsystem/weather/fire(resumed)
+	while (length(queue))
+		var/datum/front = queue[1]
+		queue.Cut(1, 2)
+		front.process_weather()
+		if (MC_TICK_CHECK)
+			return // fire(TRUE) carries on next tick
+```
+
+The game starts the scheduler once its world is ready: `scheduler().start()`.
+
+## Rules
+
+- Every subtype of `/datum/subsystem` that has a `name` is made at start-up. A type without a name is abstract.
+- `Initialize()` runs once, highest `init_order` first, before anything fires. It returns one of these:
+  - `SS_INIT_SUCCESS`;
+  - `SS_INIT_NO_NEED`;
+  - `SS_INIT_FAILURE`, which means the subsystem never fires and staff are told.
+- Each tick, the order is:
+  1. subsystems that paused last tick resume first;
+  2. then due subsystems run, highest `priority` first;
+  3. `SS_BACKGROUND` subsystems run last.
+
+  The tick stops once `world.tick_usage` passes `scheduler_tick_limit` (70% by default).
+- `fire()` never sleeps. For long work, check `MC_TICK_CHECK`, which pauses the subsystem when its share is spent.
+- If a `fire()` throws an error, it is logged. After three failures in a row the subsystem stops and staff are told; the others keep running.
+- Flags:
+
+  | Flag | Effect |
+  | --- | --- |
+  | `SS_NO_INIT` | No `Initialize()` call. |
+  | `SS_NO_FIRE` | No `fire()` calls. |
+  | `SS_BACKGROUND` | Runs after all other due subsystems. |
+  | `SS_KEEP_TIMING` | The next fire is scheduled from the last planned time, not the last actual one. |
+
+- A game turns a subsystem off with `can_fire = FALSE`.
+- `scheduler().report()` gives one line per subsystem for staff panels.
+- `CHECK_TICK` is for code that may sleep, such as start-up loops: it waits for the next tick once the share is spent.
+
+## Differences from tg
+
+- One flat queue per tick. There are no runlevels, tick-drift compensation or MC restarts.
+- Subsystems are found by type with `scheduler().get(path)`, not through globals named `SSfoo`.
+- A failing subsystem is stopped and reported; the scheduler itself is not restarted.

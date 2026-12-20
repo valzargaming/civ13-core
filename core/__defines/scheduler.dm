@@ -1,0 +1,23 @@
+// The subsystem scheduler (core/controllers/scheduler.dm).
+
+// Subsystem flags.
+#define SS_NO_INIT (1<<0) // Initialize() is never called
+#define SS_NO_FIRE (1<<1) // fire() is never called
+#define SS_BACKGROUND (1<<2) // runs after every other due subsystem, only with tick time to spare
+#define SS_KEEP_TIMING (1<<3) // the next fire is a wait after the last planned one, not after the last real one
+
+// Subsystem states.
+#define SS_IDLE 0
+#define SS_RUNNING 1
+#define SS_PAUSING 2 // fire() called pause() and returns now
+#define SS_PAUSED 3 // resumes first next tick
+
+// Initialize() results.
+#define SS_INIT_SUCCESS 1
+#define SS_INIT_FAILURE 2
+#define SS_INIT_NO_NEED 3
+
+/// In a subsystem's fire(): TRUE (after pausing it) once this tick's share is spent. Use `if (MC_TICK_CHECK) return`.
+#define MC_TICK_CHECK (world.tick_usage > scheduler_tick_limit ? pause() : FALSE)
+/// Anywhere that may sleep: waits for the next tick once this tick's share is spent.
+#define CHECK_TICK if (world.tick_usage > scheduler_tick_limit) { sleep(world.tick_lag); }

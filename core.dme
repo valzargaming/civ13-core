@@ -1,7 +1,9 @@
 // Civ13 core framework. Games include this file before their own sources.
 // BEGIN_INCLUDE
 #include "core\__defines\core.dm"
+#include "core\__defines\scheduler.dm"
 #include "core\__defines\signals.dm"
+#include "core\controllers\scheduler.dm"
 #include "core\datums\datum.dm"
 #include "core\datums\hooks.dm"
 #include "core\datums\signals.dm"
