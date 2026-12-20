@@ -42,6 +42,7 @@ The config is JSON. Every key is optional:
 | `who_roots` | `/obj`, `/mob`, `/atom/movable` | Procs of these types are fixed with src as the asker |
 | `loc_is_tile` | `/mob`, `/obj/structure`, `/obj/machinery` | Types whose `loc` is a tile |
 | `skip_prefixes` | none | Files the check ignores (the game's own storey helpers) |
+| `any_storey_types` | none | Types that belong to the whole tile rather than one storey (roofs, lighting overlays, map markers); lookups for them are never flagged |
 
 Game CI runs it like the raw reference check: the base branch's tool and baseline decide, a fix commit is pushed to
 same-repository branches when it compiles, and anything else becomes a review (`tools/refs/ci_review.py report

@@ -75,6 +75,14 @@ class StoreyLookupsTest(unittest.TestCase):
         # Not: src contents, a plain list, loc of an item (not a tile), a line marked "any storey".
         self.assertEqual(found, [(2, 'locate'), (3, 'for'), (6, 'locate'), (10, 'for'), (15, 'locate'), (16, 'locate'), (26, 'for'), (30, 'for')])
 
+    def test_whole_tile_types_are_not_flagged(self):
+        # Line 2 asks for a /obj/bed, line 3 loops over /mob, line 10 over /obj/item.
+        scanner = cs.Scanner(self.dme, {'any_storey_types': ['/obj/bed', '/mob']})
+        found = sorted(l.line for l in scanner.lookups)
+        self.assertNotIn(2, found)
+        self.assertNotIn(3, found)
+        self.assertIn(10, found)
+
     def test_check_ratchets_and_flags_stale(self):
         scanner = cs.Scanner(self.dme)
         counts = scanner.keys()
@@ -100,7 +108,7 @@ class StoreyLookupsTest(unittest.TestCase):
         self.assertEqual(text[14], '\tvar/obj/structure/toilet/W = storey_locate(/obj/structure/toilet, src.loc, src)')
         self.assertEqual(text[15], '\tif (locate() in loc)')  # no type to name  # a global proc has no storey of its own
         manual = '\n'.join(out['manual'])
-        self.assertIn('code/beds.dm:26: tile lookup in //blast, which has no storey of its own', manual)
+        self.assertIn('code/beds.dm:26: tile lookup in /proc/blast, which has no storey of its own', manual)
         self.assertIn('code/beds.dm:16: locate() with no type', manual)
         self.assertIn('code/beds.dm:30: tile lookup in /turf/clear', manual)
         # The rewritten lines no longer count; the two left are still new.
