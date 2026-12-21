@@ -28,11 +28,19 @@ with `// any storey` on its line.
 
 It flags `locate(type) in X` and `for (var/... in X)` when X is a tile: `get_turf()`, `get_step()` and their kin,
 `locate(x, y, z)`, a typed turf variable or field, or `loc` in a proc of a type that stands on a tile
-(`loc_is_tile`). `check` fails on lookups the baseline doesn't list, and on baseline entries that are gone, so the
-baseline only shrinks. Entries are counted per file, proc and line text, so moving a line doesn't change them.
+(`loc_is_tile`), and `T.contents` for any of those. Text inside a string is not code and is skipped (an
+`[interpolation]` is still read). `check` fails on lookups the baseline doesn't list, and on baseline entries that
+are gone, so the baseline only shrinks. With `--allowed-baseline` (the base branch's copy) it also fails when the
+submitted baseline adds an entry or raises a count. Entries are counted per file, proc and line text, so moving a
+line doesn't change them.
 
 `fix` rewrites flagged lookups in procs of a type that has a storey of its own (`who_roots`) to ask about src's
-storey. A lookup in a global proc, a turf or a plain datum is listed for a person, who picks whose storey it means.
+storey. A lookup in a global proc, a turf or a plain datum is listed for a person, who picks whose storey it means,
+and so is `locate(src) in T`: it asks whether that very thing is there, which a type lookup can't say.
+
+Check the asker before keeping a rewrite. Effects, roofs and covers have no storey of their own (smoke, a spray
+puff, a chimney looking at the fireplace below), and an airship aloft answers with its sky storey: those lookups
+need a storey passed in, or `// any storey` when the code filters by storey itself.
 
 The config is JSON. Every key is optional:
 
