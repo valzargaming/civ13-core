@@ -1067,11 +1067,15 @@ var/global/smoke_failed = FALSE
 	smoke_floors -= "2,2,2,0"
 	var/obj/smoke_thing/hatch/hatch = new(col_a, 1)
 	smoke_check(!storey_out_of_reach(ground, hatch) && !storey_out_of_reach(steps, loft) && storey_out_of_reach(hatch, on_ground), "a connector can answer for one asker and not another")
+	var/obj/smoke_item/stored = new(loft2)
+	var/datum/lazy_ref/stored_link = lazy_ref(stored)
+	smoke_check(stored_link.last_storey == 1, "a lazy reference to a held thing remembers its holder's storey")
 	qdel(on_flat)
 	qdel(flying)
 	qdel(on_ground)
 	qdel(on_floor)
 	qdel(hatch)
+	qdel(stored)
 	var/datum/place/up = place_above(col_b, 1)
 	smoke_check(up && up.turf == locate(3, 2, 2) && up.storey == 0 && turf_below(up.turf) == col_b && !place_open_above(col_b, 1), "above the top storey is the lowest storey of the level above, closed without a hole")
 	smoke_holes += "3,2"

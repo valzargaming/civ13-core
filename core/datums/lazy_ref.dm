@@ -220,7 +220,7 @@ var/global/list/lazy_ref_settle_calls = null
 		last_x = T.x
 		last_y = T.y
 		last_z = T.z
-		last_storey = core_hooks().storey_of(A)
+		last_storey = storey_of(A) // a held target is on its holder's storey
 	if (istype(A.loc, /atom/movable))
 		var/atom/movable/holder = A.loc
 		// Only a holder that already has an id is named: giving every
