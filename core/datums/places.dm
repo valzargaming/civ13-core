@@ -33,9 +33,7 @@
 
 /// The turf A is on, or A when it is a turf; null when it is nowhere on the map.
 /proc/turf_of(atom/A)
-	while (A && !isturf(A))
-		A = A.loc
-	return A
+	return isarea(A) ? null : get_step(A, 0) // a held or stored thing counts at any depth
 
 /// The thing A is held or stored by that stands on a turf (A itself when it does).
 /proc/outermost_holder(atom/A)
@@ -94,7 +92,7 @@
 	if (!T)
 		return null
 	if (!storeys_in_use())
-		return locate(type) in T
+		return locate(type) in T // any storey: there is only the ground
 	return storey_locate_at(type, T, storey_of(who))
 
 /// The first thing of type on T on storey (0: the ground storey), or null.
@@ -102,9 +100,10 @@
 	if (!T)
 		return null
 	if (!isturf(T) || !storeys_in_use())
-		return locate(type) in T
-	for (var/atom/movable/A in T)
-		if (istype(A, type) && !QDELETED(A) && core_hooks().storey_of(A) == storey)
+		return locate(type) in T // any storey: there is only the ground
+	var/datum/core_hooks/hooks = core_hooks()
+	for (var/atom/movable/A in T) // any storey: the storey is checked below
+		if (istype(A, type) && !QDELETED(A) && hooks.storey_of(A) == storey)
 			return A
 	return null
 
@@ -121,8 +120,9 @@
 	if (!isturf(T) || !storeys_in_use())
 		return T
 	. = list()
-	for (var/atom/movable/A in T)
-		if (core_hooks().storey_of(A) == storey)
+	var/datum/core_hooks/hooks = core_hooks()
+	for (var/atom/movable/A in T) // any storey: the storey is checked below
+		if (hooks.storey_of(A) == storey)
 			. += A
 
 /// The turf stacked above T on the level above, or null.
