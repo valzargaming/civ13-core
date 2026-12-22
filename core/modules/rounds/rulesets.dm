@@ -182,15 +182,32 @@ var/global/datum/round_rules/round_rules_instance = null
 	values = R.resolved_settings()
 	return null
 
-/// Starts the round with players (a count or a list). Returns a refusal text, or null.
-/datum/round_rules/proc/start(players)
+/// Why no round can start right now, whatever the ruleset, or null.
+/datum/round_rules/proc/not_now()
 	if (state != ROUND_NOT_STARTED)
 		return "The round has already started."
 	if (!current)
 		return "No ruleset was chosen."
-	var/refused = current.refusal(players)
+	if (core_hooks().load_in_progress())
+		return "The world is still loading."
+	if (core_hooks().save_in_progress())
+		return "The world is being saved."
+	return null
+
+/// Starts the round with players (a count or a list). force skips the ruleset's and the game's own checks (too
+/// few players, say), for staff who start it anyway. Returns a refusal text, or null.
+/datum/round_rules/proc/start(players, force = FALSE)
+	var/refused = not_now()
 	if (refused)
 		return refused
+	if (!force)
+		refused = current.refusal(players)
+		if (refused)
+			return refused
+		// The checks may sleep; another start, a load or a save may have begun meanwhile.
+		refused = not_now()
+		if (refused)
+			return refused
 	state = ROUND_SETTING_UP
 	refused = current.setup(players)
 	if (refused)
@@ -207,6 +224,9 @@ var/global/datum/round_rules/round_rules_instance = null
 /// Asks the ruleset whether the round is over, once every check_wait. The Round rules subsystem calls it.
 /datum/round_rules/proc/check()
 	if (state != ROUND_RUNNING || world.time < next_check)
+		return
+	// The world is not itself during a load or a save: a team may look dead because nobody is in yet.
+	if (core_hooks().load_in_progress() || core_hooks().save_in_progress())
 		return
 	next_check = world.time + current.check_wait
 	var/reason = current.check_finished()

@@ -29,6 +29,7 @@ from the map, which says where the round plays, so one map can host several rule
 round_rules().options(players)        // ids a vote may offer
 round_rules().choose("extended")      // refusal text or null
 round_rules().start(players)          // refusal text or null
+round_rules().start(players, TRUE)    // staff start it anyway: no player count or map check
 round_rules().rule("antagonists")     // FALSE
 round_rules().setting("shuttle_vote_minutes", 90)
 round_rules().finish("Staff ended the round.")
@@ -45,6 +46,8 @@ round_rules().report()                // round-end lines
 - `start()` checks `min_players`, `max_players` and the game's `core_hooks().ruleset_refusal(ruleset, players)`
   (for example a map that doesn't suit the ruleset). Then it runs `setup()`, and then `started()`.
   `COMSIG_ROUND_STARTED` is sent on `round_rules()`.
+- While `core_hooks().load_in_progress()` or `save_in_progress()` is TRUE, no round starts (not even a forced one) and
+  a running one is not checked for its end.
 - The Round rules subsystem calls `check_finished()` every `check_wait` deciseconds. A reason ends the round:
   `finished(reason)` runs, then `COMSIG_ROUND_FINISHED`.
 - `reset()` clears the round, for worlds that run another round without rebooting. Persistent worlds that never

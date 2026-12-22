@@ -1093,6 +1093,19 @@ var/global/smoke_failed = FALSE
 	rr.reset()
 	crew.finish_now = null
 	qdel(rule_ear)
+	rr.choose("smoke_crew")
+	core_hooks_instance = new /datum/core_hooks/smoke_loading
+	smoke_check(rr.start(5, TRUE) == "The world is still loading." && rr.state == ROUND_NOT_STARTED, "no round starts while the world loads")
+	core_hooks_instance = null
+	smoke_check(isnull(rr.start(1, TRUE)) && rr.state == ROUND_RUNNING, "staff can start a round with too few players")
+	crew.finish_now = "Everyone is gone."
+	rr.next_check = 0
+	core_hooks_instance = new /datum/core_hooks/smoke_loading
+	rr.check()
+	smoke_check(rr.state == ROUND_RUNNING, "a round doesn't end while the world loads or saves")
+	core_hooks_instance = null
+	rr.reset()
+	crew.finish_now = null
 
 	// Tech levels.
 	core_hooks_instance = new /datum/core_hooks/smoke_tech
