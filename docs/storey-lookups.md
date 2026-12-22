@@ -26,7 +26,7 @@ with `// any storey` on its line.
     python3 tools/storeys/check_storey_lookups.py baseline --dme game.dme --baseline storey-baseline.json [--next --allowed-baseline base.json]
     python3 tools/storeys/check_storey_lookups.py fix   --dme game.dme --baseline storey-baseline.json (--new | --prefix code/x | --file code/x.dm)
 
-It flags `locate(type) in X`, `for (var/... in X)` and `for (M in X)` when X is a tile: `get_turf()`, `get_step()`
+It flags `locate(type) in X` (also written `locate(type, X)`), `for (var/... in X)` and `for (M in X)` when X is a tile: `get_turf()`, `get_step()`
 and their kin, `locate(x, y, z)`, a typed turf variable or field (the variable of a loop over tiles included), `loc`
 in a proc of a type that stands on a tile (`loc_is_tile`), `M.loc` with M of such a type, and `T.contents` for any of
 those. Text inside a string is not code and is skipped (an
