@@ -69,7 +69,8 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 /datum/mfd_frame/proc/page_html()
 	return "<!DOCTYPE html><html><body><pre id='d'>@@DATA@@</pre></body></html>"
 
-/// TRUE while M can hold a display open at all: connected and awake.
+/// TRUE while M can hold a display open at all. The base asks only for a connected player; a game adds
+/// its own rule, such as being awake.
 /datum/mfd_frame/proc/viewer_ok(mob/M)
 	return M && !QDELETED(M) && M.client
 

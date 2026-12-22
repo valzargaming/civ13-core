@@ -23,7 +23,8 @@ var/global/datum/markdown/markdown_instance = null
 /datum/markdown
 	// Longest text rendered.
 	var/max_length = 4000
-	// When set, only links starting with one of these become links; others stay text.
+	// When set, only links starting with one of these become links; others stay text. End each with "/",
+	// so a longer host name never matches.
 	var/list/link_prefixes = null
 
 /// Text as HTML, escaped.
@@ -150,7 +151,10 @@ var/global/datum/markdown/markdown_instance = null
 					plain = ""
 					i = end + run - 1
 					continue
-		plain += copytext(value, i, i + 1)
+		// Take the whole character: half of a multi-byte one reads back as a replacement character.
+		var/bytes = c > 127 ? length(ascii2text(c)) : 1
+		plain += copytext(value, i, i + bytes)
+		i += bytes - 1
 	return result + escape(plain)
 
 /// Converts text written in basic markdown into safe HTML. Returns null for text that is not
