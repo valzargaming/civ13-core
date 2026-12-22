@@ -140,7 +140,7 @@ var/global/datum/player_help/player_help_instance = null
 /datum/player_help/proc/heartbeat_fresh()
 	return root && heartbeat_confirmed && world.time - heartbeat_time < 100 ? TRUE : FALSE
 
-/// "Try again [when]", with where else to look when the game names a place.
+/// "Try again" and when, with where else to look when the game names a place.
 /datum/player_help/proc/try_again(when)
 	return "Try again [when][elsewhere ? ", or [elsewhere]" : ""]."
 
@@ -231,7 +231,7 @@ var/global/datum/player_help/player_help_instance = null
 		i += length(ascii2text(codepoint))
 
 /// Writes request for a reserved slot and marks it ready. entry is what poll() needs to deliver the
-/// answer; with entry["external"] TRUE poll() leaves the answer to whoever sent the request
+/// answer; with "external" TRUE in entry, poll() leaves the answer to whoever sent the request
 /// (matching_response(), then clear_slot()) and only frees a slot nobody came back for. Returns the
 /// request's id, or null (with the slot freed) when it was too large or could not be written.
 /datum/player_help/proc/send(slot, account, list/request, list/entry)
