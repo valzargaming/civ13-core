@@ -32,11 +32,13 @@ var/global/datum/chat_translator/chat_translator_instance = null
 	return chat_translator_instance
 
 /// Wraps words a player said so the chat window may translate them, or marks them as not understood
-/// (never translated). Lines with neither mark are game messages and stay as they are.
-/proc/chat_translate_mark(message, understood, sender = null)
+/// (never translated). Lines with neither mark are game messages and stay as they are. ooc_body adds
+/// the "message" class the chat window styles an out-of-character line's words with.
+/proc/chat_translate_mark(message, understood, sender = null, ooc_body = FALSE)
 	if (!understood)
 		return "<span class='chat-notr'>[message]</span>"
-	return sender ? "<span class='chat-tr' data-chat-translate-sender='[sender]'>[message]</span>" : "<span class='chat-tr'>[message]</span>"
+	var/classes = ooc_body ? "message chat-tr" : "chat-tr"
+	return sender ? "<span class='[classes]' data-chat-translate-sender='[sender]'>[message]</span>" : "<span class='[classes]'>[message]</span>"
 
 /datum/chat_translator
 	var/url = null
@@ -238,7 +240,14 @@ var/global/datum/chat_translator/chat_translator_instance = null
 		var/split = findtext(key, "\n")
 		var/lang = copytext(key, 1, split)
 		var/text = copytext(key, split + 1)
-		var/list/result = parse_reply(post(json_encode(list("text" = text, "target" = lang))), lang, text)
+		var/reply = null
+		// A game's HTTP client may fail outright (its library is missing): that is a failed call, and
+		// must not end this loop with running still set.
+		try
+			reply = post(json_encode(list("text" = text, "target" = lang)))
+		catch (var/e)
+			core_hooks().log_core("Chat translation: the request failed: [e].")
+		var/list/result = parse_reply(reply, lang, text)
 		var/list/W = waiting[key]
 		waiting -= key
 		if (!result)
@@ -271,7 +280,8 @@ var/global/datum/chat_translator/chat_translator_instance = null
 		answer = json_decode(body)
 	catch
 		return null
-	if (!islist(answer))
+	// An error answer ({"error": ...}) is a failure, not a line that needs no translation.
+	if (!islist(answer) || !istext(answer["translation"]))
 		return null
 	var/source = lowertext(copytext("[answer["source"]]", 1, 3))
 	var/translation = trim(copytext_char("[answer["translation"]]", 1, CHAT_TRANSLATE_MAX_CHARS * 2))
