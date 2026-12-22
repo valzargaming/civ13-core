@@ -20,6 +20,7 @@
 #include "core\modules\limbs\limb_poses.dm"
 #include "core\modules\limbs\limb_rig.dm"
 #include "core\modules\limbs\limb_gaits.dm"
+#include "core\modules\limbs\limb_views.dm"
 #include "core\modules\mfd\mfd.dm"
 #include "core\modules\host\host_countdown.dm"
 #include "core\modules\host\host_lifecycle.dm"

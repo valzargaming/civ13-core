@@ -739,7 +739,6 @@ var/global/list/smoke_remote_peers = null
 	S.body = M.icon
 	S.worn = list(image('smoke_tile.dmi'))
 	S.r_held = list(image('smoke_tile.dmi'))
-	S.layer = M.layer
 	return S
 
 /datum/limb_routine/smoke
@@ -1378,29 +1377,33 @@ var/global/smoke_failed = FALSE
 	side_camera.move_cut(1)
 	smoke_check(side.cut == 1 && side.copied == 2, "moving the cut leaves out what is nearer than it")
 	// Moving limbs.
-	var/datum/limb_joints/joints = core_hooks().limb_joints(null)
-	var/still = TRUE
-	for (var/way in list(NORTH, SOUTH, EAST, WEST))
-		var/list/at_rest = joints.matrices(list(), way)
-		for (var/joint in at_rest)
-			if (!smoke_same_matrix(at_rest[joint], matrix()))
-				still = FALSE
-	smoke_check(still, "a body standing still is drawn exactly where its icon is")
-	var/list/crouch = joints.matrices(limb_pose(rl = 50, rk = -90, ll = 50, lk = -90), SOUTH)
-	var/matrix/crouched = crouch["torso"]
-	smoke_check(crouched.f < -2 && crouched.f > -8, "bent legs lower the trunk ([crouched.f])")
 	var/list/swapped = limb_pose_mirrored(limb_pose(ra = 40, lk = 7, lean = 3, nod = 2))
 	smoke_check(swapped["l_arm"] == 40 && swapped["r_knee"] == 7 && swapped["lean"] == -3 && swapped["nod"] == 2, "a mirrored pose swaps sides")
 	smoke_check(isnull(pilot.limbs()) && !pilot.limbs_moved("walk", 0, 32, 5), "a mob without masks has no limbs")
 	var/mob/smoke_dancer/dancer = new(ground)
 	dancer.alpha = 200
 	dancer.dir = SOUTH
+	var/obj/effect/limb_rig/rig = dancer.limbs()
+	var/still = TRUE
+	for (var/way in list(NORTH, SOUTH, EAST, WEST))
+		rig.face_all(way)
+		var/list/at_rest = rig.pose_matrices(list())
+		for (var/joint in at_rest)
+			if (!smoke_same_matrix(at_rest[joint], matrix()))
+				still = FALSE
+	smoke_check(still, "a body standing still is drawn exactly where its icon is")
+	rig.face_all(SOUTH)
+	var/list/crouch = rig.pose_matrices(limb_pose(rl = 50, rk = -90, ll = 50, lk = -90))
+	var/matrix/crouched = crouch["torso"]
+	smoke_check(crouched.f < -2 && crouched.f > -8, "bent legs lower the trunk ([crouched.f])")
+	smoke_check(rig.pose_matrices(limb_pose(rl = 50, rk = -90, ll = 50, lk = -90)) == crouch, "a pose is worked out once")
+	var/obj/effect/limb_rig/turned = rig.seen_from(90)
+	smoke_check(turned != rig && turned.facing == turn(SOUTH, 90) && turned.render_target && rig.seen_from(90) == turned && rig.rigs().len == 2, "a player whose map is turned sees another side")
 	var/walked = dancer.limbs_moved("walk", 0, 32, 5)
-	var/obj/effect/limb_rig/rig = dancer.limb_rig
-	smoke_check(walked && rig && rig.mode == LIMBS_GAIT && rig.pieces.len == 15 && dancer.alpha == 0 && (rig in dancer.vis_contents), "a step swings the limbs of a mob that has them")
+	smoke_check(walked && rig && rig.mode == LIMBS_GAIT && turned.mode == LIMBS_GAIT && rig.pieces.len == 16 && dancer.alpha == 0 && (rig in dancer.vis_contents), "a step swings the limbs of a mob that has them")
 	smoke_check(!dancer.limbs_moved("no such gait", 0, 32, 5), "an unknown gait does nothing")
 	sleep(20)
-	smoke_check(QDELETED(rig) && isnull(dancer.limb_rig) && dancer.alpha == 200 && !dancer.vis_contents.len, "the limbs rest and go once the steps end")
+	smoke_check(QDELETED(rig) && QDELETED(turned) && isnull(dancer.limb_rig) && dancer.alpha == 200 && !dancer.vis_contents.len, "the limbs rest and go once the steps end")
 	var/datum/limb_routine/smoke/routine = new
 	rig = dancer.limbs()
 	rig.perform(routine, 2)
