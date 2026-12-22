@@ -8,7 +8,7 @@
 //   "update"      the host moves the world to an updated build
 //   "reboot"      a plain restart without a save first
 //
-// The game says how players hear it (say), what Discord hears (announce) and whether the stop
+// The game says how players hear it (say, say_cancelled), what Discord hears (announce) and whether the stop
 // must wait for something first (before_stop), by subtyping /datum/host_countdown and setting
 // host_countdown_type.
 // Ported from Civ13's planned shutdown notices.
@@ -80,6 +80,10 @@ var/global/datum/host_countdown/host_countdown_instance = null
 	else
 		world << "<b>Attention - Server [noun(kind)] in [time_text(seconds)].</b>"
 
+/// Tells every player that staff called the stop off.
+/datum/host_countdown/proc/say_cancelled(kind)
+	world << "<b>The planned server [noun(kind)] was called off. Play on.</b>"
+
 /// Tells the outside world (Discord): event is "scheduled" or "cancelled". Must not sleep for long.
 /datum/host_countdown/proc/announce(event, kind, seconds, reason)
 	core_hooks().log_core("Planned [noun(kind)] ([kind]) [event][event == "scheduled" ? " in [seconds] s" : ""][istext(reason) ? ": [reason]" : ""].")
@@ -123,7 +127,7 @@ var/global/datum/host_countdown/host_countdown_instance = null
 		return FALSE
 	var/old_kind = kind
 	clear()
-	world << "<b>The planned server [noun(old_kind)] was called off. Play on.</b>"
+	say_cancelled(old_kind)
 	announce("cancelled", old_kind, 0, istext(by) ? "called off by [by]" : null)
 	return TRUE
 
