@@ -1311,7 +1311,7 @@ var/global/smoke_failed = FALSE
 		tr.handle_topic(reader, list("chat_translate" = "[10 + attempt]", "lang" = "en", "text" = "guten tag [attempt]"))
 	smoke_check(tr.paused_until > world.time && tr.answers.len == 8 && tr.answers[8][3] == "", "three translator failures in a row pause translation and every request is still answered")
 
-	smoke_check(trim(" \tread me [ascii2text(13)]\n") == "read me" && trim("") == "", "trim drops spaces, tabs and line ends from both edges")
+	smoke_check(trim(" \tread me [ascii2text(13)]\n") == "read me" && trim("") == "" && trim(null) == "" && trim(5) == "" && trim(ascii2text(1) + "a") == "a", "trim drops spaces, line ends and control characters from both edges, and what isn't text")
 
 	// Host lifecycle and planned stop countdowns.
 	host_lifecycle_type = /datum/host_lifecycle/smoke
