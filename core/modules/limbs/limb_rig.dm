@@ -818,7 +818,7 @@ var/global/list/limb_moves_kept = null
 	mode = new_mode
 	grip = hold
 	wrist = new_wrist
-	find_holds()
+	held_again()
 
 /// Brings the limbs to rest and drops the rig a little later, unless something moves them first.
 /obj/effect/limb_rig/proc/rest(time = 1.5)
