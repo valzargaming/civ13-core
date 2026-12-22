@@ -37,6 +37,8 @@ var/global/datum/player_help/player_help_instance = null
 /datum/player_help
 	// The spool folder, ending in "/"; null while Ask for Help is off.
 	var/root = null
+	// Where else to look, added to "try again" notices, such as "use the player wiki"; null to add nothing.
+	var/elsewhere = null
 	var/list/limits = list("cooldown_seconds" = 10, "burst_requests" = 5, "burst_seconds" = 120, "window_requests" = 10, "window_seconds" = 600, "global_requests" = 30, "global_seconds" = 60, "max_accounts" = 2048, "queue_slots" = 8)
 	var/tmp/list/pending = null // "slot" -> entry
 	var/tmp/list/accounts = null // account -> ask times
@@ -61,8 +63,9 @@ var/global/datum/player_help/player_help_instance = null
 /datum/player_help/proc/answered(asker, question, answer, answer_format, followed_up)
 	return
 
-/// Tells the asker why their question was not answered, giving the question back.
-/datum/player_help/proc/refused(asker, notice, question)
+/// Tells the asker why their question was not answered, giving the question back. reason is "rate_limited",
+/// "busy", "failed", "timeout" or "conversation_dropped".
+/datum/player_help/proc/refused(asker, notice, question, reason)
 	return
 
 /// The helper answered without the earlier conversation it was sent, so its answer was dropped. The game
@@ -131,7 +134,15 @@ var/global/datum/player_help/player_help_instance = null
 			heartbeat_confirmed = TRUE
 		sequence = health["sequence"]
 		heartbeat_time = world.time
-	return heartbeat_confirmed && world.time - heartbeat_time < 100
+	return heartbeat_fresh()
+
+/// TRUE when the last poll found the bridge beating. Reads no file.
+/datum/player_help/proc/heartbeat_fresh()
+	return root && heartbeat_confirmed && world.time - heartbeat_time < 100 ? TRUE : FALSE
+
+/// "Try again [when]", with where else to look when the game names a place.
+/datum/player_help/proc/try_again(when)
+	return "Try again [when][elsewhere ? ", or [elsewhere]" : ""]."
 
 /// Takes a queue slot for account. Returns the slot number, or text saying why not. Never sleeps.
 /datum/player_help/proc/reserve(account)
@@ -254,7 +265,7 @@ var/global/datum/player_help/player_help_instance = null
 /// exchange must never lose it). Returns TRUE when sent, or text saying why not.
 /datum/player_help/proc/ask(asker, key, question, list/turns = null, keep_turns = FALSE)
 	if (!available())
-		return "The helper is unavailable right now. Try again later."
+		return "The helper is unavailable right now. [try_again("later")]"
 	question = trim(question)
 	if (!istext(question) || !length(question) || length(question) > 500)
 		return "Please keep your question to 1 through 500 characters."
@@ -335,7 +346,7 @@ var/global/datum/player_help/player_help_instance = null
 			if (world.time >= entry["deadline"])
 				clear_slot(i)
 				if (asker)
-					refused(asker, "The helper took too long to answer. Try again in a moment.", question)
+					refused(asker, "The helper took too long to answer. [try_again("in a moment")]", question, "timeout")
 			continue
 		// The slot goes first: a game hook that fails must not deliver the same answer again next time.
 		clear_slot(i)
@@ -346,15 +357,15 @@ var/global/datum/player_help/player_help_instance = null
 		else if (response["status"] == "ok" && entry["had_history"] && response["conversation_protocol"] != 1)
 			// Answered without the conversation the question refers to: such an answer would mislead.
 			conversation_dropped(asker)
-			refused(asker, "The helper did not accept the earlier conversation, so it was cleared. Ask your question again.", question)
+			refused(asker, "The helper did not accept the earlier conversation, so it was cleared. Ask your question again.", question, "conversation_dropped")
 		else if (response["status"] == "ok" && answer_format && istext(answer) && length(answer) && length(answer) <= 4000)
 			answered(asker, question, answer, answer_format, entry["conversation"] && response["conversation_protocol"] == 1)
 		else if (response["status"] == "rate_limited")
-			refused(asker, "You are asking faster than the helper allows. Wait [clamp(text2num("[response["retry_seconds"]]"), 1, 86400)] seconds, then ask again.", question)
+			refused(asker, "You are asking faster than the helper allows. Wait [clamp(text2num("[response["retry_seconds"]]"), 1, 86400)] seconds, then ask again.", question, "rate_limited")
 		else if (response["status"] == "busy" || response["status"] == "pending")
-			refused(asker, "The helper is busy with other questions. Wait [clamp(text2num("[response["retry_seconds"]]"), 1, 86400)] seconds, then ask again.", question)
+			refused(asker, "The helper is busy with other questions. Wait [clamp(text2num("[response["retry_seconds"]]"), 1, 86400)] seconds, then ask again.", question, "busy")
 		else
-			refused(asker, "The helper could not answer that. Try again in a moment.", question)
+			refused(asker, "The helper could not answer that. [try_again("in a moment")]", question, "failed")
 
 /// Polls the spool twice a second while Ask for Help is on.
 /datum/subsystem/player_help
