@@ -28,7 +28,8 @@
 #define CALLBACK new /datum/callback
 
 // addtimer() flags (core/controllers/subsystems/timer.dm).
-#define TIMER_UNIQUE (1<<0) // a second timer for the same callback target and proc is refused while the first waits
+#define TIMER_UNIQUE (1<<0) // a second timer for the same callback (target, proc and arguments) is refused while the first waits
 #define TIMER_OVERRIDE (1<<1) // with TIMER_UNIQUE: the new timer replaces the waiting one
 #define TIMER_LOOP (1<<2) // fires every wait until deltimer()
 #define TIMER_STOPPABLE (1<<3) // kept for ported code: every timer returns an id
+#define TIMER_NO_HASH_WAIT 0 // kept for ported code: the wait never tells two unique timers apart

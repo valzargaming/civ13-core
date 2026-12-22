@@ -78,16 +78,19 @@ deltimer(id)
 ```
 
 - Timers fire from the Timers subsystem, so nothing fires until `scheduler().start()`.
-- A callback whose target was destroyed does nothing, so its timer is dropped without being called.
+- Destroying a callback's target drops its timers at once, so a long timer never keeps a destroyed thing in memory.
+- A wait is rounded up to whole ticks and is one tick at least, also for a loop or a timer that starts itself again.
+- A callback that fails is logged through `core_hooks().caught_error()`; the other timers go on.
 - Flags:
 
   | Flag | Effect |
   | --- | --- |
-  | `TIMER_UNIQUE` | While one timer for a target and proc is waiting, a second is refused and returns the first one's id. |
+  | `TIMER_UNIQUE` | While one timer for the same target, proc and arguments is waiting, a second is refused and returns the first one's id. The wait makes no difference. |
   | `TIMER_UNIQUE` with `TIMER_OVERRIDE` | The new timer replaces the waiting one. |
   | `TIMER_LOOP` | Fires every wait until `deltimer()`. |
 
-- Every timer returns an id. `TIMER_STOPPABLE` is accepted so ported code compiles.
+- Every timer returns an id. `TIMER_STOPPABLE` and `TIMER_NO_HASH_WAIT` are accepted so ported code compiles. There are
+  no client-time timers.
 
 ## Differences from tg
 
