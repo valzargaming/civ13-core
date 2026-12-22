@@ -51,7 +51,7 @@ The Topic keyword is `host_lifecycle`. If a game's launcher already uses another
 
 Subtype `/datum/host_countdown` and set `host_countdown_type` to change how the countdown behaves:
 
-- `say(kind, seconds, first)`: how players hear it.
+- `say(kind, seconds, first)` and `say_cancelled(kind)`: how players hear it.
 - `announce(event, kind, seconds, reason)`: what Discord hears.
 - The `headline`, `detail` and `noun` texts.
 - `before_stop(kind, serial)`: holds the stop while something unsafe is happening.
