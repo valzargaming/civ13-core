@@ -137,7 +137,8 @@ into storeys:
    Moving to a newer core is an ordinary PR that bumps the submodule; Dependabot can open those.
 2. Include `core\core.dme` before your own sources, above `// BEGIN_INCLUDE` (Dream Maker sorts that block). A game
    that moves over step by step includes `core\core_base.dme` first: the datum lifecycle, signals, callbacks, saved
-   references, repositories, places and text, without the scheduler, timers and host modules.
+   references, repositories, places and text, without the scheduler, timers and host modules. It moves on to
+   `core\core_timers.dme` (the same plus the scheduler and timers) once it drops its own.
 3. Subtype `/datum/core_hooks` for your game and set `core_hook_type` to it, so the core can ask for your
    world id, storeys, load state and logging.
 4. Find objects with `repository(kind)` and `atom_repository()`, and keep long-lived links with `lazy_ref()`.
