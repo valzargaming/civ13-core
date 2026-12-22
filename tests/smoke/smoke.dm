@@ -526,6 +526,25 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 
 var/global/smoke_flat_world = FALSE
 
+/obj/smoke_thing/drawn
+	icon = 'tests/smoke/smoke_tile.dmi'
+	dir = EAST
+
+/datum/side_view/smoke
+	var/rise = 1
+
+/datum/side_view/smoke/climb_rise(atom/A)
+	return rise
+
+/datum/side_view/smoke/fluid_share(turf/T, storey)
+	return storey == -1 ? 0.5 : 0
+
+/datum/side_view_camera/smoke
+	var/watching = TRUE
+
+/datum/side_view_camera/smoke/usable()
+	return watching
+
 var/global/list/smoke_floors = list("2,2,1,0")
 var/global/list/smoke_holes = list()
 
@@ -1265,7 +1284,52 @@ var/global/smoke_failed = FALSE
 	var/list/touched = places_in_range(loft2, 0, 2)
 	var/list/nearby = places_in_range(loft2, 1)
 	smoke_check((loft2 in touched) && (upstairs in touched) && !(ground in touched) && !(carried in touched) && (loft in nearby) && !(ground in nearby) && !(upstairs in nearby), "an effect reaches its own floor in range and the open floors above and below its column")
-	for (var/obj/smoke_thing/thing in list(ground, loft, loft2, steps, upstairs))
+
+	// Side view: a cut through those storeys. Looking EAST, right is SOUTH.
+	var/obj/smoke_thing/drawn/in_hold = new(col_a, -1)
+	var/obj/smoke_thing/drawn/shelf = new(col_b, 1)
+	var/obj/smoke_thing/drawn/bulkhead = new(locate(2, 1, 1), 1)
+	bulkhead.density = TRUE
+	bulkhead.opacity = TRUE
+	var/obj/smoke_thing/drawn/hidden = new(locate(3, 1, 1), 1)
+	var/datum/side_view/smoke/side = new(ground, EAST)
+	side.left = 1
+	side.right = 1
+	side.depth = 1
+	var/list/side_rows = side.rows()
+	var/datum/place/side_top = side_rows[3]
+	smoke_check(side.width() == 96 && side.height() == 120 && side_rows.len == 3 && side_top.storey == 1 && side.facing(EAST) == NORTH && side.facing(SOUTH) == EAST, "a side view has a row per storey and turns facings to the camera")
+	var/list/side_picture = side.picture()
+	var/list/side_spots = list()
+	for (var/mutable_appearance/MA in side_picture)
+		if (MA.appearance_flags & KEEP_TOGETHER)
+			side_spots += "[MA.pixel_x],[MA.pixel_y]"
+	smoke_check(side.copied == 3 && ("32,6" in side_spots) && ("32,86" in side_spots), "things stand on their storey's row, and a wall hides what is behind it: [json_encode(side_spots)]")
+	smoke_check(side_picture.len == 3 + 1 + 3 + 1, "the cut wall is shaded, flooded rooms hold water and each lane behind has a veil ([side_picture.len])")
+	steps.icon = in_hold.icon
+	var/list/side_climb = list()
+	for (var/rise in list(1, -2, 0))
+		side.rise = rise
+		var/list/climbing = side.picture()
+		side_climb += climbing.len - side_picture.len
+	side.rise = 1
+	var/list/side_ladder = side.climbs
+	smoke_check(side_climb[1] == 1 && side_climb[2] == 2 && side_climb[3] == 0 && length(side_ladder) == 1 && side.climb_picture(SIDE_VIEW_STAIRS, EAST) != side.climb_picture(SIDE_VIEW_STAIRS, WEST) && length(side_ladder) == 3, "a ladder is drawn once for each storey it climbs, and stairs by the way they face ([json_encode(side_climb)])")
+	steps.icon = null
+	var/datum/side_view_camera/smoke/side_camera = new(pilot, side)
+	smoke_check(side_camera.screen.overlays.len == side_picture.len && side_camera.screen.icon, "a side view camera puts the picture on its screen object")
+	var/side_turned = 0
+	for (var/entry in side_camera.screen.overlays)
+		var/mutable_appearance/MA = new(entry)
+		if ((MA.appearance_flags & KEEP_TOGETHER) && MA.dir == NORTH)
+			side_turned++
+	smoke_check(side_turned == 2, "things keep the way they face once they are overlays ([side_turned])")
+	side_camera.move_cut(1)
+	smoke_check(side.cut == 1 && side.copied == 2, "moving the cut leaves out what is nearer than it")
+	side_camera.watching = FALSE
+	side_camera.tick()
+	smoke_check(QDELETED(side_camera) && QDELETED(side), "a side view nobody may watch closes")
+	for (var/obj/smoke_thing/thing in list(ground, loft, loft2, steps, upstairs, in_hold, shelf, bulkhead, hidden))
 		qdel(thing)
 	qdel(carried)
 	core_hooks_instance = new /datum/core_hooks
