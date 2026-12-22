@@ -23,10 +23,6 @@
 /// Anywhere that may sleep: waits for a tick with time left once this tick's share is spent.
 #define CHECK_TICK if (world.tick_usage > scheduler_tick_limit) { wait_for_tick(); }
 
-// Callbacks (core/datums/callback.dm).
-#define GLOBAL_PROC "global"
-#define CALLBACK new /datum/callback
-
 // addtimer() flags (core/controllers/subsystems/timer.dm).
 #define TIMER_UNIQUE (1<<0) // a second timer for the same callback (target, proc and arguments) is refused while the first waits
 #define TIMER_OVERRIDE (1<<1) // with TIMER_UNIQUE: the new timer replaces the waiting one

@@ -74,7 +74,7 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/remote_field_allowed(field, atom/movable/A)
 	return FALSE
 
-/// TRUE when the save guard should leave a raw pointer from owner.vars[field] to value as it is
+/// TRUE when the save guard should leave the raw pointer to value in owner's variable field as it is
 /// (for example a game's own link records). The guard already keeps carried things.
 /datum/core_hooks/proc/lazy_guard_skip(datum/owner, field, atom/movable/value)
 	return FALSE
@@ -95,9 +95,17 @@ var/global/datum/core_hooks/core_hooks_instance = null
 	else
 		log_core("[where] failed: [E]")
 
-/// Finishes qdel(): the base drops the datum from the map so BYOND can free it. hint is what Destroy() returned
-/// (QDEL_HINT_*), for a game with its own collector.
+/// Runs D's Destroy() for qdel() and returns its hint. A game that measures clean-up times it here.
+/datum/core_hooks/proc/qdel_destroy(datum/D, force)
+	return D.Destroy(force)
+
+/// Finishes qdel(): the base drops the datum from the map so BYOND can free it, and deletes natively what never
+/// goes away by itself: a turf stays on the map and an image on its viewers' screens. hint is what Destroy()
+/// returned (QDEL_HINT_*). A game with its own collector overrides it and does the same for those.
 /datum/core_hooks/proc/qdel_finish(datum/D, hint)
+	if (hint == QDEL_HINT_HARDDEL_NOW || (!hint && (isturf(D) || istype(D, /image))))
+		del(D)
+		return
 	if (istype(D, /atom/movable))
 		var/atom/movable/A = D
 		A.loc = null

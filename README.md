@@ -135,7 +135,9 @@ into storeys:
    `git clone --recurse-submodules`, and have build scripts, CI (`actions/checkout` with `submodules: true`)
    and host updates run `git submodule update --init --recursive`, so the core always matches the game's pin.
    Moving to a newer core is an ordinary PR that bumps the submodule; Dependabot can open those.
-2. Include `core\core.dme` before your own sources.
+2. Include `core\core.dme` before your own sources, above `// BEGIN_INCLUDE` (Dream Maker sorts that block). A game
+   that moves over step by step includes `core\core_base.dme` first: the datum lifecycle, signals, callbacks, saved
+   references, repositories, places and text, without the scheduler, timers and host modules.
 3. Subtype `/datum/core_hooks` for your game and set `core_hook_type` to it, so the core can ask for your
    world id, storeys, load state and logging.
 4. Find objects with `repository(kind)` and `atom_repository()`, and keep long-lived links with `lazy_ref()`.

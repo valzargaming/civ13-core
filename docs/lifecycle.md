@@ -9,7 +9,8 @@
 2. sends `COMSIG_QDELETING`, which clears weak and lazy fields that point at D;
 3. calls `D.Destroy(force)`, where a type lets go of what it holds;
 4. drops D's components, signals and `tag` (BYOND never frees a datum with a tag);
-5. hands D to `core_hooks().qdel_finish(D, hint)`, which by default takes it off the map so BYOND can free it.
+5. hands D to `core_hooks().qdel_finish(D, hint)`, which by default takes it off the map so BYOND can free it, and
+  deletes natively what never goes away by itself (a turf, an image, anything that asked for it).
 
 `/atom/movable/Destroy()` destroys what the thing still holds, because BYOND never frees a container that has contents. A
 type that spills its contents moves them out before it calls `..()`.
@@ -24,7 +25,9 @@ type that spills its contents moves them out before it calls `..()`.
 | `QDEL_HINT_HARDDEL` | For a game's own collector: delete D natively later. The core only drops it |
 | `QDEL_HINT_HARDDEL_NOW` | Delete D natively at once |
 
-A game with its own garbage collector overrides `qdel_finish(datum/D, hint)` and queues D there. Set `core_hook_type` from
+A game with its own garbage collector overrides `qdel_finish(datum/D, hint)` and queues D there; without `..()` it also
+deletes turfs, images and `QDEL_HINT_HARDDEL_NOW` natively itself. One that measures clean-up overrides
+`qdel_destroy(datum/D, force)`, which runs `Destroy()` and returns its hint. Set `core_hook_type` from
 a global variable's initialiser when the game does this: map objects are made, and may be destroyed, before `/world/New()`.
 
 Something that is not a datum is logged and deleted natively.

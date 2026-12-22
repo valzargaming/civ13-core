@@ -1,0 +1,23 @@
+// The core's base: datum lifecycle, signals, callbacks, saved references, repositories, places and text.
+// core.dme includes it first. A game that is moving onto the core step by step includes this file
+// alone and keeps its own scheduler, timers, regions, chat and the rest until it takes those too.
+// BEGIN_INCLUDE
+#include "core\__defines\callback.dm"
+#include "core\__defines\core.dm"
+#include "core\__defines\signals.dm"
+#include "core\__defines\traits.dm"
+#include "core\datums\callback.dm"
+#include "core\datums\components.dm"
+#include "core\datums\datum.dm"
+#include "core\datums\elements.dm"
+#include "core\datums\hooks.dm"
+#include "core\datums\lazy_fields.dm"
+#include "core\datums\lazy_ref.dm"
+#include "core\datums\markdown.dm"
+#include "core\datums\places.dm"
+#include "core\datums\repository.dm"
+#include "core\datums\signals.dm"
+#include "core\datums\text.dm"
+#include "core\datums\traits.dm"
+#include "core\datums\weakref.dm"
+// END_INCLUDE
