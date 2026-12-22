@@ -1727,7 +1727,11 @@ var/global/smoke_failed = FALSE
 	stalled_loop.fire_time = world.time - 1000 * world.tick_lag
 	stalled.fire()
 	smoke_check(stalled_ear.heard == 1 && stalled_loop.fire_time > world.time, "a looping timer runs once after a long stall")
-	stalled.remove(stalled_loop.id)
+	var/stalled_id = stalled_loop.id
+	stalled.remove(stalled_id)
+	var/datum/subsystem/timer/restarted = new
+	var/restarted_id = restarted.add(CALLBACK(stalled_ear, TYPE_PROC_REF(/datum/smoke_ear, count)), 9000, 0)
+	smoke_check(!restarted.remove(stalled_id) && restarted.remove(restarted_id), "a timer id saved before a restart cancels nothing after it")
 	smoke_check(!deltimer(null) && !deltimer(-1) && isnull(timeleft(null)) && isnull(timeleft(-1)), "no timer id is no timer")
 	smoke_check(isnull(addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_hit), "never"), 1.#INF)), "an endless wait is refused")
 	for (var/i in 1 to 4)

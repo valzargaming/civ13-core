@@ -37,6 +37,8 @@
 	// timer_key() -> timer, for TIMER_UNIQUE.
 	var/list/by_hash = null
 	var/next_id = 0
+	// Part of every id, so an id that was saved with its owner never names a timer of a later start.
+	var/id_tag = null
 	var/rounds = 0
 
 /// What makes two unique timers the same: target, proc and arguments.
@@ -88,11 +90,15 @@
 		LAZYADD(C.object._timers, T)
 	return T.id
 
+/datum/subsystem/timer/New()
+	..()
+	id_tag = "[rand(1, 16777215)]"
+
 /// An id no waiting timer has. Counting stops being exact past 2^24, so ids start again before it.
 /datum/subsystem/timer/proc/new_id()
 	do
 		next_id = next_id >= 16777215 ? 1 : next_id + 1
-		. = num2text(next_id, 20)
+		. = "[num2text(next_id, 20)]-[id_tag]"
 	while (by_id && by_id[.])
 
 /// Lets go of T everywhere but the queue.
