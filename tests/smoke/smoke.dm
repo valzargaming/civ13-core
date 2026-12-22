@@ -1629,6 +1629,11 @@ var/global/smoke_failed = FALSE
 	// Discord links.
 	var/datum/discord_link/smoke/dl = new
 	smoke_check(!dl.configure("http://example.org:5000", "key") && !dl.configure("https://bot.example.org/hook/", "") && dl.configure("http://127.0.0.1:55555/webhook/", "key") && dl.endpoint == "http://127.0.0.1:55555/webhook/discord_verify", "only https or loopback addresses with a key are used")
+	var/unsafe = null
+	for (var/bad in list("http://127.0.0.1.evil.example/webhook", "http://localhost@evil.example/x", "https://user@evil.example/x", "http://192.168.0.5:55555/webhook/x", "ftp://127.0.0.1/x", "http://127.0.0.1:55555/webhook?key=x", ""))
+		if (dl.endpoint_for(bad))
+			unsafe = bad
+	smoke_check(isnull(unsafe) && isnull(dl.endpoint_for(null)) && dl.endpoint_for("https://bot.example.org/hook/", "voice_roster") == "https://bot.example.org/hook/voice_roster", "an address that only looks like loopback, or carries a login or a query, is refused")
 	smoke_check(dl.clean_code("abcd-efgh") == "ABCDEFGH" && isnull(dl.clean_code("ABCD-EFG0")) && isnull(dl.clean_code("short")), "codes are cleaned and checked against the bot's alphabet")
 	smoke_check(!dl.verify("Guest-1", "ABCDEFGH")["ok"] && !dl.verify("carol", "nope")["ok"] && isnull(dl.last_body), "guests and malformed codes never reach the bot")
 	var/list/linked = dl.verify("Carol", "abcd efgh")
