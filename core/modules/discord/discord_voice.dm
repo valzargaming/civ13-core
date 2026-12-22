@@ -206,6 +206,10 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/id = ids[C.ckey]
 	return is_discord_id(id) ? id : null
 
+/// The Discord user id M's player is heard as, or null when nobody using voice plays it.
+/datum/discord_voice/proc/speaker_id(mob/M)
+	return M && M.client ? voice_id(M.client) : null
+
 /// Reads the bot's roster answer: {"ids": {ckey: Discord user id}}. TRUE when it was valid.
 /datum/discord_voice/proc/take_ids(body)
 	if (!istext(body) || length(body) > 262144)
@@ -248,9 +252,9 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	if (!can_hear(listener) || !isturf(listener.loc))
 		return
 	for (var/mob/M in hearers(range, listener))
-		if (M == listener || !M.client || !can_speak(M))
+		if (M == listener || !can_speak(M))
 			continue
-		var/id = voice_id(M.client)
+		var/id = speaker_id(M)
 		if (!id)
 			continue
 		var/volume = volume_at(get_dist(listener, M))
