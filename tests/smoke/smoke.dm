@@ -323,11 +323,16 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 	token_path = "smoke_lifecycle_token.txt"
 	revision_path = "smoke_lifecycle_revision.txt"
 	var/save_ok = TRUE
+	var/is_ready = TRUE
+	var/generation = "g1"
 	var/saved = 0
 	var/stopped = null
 
 /datum/host_lifecycle/smoke/world_ready()
-	return TRUE
+	return is_ready
+
+/datum/host_lifecycle/smoke/save_generation()
+	return generation
 
 /datum/host_lifecycle/smoke/status_extra(list/state)
 	state["map"] = "Smoke Station"
@@ -1443,5 +1448,17 @@ var/global/smoke_failed = FALSE
 	sched.stop()
 	life_reply = smoke_life("status", null)
 	smoke_check(life_reply["error"] == "save_failed" && !life_reply["busy"] && life.stopped == op1 && life.saved == 2 && isnull(countdown.remaining()), "a failed save leaves the world running and tells the host")
+	life.generation = "g2"
+	smoke_check(isnull(smoke_life("status", null)["error"]), "a failed save stops being news once a later one completes")
+	life.is_ready = FALSE
+	life_reply = smoke_life("save_shutdown", list("session" = session, "operation" = md5("smoke-op-4")))
+	smoke_check(life_reply["error"] == "refused:not_ready" && life.saved == 2, "a world still starting is never saved over its good save")
+	life.is_ready = TRUE
+	life.save_ok = TRUE
+	life.stop_wait = 2
+	smoke_life("save_shutdown", list("session" = session, "operation" = md5("smoke-op-5")))
+	sleep(5)
+	life_reply = smoke_life("status", null)
+	smoke_check(life.saved == 3 && life_reply["error"] == "stop_failed" && !life_reply["busy"], "a stop that never closes the world doesn't leave it busy")
 	slow_job = smoke_agent(api, "bot", good, "job", list("job" = slow_id))
 	smoke_check(slow_job["ok"] && slow_job["result"]["done"] && slow_job["result"]["result"] == 42, "a job reports its result once the call finishes")

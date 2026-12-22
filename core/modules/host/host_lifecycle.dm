@@ -33,6 +33,8 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 	var/tmp/operation = null // the running operation's id
 	var/tmp/busy = FALSE
 	var/tmp/last_error = null
+	var/tmp/error_save = null // the last completed save when last_error was set
+	var/stop_wait = HOST_STOP_WAIT
 	var/tmp/list/used_operations = null
 	var/tmp/list/actions = null
 
@@ -43,19 +45,26 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 /datum/host_lifecycle/proc/status_extra(list/state)
 	return
 
-/// TRUE once the world has finished starting and can take a stop request.
+/// TRUE once the world has finished starting. No save and stop is accepted before: it would save a
+/// half-loaded world over the good save.
 /datum/host_lifecycle/proc/world_ready()
 	return !core_hooks().load_in_progress()
 
-/// Something else holds the world (a save already running).
+/// Something else holds the world (a save or a load already running).
 /datum/host_lifecycle/proc/held_elsewhere()
-	return core_hooks().save_in_progress()
+	return core_hooks().save_in_progress() || core_hooks().load_in_progress()
+
+/// The id of the last completed save, or null when the game keeps none. A failed save is reported in
+/// the status until a later one completes.
+/datum/host_lifecycle/proc/save_generation()
+	return null
 
 /// Saves the world before a stop. Sleeps. Return TRUE when the save completed.
 /datum/host_lifecycle/proc/save_for_stop(operation)
 	return TRUE
 
-/// Stops the world once it saved. The host starts it again for a restart or update.
+/// Stops the world once it saved. The host starts it again for a restart or update. A world still
+/// running stop_wait after this returns plays on, with error "stop_failed".
 /datum/host_lifecycle/proc/stop_world(operation)
 	shutdown()
 
@@ -112,6 +121,8 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 		players++
 	var/locked = is_busy()
 	var/datum/host_countdown/countdown = host_countdown()
+	if (last_error && save_generation() != error_save)
+		last_error = null // a later save completed
 	var/list/state = list(
 		"ok" = ok ? TRUE : FALSE,
 		"error" = error || last_error,
@@ -138,7 +149,7 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 /datum/host_lifecycle/proc/handle(list/input, addr, keyword = "host_lifecycle")
 	// BYOND gives IPv4 peers as 127.0.0.1:port; IPv6 is not accepted.
 	var/peer = istext(addr) ? splittext(addr, ":")[1] : ""
-	var/token = read_token()
+	var/token = peer == "127.0.0.1" ? read_token() : null // no file is read for another machine
 	if (peer != "127.0.0.1" || !host_lifecycle_hex(token, 32) || input["token"] != token || !host_lifecycle_hex(read_revision(), 40))
 		return json_encode(list("ok" = FALSE, "error" = "unauthorized_or_disabled"))
 	var/datum/host_action/A = action_list()[input["action"]]
@@ -184,6 +195,7 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 	busy = FALSE
 	operation = null
 	last_error = error
+	error_save = error ? save_generation() : null
 
 /// Warns the players for warn seconds, saves and stops. Sleeps; spawn it.
 /datum/host_lifecycle/proc/run_save_shutdown(op, warn)
@@ -195,6 +207,11 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 		finish("save_failed")
 		return
 	stop_world(op)
+	// A stop can return before the world closes, and one that failed must not leave the world busy for good.
+	sleep(stop_wait)
+	if (busy && operation == op)
+		host_countdown().clear()
+		finish("stop_failed")
 
 // ---------------------------------------------------------------------------
 // Actions
@@ -255,7 +272,7 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 	state["shutdown_kind"] = null
 
 // Warns the players (warn seconds, default 0), saves through the game and stops the world.
-// A failed save leaves the world running with error "save_failed".
+// A failed save leaves the world running with error "save_failed", a failed stop with "stop_failed".
 /datum/host_action/save_shutdown
 	name = "save_shutdown"
 	operation = HOST_OP_NEW
@@ -267,6 +284,8 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 		warn = seconds_param(input["warn"])
 		if (isnull(warn))
 			return "refused:warn"
+	if (!L.world_ready())
+		return "refused:not_ready"
 	if (!L.begin(input["operation"]))
 		return "refused:busy"
 	var/op = input["operation"]
