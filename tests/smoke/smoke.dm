@@ -1719,6 +1719,15 @@ var/global/smoke_failed = FALSE
 	qdel(dead_ear)
 	smoke_check(isnull(timeleft(dead_id)) && isnull(dead_ear._timers), "destroying a callback's target drops its timers at once")
 	smoke_check(addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_hit), unique_ear), 500, TIMER_UNIQUE) != addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_hit), loop_ear), 500, TIMER_UNIQUE), "unique timers with different arguments are different timers")
+	// After a stall every due time is long past: a loop runs once and carries on from now, it does not catch up.
+	var/datum/subsystem/timer/stalled = new
+	var/datum/smoke_ear/stalled_ear = new
+	stalled.add(CALLBACK(stalled_ear, TYPE_PROC_REF(/datum/smoke_ear, count)), 2, TIMER_LOOP)
+	var/datum/timer/stalled_loop = stalled.queue[1]
+	stalled_loop.fire_time = world.time - 1000 * world.tick_lag
+	stalled.fire()
+	smoke_check(stalled_ear.heard == 1 && stalled_loop.fire_time > world.time, "a looping timer runs once after a long stall")
+	stalled.remove(stalled_loop.id)
 	smoke_check(!deltimer(null) && !deltimer(-1) && isnull(timeleft(null)) && isnull(timeleft(-1)), "no timer id is no timer")
 	smoke_check(isnull(addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_hit), "never"), 1.#INF)), "an endless wait is refused")
 	for (var/i in 1 to 4)

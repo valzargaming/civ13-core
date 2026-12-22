@@ -1,0 +1,8 @@
+// The core's base with its scheduler and timers. core.dme includes it first. A game that is moving onto
+// the core step by step includes this file in place of core_base.dme once it drops its own timers.
+#include "core_base.dme"
+// BEGIN_INCLUDE
+#include "core\__defines\scheduler.dm"
+#include "core\controllers\scheduler.dm"
+#include "core\controllers\subsystems\timer.dm"
+// END_INCLUDE

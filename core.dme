@@ -1,14 +1,12 @@
 // Civ13 core framework. Games include this file before their own sources.
-// The base first: every other module builds on it, and a game may include core_base.dme alone.
-#include "core_base.dme"
+// The base, scheduler and timers first: every other module builds on them. A game may include
+// core_timers.dme or core_base.dme alone.
+#include "core_timers.dme"
 // BEGIN_INCLUDE
 #include "core\__defines\host.dm"
-#include "core\__defines\scheduler.dm"
 #include "core\__defines\rounds.dm"
 #include "core\__defines\side_view.dm"
 #include "core\__defines\tech.dm"
-#include "core\controllers\scheduler.dm"
-#include "core\controllers\subsystems\timer.dm"
 #include "core\modules\agent\agent_api.dm"
 #include "core\modules\agent\agent_jobs.dm"
 #include "core\modules\camera\side_view.dm"
