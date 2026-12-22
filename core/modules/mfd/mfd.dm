@@ -130,10 +130,16 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 		if (!page)
 			page = P[1]
 	var/datum/mfd/D = new
-	SET_WEAK_ON(D, viewer, M)
 	SET_WEAK_ON(D, source, source)
-	D.slot = slot
 	D.page = page
+	show_display(M, D, slot)
+	return null
+
+/// Shows D, a new display that has its source, to M in slot and starts its readings. A game's own kind of
+/// display may use a slot past `slots`, clear of the ordinary ones.
+/datum/mfd_frame/proc/show_display(mob/M, datum/mfd/D, slot)
+	SET_WEAK_ON(D, viewer, M)
+	D.slot = slot
 	D.open_key = "\ref[M]#[slot]"
 	LAZYSET(open, D.open_key, D)
 	var/list/data = list("REF" = "\ref[D]", "FIRST" = D.reading())
@@ -142,7 +148,6 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 	show_window(M, replacetext(page_html(), "@@DATA@@", json), D.window())
 	opened(M, D)
 	D.timer = addtimer(CALLBACK(D, TYPE_PROC_REF(/datum/mfd, tick)), step, TIMER_STOPPABLE)
-	return null
 
 /// Closes every display M has open of source, or of anything when source is null.
 /datum/mfd_frame/proc/close_all(mob/M, atom/source = null)
