@@ -29,6 +29,10 @@ Each field it finds is one of three kinds:
 | `weak` | `tmp` fields, and fields of types the game never saves | `SET_WEAK` |
 | `place` | turf fields | Counted by `scan` only, for a later move to places |
 
+`check` also reports a plain write to a field that is already a `LAZY_VAR`, such as `engine = E`: it compiles and works
+until the next save, which then loses the link. `fix --new` rewrites it as `SET_LAZY`. Writes inside an expression,
+through `vars[]` or on a receiver whose type the tool can't confirm are not reported.
+
 `fix --new`, `--prefix` and `--from-report` convert only `lazy` fields. A `weak` field they find is listed for a
 person, because `SET_WEAK` forgets a value that is being deleted: a field that holds a unit while it is removed would
 lose it. Convert one after checking its uses with `fix --field owner.name`.
