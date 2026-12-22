@@ -124,6 +124,7 @@ into storeys:
 | Discord voice: launcher voice keys, the roster lease with the bot (provisional accounts, world and team lobbies) and proximity volumes for the launcher | `core/modules/discord/discord_voice.dm` | In core |
 | MFD frame: pop-out display windows, timed readings, pages, paced orders; sources answer `mfd_*` procs | `core/modules/mfd/mfd.dm` | In core |
 | MFD page layouts (the window's look per source kind) | Each game's own UI through `mfd_frame().page_html()` (Civ13 `code/modules/mfd/mfd_page.dm`) | Stays in games |
+| Side view (prototype, unused until a game asks for it): a cutaway picture of storeys and stacked z-levels from the side, with a movable cut, water levels and hooks for side icons | `core/modules/camera/side_view.dm`, [docs/side-view.md](docs/side-view.md) | In core |
 | world/Topic routing: launcher status and ping, region directory, agent API, flood guard, game handlers by subtype | `core/modules/host/world_topic.dm` | In core |
 | Launcher update and restart hooks: host lifecycle control (status, planned notices, save and stop, game actions by subtype) and planned stop countdowns | `core/modules/host/host_lifecycle.dm`, `host_countdown.dm`, [docs/host.md](docs/host.md) | In core |
 
