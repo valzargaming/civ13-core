@@ -726,6 +726,42 @@ var/global/list/smoke_remote_peers = null
 		return S.storey
 	return 0
 
+/mob/smoke_dancer
+	icon = 'smoke_tile.dmi'
+
+/datum/core_hooks/smoke/limb_mask_icon(mob/M)
+	return istype(M, /mob/smoke_dancer) ? 'smoke_tile.dmi' : null
+
+/datum/core_hooks/smoke/limb_state(mob/M)
+	var/datum/limb_state/S = new
+	S.body = M.icon
+	S.worn = list(image('smoke_tile.dmi'))
+	S.r_held = list(image('smoke_tile.dmi'))
+	S.layer = M.layer
+	return S
+
+/datum/limb_routine/smoke
+	hands_free = TRUE
+	var/list/cues = list()
+	var/left = 0
+	var/stop_after = 2
+
+/datum/limb_routine/smoke/round_for(obj/effect/limb_rig/R)
+	return list(list(1, "in", EAST, limb_pose(ra = 90, rl = 30, rk = -60), "hit"), list(1, "out", 0, null))
+
+/datum/limb_routine/smoke/can_go_on(obj/effect/limb_rig/R)
+	return cues.len < stop_after
+
+/datum/limb_routine/smoke/on_cue(obj/effect/limb_rig/R, cue)
+	cues += cue
+
+/datum/limb_routine/smoke/left_by(obj/effect/limb_rig/R)
+	left++
+
+/// TRUE when two transforms are the same but for rounding.
+/proc/smoke_same_matrix(matrix/A, matrix/B)
+	return abs(A.a - B.a) + abs(A.b - B.b) + abs(A.c - B.c) + abs(A.d - B.d) + abs(A.e - B.e) + abs(A.f - B.f) < 0.01
+
 var/global/smoke_failed = FALSE
 
 /proc/smoke_check(condition, message)
@@ -1326,6 +1362,43 @@ var/global/smoke_failed = FALSE
 	smoke_check(side_turned == 2, "things keep the way they face once they are overlays ([side_turned])")
 	side_camera.move_cut(1)
 	smoke_check(side.cut == 1 && side.copied == 2, "moving the cut leaves out what is nearer than it")
+	// Moving limbs.
+	var/datum/limb_joints/joints = core_hooks().limb_joints(null)
+	var/still = TRUE
+	for (var/way in list(NORTH, SOUTH, EAST, WEST))
+		var/list/at_rest = joints.matrices(list(), way)
+		for (var/joint in at_rest)
+			if (!smoke_same_matrix(at_rest[joint], matrix()))
+				still = FALSE
+	smoke_check(still, "a body standing still is drawn exactly where its icon is")
+	var/list/crouch = joints.matrices(limb_pose(rl = 50, rk = -90, ll = 50, lk = -90), SOUTH)
+	var/matrix/crouched = crouch["torso"]
+	smoke_check(crouched.f < -2 && crouched.f > -8, "bent legs lower the trunk ([crouched.f])")
+	var/list/swapped = limb_pose_mirrored(limb_pose(ra = 40, lk = 7, lean = 3, nod = 2))
+	smoke_check(swapped["l_arm"] == 40 && swapped["r_knee"] == 7 && swapped["lean"] == -3 && swapped["nod"] == 2, "a mirrored pose swaps sides")
+	smoke_check(isnull(pilot.limbs()) && !pilot.limbs_moved("walk", 0, 32, 5), "a mob without masks has no limbs")
+	var/mob/smoke_dancer/dancer = new(ground)
+	dancer.alpha = 200
+	dancer.dir = SOUTH
+	var/walked = dancer.limbs_moved("walk", 0, 32, 5)
+	var/obj/effect/limb_rig/rig = dancer.limb_rig
+	smoke_check(walked && rig && rig.mode == LIMBS_GAIT && rig.pieces.len == 15 && dancer.alpha == 0 && (rig in dancer.vis_contents), "a step swings the limbs of a mob that has them")
+	smoke_check(!dancer.limbs_moved("no such gait", 0, 32, 5), "an unknown gait does nothing")
+	sleep(20)
+	smoke_check(QDELETED(rig) && isnull(dancer.limb_rig) && dancer.alpha == 200 && !dancer.vis_contents.len, "the limbs rest and go once the steps end")
+	var/datum/limb_routine/smoke/routine = new
+	rig = dancer.limbs()
+	rig.perform(routine, 2)
+	var/obj/effect/limb_piece/in_hand = rig.pieces["r_held"]
+	smoke_check(rig.facing == EAST && in_hand.alpha == 0 && routine.cues.len == 1, "a routine turns the body, frees the hands and gives its cues")
+	sleep(20)
+	smoke_check(routine.cues.len == 2 && routine.left == 1 && QDELETED(rig), "a routine that can't go on ends and lets go of the rig ([routine.cues.len], [routine.left])")
+	rig = dancer.limbs()
+	rig.once(list(list(5, "ease", limb_pose(ra = 120))))
+	smoke_check(rig.mode == LIMBS_ONCE && !dancer.limbs_moved("walk", 0, 32, 5), "a step does not break off a movement")
+	qdel(dancer)
+	smoke_check(QDELETED(rig) && isnull(rig.owner), "limbs go with their mob")
+
 	side_camera.watching = FALSE
 	side_camera.tick()
 	smoke_check(QDELETED(side_camera) && QDELETED(side), "a side view nobody may watch closes")
