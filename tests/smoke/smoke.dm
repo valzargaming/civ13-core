@@ -199,6 +199,35 @@ var/global/list/smoke_init_order = null
 		paused_once = TRUE
 		pause()
 
+// Sleeps in fire(), which nothing should.
+/datum/subsystem/smoke_sleeper
+	name = "Smoke sleeper"
+	wait = 0
+	var/returned = 0
+
+/datum/subsystem/smoke_sleeper/fire(resumed)
+	sleep(3)
+	returned++
+
+// Always has more work than its share allows.
+/datum/subsystem/smoke_hog
+	name = "Smoke hog"
+	wait = 0
+	priority = 10
+	var/worst = 0
+
+/datum/subsystem/smoke_hog/fire(resumed)
+	while (TRUE)
+		if (MC_TICK_CHECK)
+			worst = max(worst, world.tick_usage)
+			return
+
+var/global/smoke_again_hits = 0
+
+/proc/smoke_again()
+	smoke_again_hits++
+	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_again)), 0)
+
 var/global/list/smoke_timer_hits = null
 
 /proc/smoke_hit(tag)
@@ -1353,6 +1382,24 @@ var/global/smoke_failed = FALSE
 	smoke_check(pauser && pauser.paused_once && pauser.resumed_once, "a paused subsystem resumes next tick")
 	smoke_check(refuses && !refuses.initialized && !refuses.can_fire && refuses.times_fired == 0, "a subsystem that cannot start never fires")
 	smoke_check(isnull(sched.get(/datum/subsystem)), "a subsystem type without a name is never made")
+	var/datum/subsystem/smoke_sleeper/sleeper = sched.get(/datum/subsystem/smoke_sleeper)
+	smoke_check(sleeper.returned >= 1 && sleeper.returned <= 4 && counter.times_fired > sleeper.returned, "a fire() that sleeps holds up nobody else and is not entered twice")
+	var/datum/subsystem/smoke_hog/hog = sched.get(/datum/subsystem/smoke_hog)
+	smoke_check(hog.worst > 0 && loop_ear.heard >= 3, "a job that always wants more leaves the others their share")
+	sleep(1)
+	while (world.tick_usage < 85)
+		continue
+	var/counted = counter.times_fired
+	sched.run_tick()
+	smoke_check(counter.times_fired == counted + 1, "a tick that is already full still leaves the scheduler a little")
+	sched.watch_wait = 3
+	var/list/lost_token = list()
+	sched.run_token = lost_token // the running loop ends here, as if it had died
+	sched.watch(lost_token)
+	sleep(2)
+	var/lost_ticks = sched.ticks
+	sleep(5)
+	smoke_check(sched.ticks > lost_ticks && sched.run_token != lost_token, "the scheduler's loop starts again after it died")
 	sched.stop()
 	life_reply = smoke_life("status", null)
 	smoke_check(life_reply["error"] == "save_failed" && !life_reply["busy"] && life.stopped == op1 && life.saved == 2 && isnull(countdown.remaining()), "a failed save leaves the world running and tells the host")

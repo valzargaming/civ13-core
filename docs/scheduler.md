@@ -37,9 +37,20 @@ The game starts the scheduler once its world is ready: `scheduler().start()`.
   2. then due subsystems run, highest `priority` first;
   3. `SS_BACKGROUND` subsystems run last.
 
-  The tick stops once `world.tick_usage` passes `scheduler_tick_limit` (70% by default).
-- `fire()` never sleeps. For long work, check `MC_TICK_CHECK`, which pauses the subsystem when its share is spent.
-- If a `fire()` throws an error, it is logged. After three failures in a row the subsystem stops and staff are told; the others keep running.
+- The scheduler fills a tick up to `scheduler_tick_limit` (70% by default), or less while sending the map is expensive
+  (`95 - world.map_cpu`, at least 40%). When the tick is already busy as it wakes, it still gets
+  `scheduler_minimum_share` (10%), so nothing starves on a server that is always busy.
+- Each subsystem gets a share of that by its `priority`: a long job can't keep the others from running. Time the others
+  leave goes to those that spent their share, still in the same tick.
+- `wait` counts from the start of one round of work to the start of the next, pauses included. A `wait` of 0 fires every
+  tick.
+- `fire()` never sleeps. For long work, check `MC_TICK_CHECK`, which pauses the subsystem when its share is spent. One that
+  sleeps anyway is logged and holds up nobody else; it fires again once it has returned. Staff are told when it takes
+  longer than a minute.
+- If a `fire()` throws an error, it goes to `core_hooks().caught_error()`. After `failure_limit` failures in a row (3; 0 =
+  no limit) the subsystem stops and staff are told; the others keep running.
+- A second loop looks every ten seconds whether the scheduler still counts ticks, and restarts its loop if not.
+  `stop()` and `start()` can be used at any time: subsystems initialize only once, and an earlier loop ends.
 - Flags:
 
   | Flag | Effect |
@@ -51,7 +62,8 @@ The game starts the scheduler once its world is ready: `scheduler().start()`.
 
 - A game turns a subsystem off with `can_fire = FALSE`.
 - `scheduler().report()` gives one line per subsystem for staff panels.
-- `CHECK_TICK` is for code that may sleep, such as start-up loops: it waits for the next tick once the share is spent.
+- `CHECK_TICK` is for code that may sleep, such as start-up loops: once the share is spent it waits for a tick with time
+  left, up to seven ticks.
 
 ## Callbacks and timers
 
@@ -80,6 +92,6 @@ deltimer(id)
 ## Differences from tg
 
 - Timers live in one queue ordered by fire time, with no buckets. That is plenty for core-sized loads; a game that needs tg's bucket wheel can replace the subsystem.
-- One flat queue per tick. There are no runlevels, tick-drift compensation or MC restarts.
+- One flat queue per tick. There are no runlevels and no tick-drift compensation.
 - Subsystems are found by type with `scheduler().get(path)`, not through globals named `SSfoo`.
-- A failing subsystem is stopped and reported; the scheduler itself is not restarted.
+- A failing subsystem is stopped and reported; when the scheduler's loop dies, it restarts with the same subsystems.

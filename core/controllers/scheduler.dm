@@ -5,17 +5,24 @@
 //   can_fire = FALSE or flags.
 // - Initialize() runs once, highest init_order first, before anything fires.
 // - Each tick, subsystems that paused last tick resume first, then due ones run, highest
-//   priority first, until world.tick_usage passes scheduler_tick_limit. Background subsystems
-//   go last.
+//   priority first, until world.tick_usage passes tick_limit(). Background subsystems go last.
+// - Each one gets a share of the tick by its priority, so a long job never keeps the others (the
+//   timers, say) from running. Time the others leave goes to those that ran out of their share.
 // - fire() never sleeps. Long work checks MC_TICK_CHECK and picks up where it stopped when
-//   fire(TRUE) is called next tick.
-// - A fire() that throws is logged; three in a row stop that subsystem and tell staff, and the
-//   rest keep running.
+//   fire(TRUE) is called next tick. One that sleeps anyway is reported and holds up nobody else.
+// - A fire() that throws is logged; failure_limit in a row stop that subsystem and tell staff, and
+//   the rest keep running.
+// - A watch loop restarts the scheduler's own loop if it ever dies.
 //
 // The game calls scheduler().start() once its world is ready (from world/New(), say).
 
-// Percent of a tick the scheduler may use before it waits for the next one.
+// Percent of a tick the scheduler may use before it waits for the next one. It uses less while
+// sending the map is expensive (tick_limit()).
 var/global/scheduler_tick_limit = 70
+// Where the running subsystem's share of this tick ends. The scheduler sets it.
+var/global/scheduler_share_limit = 70
+// The scheduler always gets this many percent, however busy the tick already is when it wakes.
+var/global/scheduler_minimum_share = 10
 var/global/scheduler_type = /datum/scheduler
 var/global/datum/scheduler/scheduler_instance = null
 
@@ -25,23 +32,41 @@ var/global/datum/scheduler/scheduler_instance = null
 		scheduler_instance = new scheduler_type
 	return scheduler_instance
 
+/// Waits for a tick with time left: one tick, then up to six more while the server is still busy. CHECK_TICK calls it.
+/proc/wait_for_tick()
+	sleep(world.tick_lag)
+	if (world.tick_usage > scheduler_tick_limit)
+		sleep(world.tick_lag * 2)
+		if (world.tick_usage > scheduler_tick_limit)
+			sleep(world.tick_lag * 4)
+
 /datum/subsystem
 	// Shown in reports; a subtype without one is abstract and never made.
 	var/name = null
 	var/flags = 0
-	// Deciseconds between fires.
+	// Deciseconds from the start of one round of work to the start of the next; 0 fires every tick.
 	var/wait = 10
-	// Higher fires first within a tick.
+	// Higher fires first within a tick and gets a larger share of it.
 	var/priority = 50
 	// Higher initializes first.
 	var/init_order = 0
 	var/can_fire = TRUE
+	// Failed fires in a row that stop it; 0 = it is never stopped.
+	var/failure_limit = 3
 	var/tmp/initialized = FALSE
 	var/tmp/state = SS_IDLE
 	var/tmp/next_fire = 0
 	var/tmp/last_fire = 0
 	var/tmp/times_fired = 0
-	// Percent of a tick the last fire used, and a running average.
+	// world.time when this round of work began (kept while paused) and when fire() was last called.
+	var/tmp/round_started = 0
+	var/tmp/fire_started = 0
+	// TRUE when it paused because its share was spent, so it may go on with time the others left.
+	var/tmp/wants_more = FALSE
+	// TRUE once the log has said that fire() sleeps, and once staff heard that it is stuck.
+	var/tmp/told_slept = FALSE
+	var/tmp/told_stuck = FALSE
+	// Percent of a tick the last round of work used, pauses included, and a running average.
 	var/tmp/cost = 0
 	var/tmp/cost_average = 0
 	var/tmp/init_seconds = 0
@@ -56,10 +81,51 @@ var/global/datum/scheduler/scheduler_instance = null
 	SHOULD_NOT_SLEEP(TRUE)
 	return
 
-/// Stops this fire for the tick; fire(TRUE) is called first next tick. MC_TICK_CHECK calls it.
+/// Stops this fire for the tick; fire(TRUE) is called first next tick.
 /datum/subsystem/proc/pause()
 	state = SS_PAUSING
 	return TRUE
+
+/// Pauses because this tick's share is spent. MC_TICK_CHECK calls it.
+/datum/subsystem/proc/share_spent()
+	wants_more = TRUE
+	return pause()
+
+/// Calls fire() and records how it went. Returns at once when fire() sleeps, with state still SS_RUNNING.
+/datum/subsystem/proc/ignite(resumed)
+	set waitfor = FALSE
+	var/before = world.tick_usage
+	var/failed = FALSE
+	wants_more = FALSE
+	fire_started = world.time
+	if (!resumed)
+		round_started = world.time
+		cost = 0
+	try
+		fire(resumed)
+	catch (var/exception/E)
+		failed = TRUE
+		core_hooks().caught_error(E, "Scheduler: [name]")
+	if (fire_started != world.time)
+		before = world.tick_usage // it slept, so what this tick used says nothing about it
+	cost += max(0, world.tick_usage - before)
+	told_stuck = FALSE
+	if (failed)
+		failures++
+		if (failure_limit && failures >= failure_limit)
+			can_fire = FALSE
+			core_hooks().alert_staff("[name] failed [failures] times in a row and was stopped.")
+	else
+		failures = 0
+		if (state == SS_PAUSING)
+			state = SS_PAUSED
+			return
+	state = SS_IDLE
+	cost_average = times_fired ? cost_average * 0.8 + cost * 0.2 : cost
+	times_fired++
+	last_fire = world.time
+	// From the start of the round of work, so one that needs several ticks still keeps its pace.
+	next_fire = max(((flags & SS_KEEP_TIMING) ? next_fire : round_started) + wait, world.time)
 
 /// Moves the next fire later by delay deciseconds.
 /datum/subsystem/proc/postpone(delay)
@@ -79,21 +145,34 @@ var/global/datum/scheduler/scheduler_instance = null
 	var/running = FALSE
 	var/initialized = FALSE
 	var/ticks = 0
+	// Deciseconds between looks at whether the loop still runs.
+	var/watch_wait = 100
+	// Deciseconds a fire() may sleep before staff hear about it.
+	var/stuck_wait = 600
+	// A new one retires the loops of an earlier start().
+	var/list/run_token = null
 
-/// Makes the subsystems, initializes them and starts the loop. Returns at once.
+/// Makes the subsystems, initializes them once and starts the loop. Returns at once.
 /datum/scheduler/proc/start()
 	set waitfor = FALSE
 	if (running)
 		return
 	running = TRUE
+	var/list/token = list()
+	run_token = token
 	if (!subsystems)
 		make_subsystems()
-	initialize()
-	loop()
+	if (!initialized)
+		initialize()
+	if (run_token != token)
+		return // stopped while the subsystems initialized
+	watch(token)
+	loop(token)
 
-/// Stops firing after the current tick.
+/// Stops firing after the current tick. start() carries on.
 /datum/scheduler/proc/stop()
 	running = FALSE
+	run_token = null
 
 /// The subsystem of type path, or null.
 /datum/scheduler/proc/get(path)
@@ -125,6 +204,8 @@ var/global/datum/scheduler/scheduler_instance = null
 
 /datum/scheduler/proc/initialize()
 	for (var/datum/subsystem/S in sort_subsystems(subsystems, "init_order"))
+		if (S.initialized)
+			continue
 		if (S.flags & SS_NO_INIT)
 			S.initialized = TRUE
 			continue
@@ -133,8 +214,10 @@ var/global/datum/scheduler/scheduler_instance = null
 		try
 			result = S.Initialize()
 		catch (var/exception/E)
-			core_hooks().log_core("Scheduler: [S.name] failed to initialize: [E] ([E.file]:[E.line]).")
+			core_hooks().caught_error(E, "Scheduler: [S.name] starting")
 		S.init_seconds = (world.timeofday - started) / 10
+		if (S.init_seconds < 0)
+			S.init_seconds += 86400 // timeofday starts again at midnight
 		S.initialized = result != SS_INIT_FAILURE
 		if (!S.initialized)
 			S.can_fire = FALSE
@@ -146,58 +229,94 @@ var/global/datum/scheduler/scheduler_instance = null
 		S.next_fire = world.time
 	initialized = TRUE
 
-/datum/scheduler/proc/loop()
-	while (running)
+/datum/scheduler/proc/loop(list/token)
+	set waitfor = FALSE
+	while (running && run_token == token)
 		ticks++
-		run_tick()
+		try
+			run_tick()
+		catch (var/exception/E)
+			core_hooks().caught_error(E, "Scheduler: a tick")
 		sleep(world.tick_lag)
+
+/// Starts the loop again when it stopped counting ticks, and reports a fire() that sleeps for long.
+/datum/scheduler/proc/watch(list/token)
+	set waitfor = FALSE
+	while (running && run_token == token)
+		var/seen = ticks
+		sleep(watch_wait)
+		if (!running || run_token != token)
+			return
+		for (var/datum/subsystem/S in subsystems)
+			if (S.state == SS_SLEEPING && !S.told_stuck && world.time - S.fire_started >= stuck_wait)
+				S.told_stuck = TRUE
+				core_hooks().alert_staff("[S.name] has been stuck in one run for [round((world.time - S.fire_started) / 10)] seconds.")
+		if (ticks == seen)
+			token = list()
+			run_token = token
+			core_hooks().alert_staff("The scheduler stopped running and was restarted.")
+			loop(token)
+
+/// Percent of this tick the scheduler fills up to: less while sending the map is expensive.
+/datum/scheduler/proc/tick_limit()
+	return min(scheduler_tick_limit, max(40, 95 - world.map_cpu))
 
 /// Runs this tick's subsystems: paused ones first, then due ones by priority, background ones last.
 /datum/scheduler/proc/run_tick()
 	var/list/queue = list()
+	var/list/due = list()
 	var/list/background = list()
+	// A little ahead, so a rounding error in next_fire doesn't cost a subsystem a whole tick.
+	var/now = world.time + world.tick_lag * 0.1
 	for (var/datum/subsystem/S in subsystems)
+		if (S.state == SS_RUNNING || S.state == SS_PAUSING)
+			S.state = SS_IDLE // the loop died inside its fire()
+		if (!S.can_fire)
+			continue
 		if (S.state == SS_PAUSED)
 			queue += S
-	for (var/datum/subsystem/S in subsystems)
-		if (S.state != SS_IDLE || !S.can_fire || !S.initialized || (S.flags & SS_NO_FIRE) || world.time < S.next_fire)
-			continue
-		if (S.flags & SS_BACKGROUND)
-			background += S
-		else
-			queue += S
+		else if (S.state == SS_IDLE && S.initialized && !(S.flags & SS_NO_FIRE) && now >= S.next_fire)
+			if (S.flags & SS_BACKGROUND)
+				background += S
+			else
+				due += S
+	queue += due
+	var/limit = tick_limit()
+	// A server that is always busy when the loop wakes must not keep the scheduler from ever running.
+	run_queue(queue, max(limit, world.tick_usage + scheduler_minimum_share))
+	run_queue(background, limit)
+	// Time the others left goes to those that spent their share.
 	for (var/datum/subsystem/S in queue + background)
-		if (world.tick_usage > scheduler_tick_limit)
+		if (world.tick_usage >= limit)
 			break
+		if (S.state == SS_PAUSED && S.wants_more && S.can_fire)
+			scheduler_share_limit = limit
+			run_one(S)
+	scheduler_share_limit = scheduler_tick_limit
+
+/// Runs each subsystem in queue once, sharing what is left of the tick up to limit by priority.
+/datum/scheduler/proc/run_queue(list/queue, limit)
+	var/weight = 0
+	for (var/datum/subsystem/S in queue)
+		weight += max(S.priority, 1)
+	for (var/datum/subsystem/S in queue)
+		var/used = world.tick_usage
+		if (used >= limit)
+			return
+		scheduler_share_limit = used + (limit - used) * max(S.priority, 1) / weight
+		weight -= max(S.priority, 1)
 		run_one(S)
 
 /datum/scheduler/proc/run_one(datum/subsystem/S)
 	var/resumed = S.state == SS_PAUSED
 	S.state = SS_RUNNING
-	var/before = world.tick_usage
-	var/failed = FALSE
-	try
-		S.fire(resumed)
-	catch (var/exception/E)
-		failed = TRUE
-		S.failures++
-		core_hooks().log_core("Scheduler: [S.name] failed: [E] ([E.file]:[E.line]).")
-	S.cost = max(0, world.tick_usage - before)
-	S.cost_average = S.times_fired ? S.cost_average * 0.8 + S.cost * 0.2 : S.cost
-	if (failed)
-		S.state = SS_IDLE
-		if (S.failures >= 3)
-			S.can_fire = FALSE
-			core_hooks().alert_staff("[S.name] failed three times in a row and was stopped.")
-	else
-		S.failures = 0
-		if (S.state == SS_PAUSING)
-			S.state = SS_PAUSED
+	S.ignite(resumed)
+	if (S.state == SS_RUNNING)
+		S.state = SS_SLEEPING
+		if (S.told_slept)
 			return
-		S.state = SS_IDLE
-	S.times_fired++
-	S.last_fire = world.time
-	S.next_fire = (S.flags & SS_KEEP_TIMING) ? max(S.next_fire + S.wait, world.time) : world.time + S.wait
+		S.told_slept = TRUE
+		core_hooks().log_core("Scheduler: [S.name] slept in fire(); the others go on without it.")
 
 /// One line per subsystem for staff panels.
 /datum/scheduler/proc/report()
