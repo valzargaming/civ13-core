@@ -45,7 +45,7 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/tmp/roster_key = null
 	var/tmp/token_url = null
 	var/tmp/list/clients_by_key = null // voice key -> client
-	var/tmp/list/keys_by_client = null // client -> voice key
+	var/tmp/list/keys_by_client = null // REF(client) -> voice key
 	var/tmp/list/poll_ids = null // poll id -> voice key
 	var/tmp/list/answers = null // voice key -> list("at", "gen", "hear")
 	var/tmp/list/poll_next = null // voice key -> world.time of the next answered poll
@@ -141,7 +141,10 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	empty_ack_at = null
 	sent_empty = FALSE
 	LAZYSET(clients_by_key, key, C)
-	LAZYSET(keys_by_client, C, key)
+	var/old = key_of(C)
+	if (old && old != key)
+		forget(old)
+	LAZYSET(keys_by_client, REF(C), key)
 	LAZYSET(poll_ids, poll_id(key), key)
 	if (!roster_timer)
 		roster_timer = addtimer(CALLBACK(src, PROC_REF(roster_tick)), roster_interval, TIMER_LOOP)
@@ -149,16 +152,19 @@ var/global/datum/discord_voice/discord_voice_instance = null
 
 /// Unlinks C and forgets its voice state.
 /datum/discord_voice/proc/detach(client/C)
-	var/key = keys_by_client ? keys_by_client[C] : null
+	var/key = key_of(C)
 	if (!key)
 		return
 	forget(key)
 
+/// Drops everything kept for voice key, also when its client is already gone. A client that has joined
+/// with another key since keeps that one.
 /datum/discord_voice/proc/forget(key)
-	var/client/C = clients_by_key ? clients_by_key[key] : null
 	LAZYREMOVE(clients_by_key, key)
-	if (C)
-		LAZYREMOVE(keys_by_client, C)
+	for (var/ref in keys_by_client)
+		if (keys_by_client[ref] == key)
+			LAZYREMOVE(keys_by_client, ref)
+			break
 	LAZYREMOVE(poll_ids, poll_id(key))
 	LAZYREMOVE(answers, key)
 	LAZYREMOVE(generations, key)
@@ -166,12 +172,12 @@ var/global/datum/discord_voice/discord_voice_instance = null
 
 /// The voice key C joined with, or null.
 /datum/discord_voice/proc/key_of(client/C)
-	return keys_by_client ? keys_by_client[C] : null
+	return C && keys_by_client ? keys_by_client[REF(C)] : null
 
 /// TRUE when C joined with a voice key and has a stable BYOND key (guest keys change every connect).
 /datum/discord_voice/proc/eligible(client/C)
 	var/key = key_of(C)
-	return key && clients_by_key[key] == C && findtext(C.ckey, "guest") != 1 ? TRUE : FALSE
+	return key && clients_by_key && clients_by_key[key] == C && !is_guest_account(C.ckey) ? TRUE : FALSE
 
 /// The Discord user id C is heard as, or null until the bot has answered with one.
 /datum/discord_voice/proc/voice_id(client/C)
@@ -313,7 +319,12 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/sent_at = world.time
 	last_roster_at = sent_at
 	sent_empty = !length(clients_by_key)
-	var/reply = core_hooks().http_post(roster_url, body, list("Content-Type" = "application/json", "X-Webhook-Key" = roster_key))
+	var/reply = null
+	// A failing HTTP client is an unanswered roster: it must not hold every later one back.
+	try
+		reply = core_hooks().http_post(roster_url, body, list("Content-Type" = "application/json", "X-Webhook-Key" = roster_key))
+	catch (var/e)
+		core_hooks().log_core("Discord voice: the roster request failed: [e].")
 	roster_busy = FALSE
 	if (!take_ids(reply))
 		last_roster = null // retry on the next tick

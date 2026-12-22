@@ -60,11 +60,12 @@ var/global/datum/discord_tickets/discord_tickets_instance = null
 /datum/discord_tickets/proc/staff_online()
 	return 0
 
-/// Tells the player with ckey something about their ticket.
+/// Tells the player with ckey something about their ticket. Names from Discord in message are already
+/// HTML-escaped; do not escape it again.
 /datum/discord_tickets/proc/notify_player(ckey, message)
 	return
 
-/// Tells staff in game something about a ticket.
+/// Tells staff in game something about a ticket. message is HTML-safe like notify_player()'s.
 /datum/discord_tickets/proc/notify_staff(message)
 	core_hooks().alert_staff(message)
 
@@ -163,7 +164,8 @@ var/global/datum/discord_tickets/discord_tickets_instance = null
 
 /// A close record from the bot: closer:::ckey:::how:::ticket id.
 /datum/discord_tickets/proc/close_from_discord(closer, account, how, ticket_id)
-	closer = copytext(trim(html_encode(closer)), 1, 46)
+	// Cut by characters before escaping, so neither a letter nor an entity is ever cut in half.
+	closer = html_encode(trim(copytext_char(closer, 1, 46)))
 	account = ckey(account)
 	if (!length(closer) || !length(account))
 		return FALSE

@@ -3,9 +3,15 @@
 // Destroy() return values (core/datums/datum.dm).
 #define QDEL_HINT_QUEUE 0 // forget the datum; BYOND frees it once nothing refers to it
 #define QDEL_HINT_LETMELIVE 1 // keep the datum alive after Destroy()
+#define QDEL_HINT_IWILLGC 2 // the datum frees itself; a game's collector need not check it
+#define QDEL_HINT_HARDDEL 3 // a game's collector should delete it natively later; the core's only drops it
+#define QDEL_HINT_HARDDEL_NOW 4 // delete it natively at once
+
+#define GC_CURRENTLY_BEING_QDELETED -2 // gc_destroyed while Destroy() runs
 
 #define QDELING(X) (X.gc_destroyed)
 #define QDELETED(X) (!X || QDELING(X))
+#define QDESTROYING(X) (!X || X.gc_destroyed == GC_CURRENTLY_BEING_QDELETED)
 
 // States of a lazy reference (core/datums/lazy_ref.dm).
 #define LAZY_REF_GONE 0 // destroyed for good, or never existed

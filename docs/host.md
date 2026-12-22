@@ -30,10 +30,11 @@ An action that starts work must carry the world's boot `session` (read it from `
 Subtype `/datum/host_lifecycle` and set `host_lifecycle_type`:
 
 - `status_extra(state)`: the game's own status fields (map, save generation).
-- `world_ready()`: whether the world has finished starting.
-- `held_elsewhere()`: whether something else holds the world, such as a save already running.
+- `world_ready()`: whether the world has finished starting. `save_shutdown` is refused with `refused:not_ready` before then, so a half-loaded world is never saved over the good save.
+- `held_elsewhere()`: whether something else holds the world, such as a save or a load already running.
+- `save_generation()`: the id of the last completed save. `save_failed` leaves the status once a later save completes.
 - `save_for_stop(operation)`: saves before a stop and returns TRUE on success.
-- `stop_world(operation)`: stops the world. The base calls `shutdown()`.
+- `stop_world(operation)`: stops the world. The base calls `shutdown()`. A world still running 30 seconds later (`stop_wait`) plays on and reports `stop_failed`.
 
 The game adds its own actions, such as handovers or moving players, by subtyping `/datum/host_action`:
 

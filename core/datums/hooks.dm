@@ -31,8 +31,8 @@ var/global/datum/core_hooks/core_hooks_instance = null
 	return FALSE
 
 /// TRUE for something that belongs to the storeys or levels on both of its ends (stairs, ladders,
-/// a trapdoor over stairs), so it is in reach from either.
-/datum/core_hooks/proc/storey_connector(atom/A)
+/// a trapdoor over stairs), so it is in reach from either. other is the thing on the far side.
+/datum/core_hooks/proc/storey_connector(atom/A, atom/other)
 	return FALSE
 
 /// The z-level stacked above z (same x and y line up), or null. Games with z-level stacks override it.
@@ -87,8 +87,17 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/log_core(message)
 	world.log << message
 
-/// Finishes qdel(): the base drops the datum from the map so BYOND can free it.
-/datum/core_hooks/proc/qdel_finish(datum/D)
+/// An error the core caught, so one failing timer, signal handler or subsystem doesn't stop the rest; where
+/// says which. A game with its own error handler passes E on to it: world.Error(E).
+/datum/core_hooks/proc/caught_error(exception/E, where)
+	if (istype(E))
+		log_core("[where] failed: [E.name] ([E.file]:[E.line])[E.desc ? "\n[E.desc]" : ""]")
+	else
+		log_core("[where] failed: [E]")
+
+/// Finishes qdel(): the base drops the datum from the map so BYOND can free it. hint is what Destroy() returned
+/// (QDEL_HINT_*), for a game with its own collector.
+/datum/core_hooks/proc/qdel_finish(datum/D, hint)
 	if (istype(D, /atom/movable))
 		var/atom/movable/A = D
 		A.loc = null
@@ -98,12 +107,13 @@ var/global/datum/core_hooks/core_hooks_instance = null
 	return FALSE
 
 /// One HTTP POST to a host helper on this machine. Returns the response body as text, or null when
-/// it could not be sent or did not answer within a few seconds. Sleeps. The base has no HTTP client.
+/// it could not be sent, did not answer within a few seconds or answered with an error status (not 2xx). Sleeps.
+/// The base has no HTTP client.
 /datum/core_hooks/proc/http_post(url, body, list/headers)
 	return null
 
 /// One HTTP GET. Returns the response body as text, or null when it could not be sent or did not answer
-/// within a few seconds. Sleeps. The base has no HTTP client.
+/// within a few seconds, or answered with an error status (not 2xx). Sleeps. The base has no HTTP client.
 /datum/core_hooks/proc/http_get(url, list/headers)
 	return null
 

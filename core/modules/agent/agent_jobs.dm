@@ -2,8 +2,9 @@
 //
 // call_proc (scope call_proc) calls a global proc or a proc on a resolved target with decoded
 // arguments. A call that finishes at once answers with its result; one that sleeps answers with a
-// job id, and the job action (scope observe) reports it until it is done. At most max_jobs
-// unfinished jobs run at a time; finished ones are dropped oldest first to make room.
+// job id, and the job action (scope observe) reports it until it is done, and forgets it once it
+// has reported the end. At most max_jobs unfinished jobs run at a time; finished ones nobody asked
+// about are dropped oldest first to make room.
 //
 // Game hooks on /datum/agent_api: job_user(A) gives the mob a call runs as (usr), and
 // job_output(A, J) collects what that mob was told while the call ran.
@@ -102,7 +103,7 @@
 		if (!procref)
 			agent_fail("missing_proc", "no global proc [procname]")
 	else
-		if (istype(target, /datum/agent_api) || istype(target, /datum/agent_identity) || istype(target, /datum/agent_job))
+		if (api.protected_target(target))
 			agent_fail("forbidden", "the agent API's own state is not reachable")
 		if (!hascall(target, procname))
 			agent_fail("missing_proc", "[target] has no proc [procname]")
@@ -118,4 +119,7 @@
 	var/datum/agent_job/J = api.jobs ? api.jobs["[req["job"]]"] : null
 	if (!J || J.agent != A.name)
 		agent_fail("not_found", "no such job")
+	// A finished job is answered once: keeping it would keep what it returned alive.
+	if (J.done)
+		api.jobs -= J.id
 	return J.report(api)

@@ -44,8 +44,9 @@ var/global/datum/discord_bridge/discord_bridge_instance = null
 // ---------------------------------------------------------------------------
 // Game hooks
 
-/// Adds the game's own fields to a request's data (for example the region and map). Returns data.
-/datum/discord_bridge/proc/context(list/data)
+/// Adds the game's own fields to a request's data (for example the region and map), for every method or
+/// only the ones that need them. Returns data.
+/datum/discord_bridge/proc/context(list/data, method)
 	return data
 
 // ---------------------------------------------------------------------------
@@ -77,7 +78,7 @@ var/global/datum/discord_bridge/discord_bridge_instance = null
 		return FALSE
 	if (!islist(data))
 		data = list()
-	data = context(data)
+	data = context(data, method)
 	return enqueue(query_for(method, data))
 
 /// Adds a request to the queue, dropping the oldest when full. TRUE when queued.
@@ -102,7 +103,15 @@ var/global/datum/discord_bridge/discord_bridge_instance = null
 	while (length(queue))
 		var/query = queue[1]
 		queue.Cut(1, 2)
-		if (deliver(query))
+		var/answered = FALSE
+		// A game's HTTP client may fail outright: that request is lost, never the queue behind it. The
+		// request holds the webhook key, so neither it nor the error is logged.
+		try
+			answered = deliver(query)
+		catch
+			if (!failed)
+				core_hooks().log_core("Discord bridge: the game's HTTP client raised an error.")
+		if (answered)
 			sent++
 		else
 			failed++

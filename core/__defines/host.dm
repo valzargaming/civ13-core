@@ -7,3 +7,6 @@
 
 // Longest players' warning a host may ask for, in seconds.
 #define HOST_WARN_MAX_SECONDS 3600
+
+// Deciseconds a world has to close after stop_world() before the stop counts as failed.
+#define HOST_STOP_WAIT 300

@@ -11,8 +11,10 @@
 //   allow_address <ip>
 // Other lines go to the read_line() hook.
 //
-// A request is the Topic list: agent, token, action, args (a JSON object) and request_id. The
-// answer is JSON: {"ok": true, "action", "result"} or {"ok": false, "error", "detail"}.
+// A request is the Topic list: agent, token, action, args (a JSON object), request_id and actor. The
+// answer is JSON: {"ok": true, "action", "result"} or {"ok": false, "error", "detail"}. actor names
+// the person a shared client acts for (a phone panel, a bot user): it only labels log lines and
+// grants nothing.
 //
 // Actions are /datum/agent_action subtypes with a name, a scope and perform(); a game adds its own by
 // subtyping. The core has discover, status, get_vars and set_var, and call_proc and job
@@ -66,11 +68,19 @@ var/global/datum/agent_api/agent_api_instance = null
 /proc/agent_ref(datum/D)
 	return REF(D)
 
+/// value cut to 40 letters, digits, spaces and - _ . ' for a log line, or null when nothing is left.
+/proc/agent_clean_actor(value)
+	if (!istext(value))
+		return null
+	var/static/regex/unwanted = regex(@"[^A-Za-z0-9 _.'-]", "g")
+	var/out = trim(copytext(unwanted.Replace(copytext(value, 1, 400), ""), 1, 41))
+	return length(out) ? out : null
+
 /// Text without tags, cut to 1024 characters, for logs and answers.
 /proc/agent_plain_text(message)
 	var/static/regex/tags = regex(@"<[^>]*>", "g")
 	var/text = html_decode(tags.Replace("[message]", ""))
-	return length(text) > 1024 ? copytext(text, 1, 1025) : text
+	return length_char(text) > 1024 ? copytext_char(text, 1, 1025) : text
 
 /datum/agent_identity
 	var/name = null
@@ -101,6 +111,8 @@ var/global/datum/agent_api/agent_api_instance = null
 	var/tmp/list/locked_until = null
 	var/tmp/list/action_table = null
 	var/tmp/datum/agent_identity/current_agent = null
+	// Who is behind the current request (its actor field), for the logs.
+	var/tmp/current_actor = null
 
 // ---------------------------------------------------------------------------
 // Game hooks
@@ -113,6 +125,27 @@ var/global/datum/agent_api/agent_api_instance = null
 /datum/agent_api/proc/extra_scopes()
 	return list()
 
+/// Called for every agent read from the settings. words is its whole line, so a game may read more
+/// columns; previous is the same agent before the settings changed, or null, to carry its state over.
+/datum/agent_api/proc/agent_added(datum/agent_identity/A, list/words, datum/agent_identity/previous)
+	return
+
+/// Why agent A may not use action, or null when it may. The base asks for the action's scope; a game
+/// overrides it for credentials with rules of their own.
+/datum/agent_api/proc/refusal(datum/agent_identity/A, datum/agent_action/action, list/req)
+	return A.has_scope(action.scope) ? null : "Requires scope [action.scope]."
+
+/// Adds the game's fields to the discover action's answer.
+/datum/agent_api/proc/discover_extra(datum/agent_identity/A, list/out)
+	return
+
+/// The mob of a player who is not connected, or null. Games with a list of their mobs override it.
+/datum/agent_api/proc/away_mob(key)
+	for (var/mob/M in world)
+		if (M.ckey == key)
+			return M
+	return null
+
 /// Adds the game's fields to the status action's answer.
 /datum/agent_api/proc/status_extra(list/out)
 	return
@@ -121,9 +154,22 @@ var/global/datum/agent_api/agent_api_instance = null
 /datum/agent_api/proc/before_change(datum/agent_identity/A, action)
 	return
 
-/// TRUE when an agent may not read or change the variable name on target.
+/// TRUE when an agent may not read or change the variable name on target. Keys and tokens of the
+/// core's own services are never readable.
 /datum/agent_api/proc/protected_var(target, name)
-	return name in list("token", "config_text", "agents", "current_agent", "computer_id", "lastKnownIP", "address")
+	if (name in list("token", "config_text", "agents", "current_agent", "computer_id", "lastKnownIP", "address", "agent_api_instance", "agent_api_type"))
+		return TRUE
+	if (istype(target, /datum/discord_bridge))
+		return name in list("key", "queue")
+	if (istype(target, /datum/discord_link))
+		return name == "key"
+	if (istype(target, /datum/discord_voice))
+		return name in list("roster_key", "last_roster", "clients_by_key", "keys_by_client", "poll_ids", "poll_next", "answers", "generations")
+	return name == "account_salt" && istype(target, /datum/player_help)
+
+/// TRUE when an agent may read the variable name on target but not change it.
+/datum/agent_api/proc/locked_var(target, name)
+	return name in list("type", "parent_type", "vars", "ckey", "key", "gc_destroyed", "weak_reference")
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -138,6 +184,7 @@ var/global/datum/agent_api/agent_api_instance = null
 	if (text == config_text)
 		return enabled()
 	config_text = text
+	var/list/old_agents = agents
 	agents = list()
 	allowed_addresses = list("127.0.0.1")
 	var/list/known_scopes = scopes()
@@ -163,6 +210,7 @@ var/global/datum/agent_api/agent_api_instance = null
 				for (var/scope in splittext(lowertext(words[4]), ","))
 					if (scope in known_scopes)
 						A.scopes += scope
+				agent_added(A, words, old_agents ? old_agents[A.name] : null)
 				agents[A.name] = A
 			if ("allow_address")
 				if (words.len >= 2)
@@ -253,32 +301,51 @@ var/global/datum/agent_api/agent_api_instance = null
 	var/datum/agent_action/action = actions()[action_name]
 	if (!action)
 		return error("unknown_action", "Use the discover action for the catalog.", request_id)
-	if (!A.has_scope(action.scope))
-		core_hooks().log_core("AGENT [A.name] denied [action_name]: missing scope [action.scope].")
-		return error("forbidden", "Requires scope [action.scope].", request_id)
+	var/refused = refusal(A, action, req)
+	if (refused)
+		core_hooks().log_core("AGENT [A.name] denied [action_name]: [refused]")
+		return error("forbidden", refused, request_id)
 	if (!action.reads_only)
 		before_change(A, action_name)
+	// The request id comes from the request itself, never from the action's own arguments.
+	req["_request_id"] = request_id
 	current_agent = A
+	current_actor = agent_clean_actor(input["actor"])
 	var/result = null
 	try
 		result = action.perform(src, A, req)
 	catch (var/exception/E)
 		current_agent = null
+		current_actor = null
+		// throw takes any value, so what arrives may not be an exception.
+		if (!istype(E))
+			core_hooks().log_core("AGENT [A.name] [action_name] raised [E].")
+			return error("runtime_error", "[E]", request_id)
 		if (E.name == "agent_api_error")
 			var/split = findtext(E.desc, ":")
 			return error(copytext(E.desc, 1, split), copytext(E.desc, split + 1), request_id)
 		core_hooks().log_core("AGENT [A.name] [action_name] raised [E.name] ([E.file]:[E.line]).")
 		return error("runtime_error", "[E.name] ([E.file]:[E.line])", request_id)
 	current_agent = null
+	current_actor = null
 	return respond(list("ok" = TRUE, "action" = action_name, "result" = result), request_id)
 
-/// Logs a change an agent made and tells staff.
-/datum/agent_api/proc/audit(datum/agent_identity/A, action, detail)
-	core_hooks().alert_staff("AGENT [A.name]: [action][detail ? " - [detail]" : ""]")
+/// A's name for the logs, with the person behind the current request when the client named one.
+/datum/agent_api/proc/agent_label(datum/agent_identity/A)
+	return current_actor && A == current_agent ? "[A.name] ([current_actor])" : "[A.name]"
+
+/// Logs a change an agent made and tells staff, or only logs it when notify_staff is FALSE. The line
+/// is plain text with words from the request in it: a game escapes it before showing it as HTML.
+/datum/agent_api/proc/audit(datum/agent_identity/A, action, detail, notify_staff = TRUE)
+	var/line = "AGENT [agent_label(A)]: [action][detail ? " - [detail]" : ""]"
+	if (notify_staff)
+		core_hooks().alert_staff(line)
+	else
+		core_hooks().log_core(line)
 
 /// Logs something an agent read.
 /datum/agent_api/proc/audit_read(datum/agent_identity/A, action, detail)
-	core_hooks().log_core("AGENT [A.name]: [action][detail ? " - [detail]" : ""]")
+	core_hooks().log_core("AGENT [agent_label(A)]: [action][detail ? " - [detail]" : ""]")
 
 // ---------------------------------------------------------------------------
 // Values in and out
@@ -294,7 +361,7 @@ var/global/datum/agent_api/agent_api_instance = null
 			return value > 0 ? "Infinity" : "-Infinity"
 		return value
 	if (istext(value))
-		return length(value) > AGENT_API_MAX_TEXT ? copytext(value, 1, AGENT_API_MAX_TEXT + 1) : value
+		return length_char(value) > AGENT_API_MAX_TEXT ? copytext_char(value, 1, AGENT_API_MAX_TEXT + 1) : value
 	if (ispath(value))
 		return list("type" = "[value]")
 	if (value == world)
@@ -340,8 +407,8 @@ var/global/datum/agent_api/agent_api_instance = null
 		return out
 	return "[value]"
 
-/// A value from a request: scalars as they are; {"ref"}, {"id"}, {"type"}, {"turf": [x, y, z]},
-/// {"text"} and {"list"} objects resolved.
+/// A value from a request: scalars as they are; {"ref"}, {"id"}, {"type"}, {"ckey"},
+/// {"turf": [x, y, z]}, {"text"} and {"list"} objects resolved.
 /datum/agent_api/proc/decode(value)
 	if (!islist(value))
 		return value
@@ -355,6 +422,8 @@ var/global/datum/agent_api/agent_api_instance = null
 		if (!path)
 			agent_fail("bad_type", L["type"])
 		return path
+	if (istext(L["ckey"]))
+		return resolve("ckey:[L["ckey"]]")
 	if (islist(L["turf"]))
 		var/list/c = L["turf"]
 		var/turf/T = c.len == 3 ? locate(c[1], c[2], c[3]) : null
@@ -368,10 +437,11 @@ var/global/datum/agent_api/agent_api_instance = null
 		for (var/item in L["list"])
 			out += list(decode(item))
 		return out
-	agent_fail("bad_value", "Objects must be ref, id, type, turf, text or list.")
+	agent_fail("bad_value", "Objects must be ref, id, type, ckey, turf, text or list.")
 
-/// The thing a target names: world, global, a ref, id:<persistent id> (atom_repository()),
-/// client:<ckey>, ckey:<ckey> (that player's mob) or turf:x,y,z.
+/// The thing a target names: world, global, global:<var> (the object in that global), a ref,
+/// id:<persistent id> (atom_repository()), client:<ckey>, ckey:<ckey> (that player's mob, also while
+/// they are away) or turf:x,y,z.
 /datum/agent_api/proc/resolve(target)
 	if (!istext(target) || !length(target))
 		agent_fail("bad_target", "target is required")
@@ -379,6 +449,14 @@ var/global/datum/agent_api/agent_api_instance = null
 		return world
 	if (target == "global")
 		return "global"
+	if (copytext(target, 1, 8) == "global:")
+		var/global_name = copytext(target, 8)
+		if (!(global_name in global.vars))
+			agent_fail("bad_target", "no global [global_name]")
+		var/datum/held = global.vars[global_name]
+		if (!istype(held))
+			agent_fail("bad_target", "global [global_name] is not an object")
+		return held
 	if (copytext(target, 1, 4) == "id:")
 		var/datum/D = atom_repository().get(copytext(target, 4))
 		if (!D)
@@ -393,6 +471,9 @@ var/global/datum/agent_api/agent_api_instance = null
 					return C
 				if (C.mob)
 					return C.mob
+		var/mob/away = is_client ? null : away_mob(key)
+		if (away)
+			return away
 		agent_fail("not_found", "no [is_client ? "client" : "mob"] for [key]")
 	if (copytext(target, 1, 6) == "turf:")
 		var/list/c = splittext(copytext(target, 6), ",")
@@ -405,16 +486,21 @@ var/global/datum/agent_api/agent_api_instance = null
 		if (!D || (istype(D) && QDELETED(D)))
 			agent_fail("not_found", "ref [target] no longer exists")
 		return D
-	agent_fail("bad_target", "Use world, global, a ref, id:, client:, ckey: or turf:x,y,z")
+	agent_fail("bad_target", "Use world, global, global:<var>, a ref, id:, client:, ckey: or turf:x,y,z")
 
 /// The variables of target (global.vars for "global"). The agent API's own state is never reachable.
 /datum/agent_api/proc/vars_of(target)
 	if (target == "global")
 		return global.vars
-	if (istype(target, /datum/agent_api) || istype(target, /datum/agent_identity))
+	if (protected_target(target))
 		agent_fail("forbidden", "the agent API's own state is not reachable")
 	var/datum/D = target
 	return D.vars
+
+/// TRUE for the agent API's own state, which no agent may read, change or call. Games add the bodies
+/// their agents act through.
+/datum/agent_api/proc/protected_target(target)
+	return istype(target, /datum/agent_api) || istype(target, /datum/agent_identity) || istype(target, /datum/agent_job) || istype(target, /datum/agent_action)
 
 // ---------------------------------------------------------------------------
 // Core actions
@@ -428,7 +514,9 @@ var/global/datum/agent_api/agent_api_instance = null
 	for (var/action_name in table)
 		var/datum/agent_action/action = table[action_name]
 		available[action_name] = list("scope" = action.scope, "allowed" = A.has_scope(action.scope) ? TRUE : FALSE, "reads_only" = action.reads_only ? TRUE : FALSE)
-	return list("agent" = A.name, "scopes" = A.scopes.Copy(), "actions" = available)
+	var/list/out = list("agent" = A.name, "scopes" = A.scopes.Copy(), "actions" = available)
+	api.discover_extra(A, out)
+	return out
 
 /datum/agent_action/status
 	name = "status"
@@ -438,7 +526,7 @@ var/global/datum/agent_api/agent_api_instance = null
 	var/players = 0
 	for (var/client/C)
 		players++
-	var/list/out = list("world" = list("name" = world.name, "port" = world.port, "time" = world.time, "timeofday" = world.timeofday, "cpu" = world.cpu, "tick_usage" = world.tick_usage, "tick_lag" = world.tick_lag, "maxx" = world.maxx, "maxy" = world.maxy, "maxz" = world.maxz), "players" = players)
+	var/list/out = list("world" = list("name" = world.name, "port" = world.port, "time" = world.time, "timeofday" = world.timeofday, "realtime" = world.realtime, "cpu" = world.cpu, "tick_usage" = world.tick_usage, "tick_lag" = world.tick_lag, "fps" = world.fps, "maxx" = world.maxx, "maxy" = world.maxy, "maxz" = world.maxz), "players" = players)
 	if (scheduler_instance)
 		out["subsystems"] = scheduler_instance.report()
 	api.status_extra(out)
@@ -482,7 +570,7 @@ var/global/datum/agent_api/agent_api_instance = null
 	var/var_name = req["name"]
 	if (!istext(var_name))
 		agent_fail("bad_args", "name is required")
-	if (api.protected_var(target, var_name) || (var_name in list("type", "parent_type", "vars", "ckey", "key", "gc_destroyed", "weak_reference")))
+	if (api.protected_var(target, var_name) || api.locked_var(target, var_name))
 		agent_fail("locked_var", "[var_name] cannot be edited by agents")
 	var/list/V = api.vars_of(target)
 	if (!(var_name in V))

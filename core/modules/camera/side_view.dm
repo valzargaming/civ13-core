@@ -20,8 +20,8 @@
 #define SIDE_VIEW_LANE 10 // layers kept for each lane, so a nearer lane always draws over a farther one
 
 /datum/side_view
-	/// What the picture is centred on: a turf, or something that moves.
-	var/atom/focus = null
+	/// What the picture is centred on: a turf, or something that moves. Let go of when it is destroyed.
+	var/tmp/atom/focus = null
 	/// The way the camera looks: NORTH, SOUTH, EAST or WEST.
 	var/look = NORTH
 	/// Tiles shown left and right of the focus.
@@ -55,11 +55,11 @@
 
 /datum/side_view/New(atom/focus, look = NORTH)
 	..()
-	src.focus = focus
+	SET_WEAK(focus, focus)
 	src.look = look
 
 /datum/side_view/Destroy()
-	focus = null
+	SET_WEAK(focus, null)
 	blank = null
 	widths = null
 	climbs = null
@@ -407,9 +407,9 @@
 	layer = 20
 
 /datum/side_view_camera
-	var/mob/viewer = null
+	var/tmp/mob/viewer = null
 	var/datum/side_view/view = null
-	var/atom/movable/side_view_screen/screen = null
+	var/tmp/atom/movable/side_view_screen/screen = null // owned
 	/// Deciseconds between pictures.
 	var/refresh = 5
 	var/tmp/client/shown_to = null
@@ -420,7 +420,7 @@
 	..()
 	if (!M || !view)
 		return
-	viewer = M
+	SET_WEAK(viewer, M)
 	src.view = view
 	screen = new
 	screen.screen_loc = screen_loc
@@ -441,7 +441,7 @@
 	if (screen)
 		qdel(screen)
 		screen = null
-	viewer = null
+	SET_WEAK(viewer, null)
 	return ..()
 
 /// TRUE while the viewer may keep the picture. Games add where they must stand and what they must hold.

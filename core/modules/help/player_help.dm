@@ -21,6 +21,9 @@
 
 #define PLAYER_HELP_SLOTS 8
 #define PLAYER_HELP_MAX_REQUEST 16384
+#define PLAYER_HELP_MAX_TURNS 3
+#define PLAYER_HELP_MAX_TURN_ANSWER 3000
+#define PLAYER_HELP_MAX_HISTORY 4096
 
 var/global/player_help_type = /datum/player_help
 var/global/datum/player_help/player_help_instance = null
@@ -53,13 +56,18 @@ var/global/datum/player_help/player_help_instance = null
 /datum/player_help/proc/context_for(asker)
 	return list()
 
-/// Delivers an answer. answer_format is "plain-v1" or "markdown-basic-v1"; followed_up is TRUE when
-/// the helper used the conversation sent with the question.
+/// Delivers an answer. answer_format is "plain-v1" or "markdown-basic-v1"; followed_up is TRUE when the
+/// helper takes conversations, so the game may send this exchange along with the next question.
 /datum/player_help/proc/answered(asker, question, answer, answer_format, followed_up)
 	return
 
 /// Tells the asker why their question was not answered, giving the question back.
 /datum/player_help/proc/refused(asker, notice, question)
+	return
+
+/// The helper answered without the earlier conversation it was sent, so its answer was dropped. The game
+/// forgets that conversation here; refused() then gives the question back.
+/datum/player_help/proc/conversation_dropped(asker)
 	return
 
 /// TRUE while asker is still waiting where it asked (connected, same character).
@@ -79,7 +87,7 @@ var/global/datum/player_help/player_help_instance = null
 /// The salted hash the bridge knows an account by, or null for guests.
 /datum/player_help/proc/account_key(key)
 	key = ckey(key)
-	if (!length(key) || findtext(key, "guest") == 1)
+	if (!length(key) || is_guest_account(key))
 		return null
 	if (!account_salt)
 		account_salt = "[world.realtime]-[rand(1, 1000000000)]"
@@ -179,12 +187,75 @@ var/global/datum/player_help/player_help_instance = null
 // ---------------------------------------------------------------------------
 // Questions and answers
 
+/// The newest exchanges of turns the bridge accepts, as a new list: at most three, 4096 bytes in all, each
+/// answer cut to 3000 bytes. A bridge refuses a question whose conversation is over its limits.
+/datum/player_help/proc/fit_turns(list/turns)
+	. = list()
+	var/size = 0
+	for (var/index = length(turns), index >= 1 && length(.) < PLAYER_HELP_MAX_TURNS, index--)
+		var/list/turn = turns[index]
+		var/answer = turn["answer"]
+		if (length(answer) > PLAYER_HELP_MAX_TURN_ANSWER)
+			// Cut between characters; length() counts bytes.
+			var/end = 1
+			while (end <= length(answer))
+				var/bytes = length(ascii2text(text2ascii(answer, end)))
+				if (end + bytes - 1 > PLAYER_HELP_MAX_TURN_ANSWER)
+					break
+				end += bytes
+			answer = copytext(answer, 1, end)
+		size += length(turn["question"]) + length(answer)
+		if (size > PLAYER_HELP_MAX_HISTORY)
+			break
+		. = list(list("question" = turn["question"], "answer" = answer)) + .
+
+/// Bytes request takes as ASCII JSON, which is how the bridge measures it: \u escapes and all.
+/datum/player_help/proc/request_size(list/request)
+	var/encoded = json_encode(request)
+	. = 0
+	var/i = 1
+	while (i <= length(encoded))
+		var/codepoint = text2ascii(encoded, i)
+		. += codepoint > 65535 ? 12 : (codepoint > 127 ? 6 : 1)
+		i += length(ascii2text(codepoint))
+
+/// Writes request for a reserved slot and marks it ready. entry is what poll() needs to deliver the
+/// answer; with entry["external"] TRUE poll() leaves the answer to whoever sent the request
+/// (matching_response(), then clear_slot()) and only frees a slot nobody came back for. Returns the
+/// request's id, or null (with the slot freed) when it was too large or could not be written.
+/datum/player_help/proc/send(slot, account, list/request, list/entry)
+	var/id = "[world.realtime]-[rand(1, 999999)]-[++serial]"
+	request["id"] = id
+	request["account"] = account
+	if (request_size(request) > PLAYER_HELP_MAX_REQUEST)
+		clear_slot(slot)
+		return null
+	// text2file() appends, so files a stopped world left behind would spoil the new ones.
+	fdel("[root][slot].ready")
+	fdel("[root][slot].request.json")
+	fdel("[root][slot].response.json")
+	if (!text2file(json_encode(request), "[root][slot].request.json") || !text2file(id, "[root][slot].ready"))
+		clear_slot(slot)
+		return null
+	entry["id"] = id
+	entry["account"] = account
+	entry["deadline"] = world.time + request_timeout_seconds * 10
+	pending["[slot]"] = entry
+	return id
+
+/// The response in slot when it answers request id, or null.
+/datum/player_help/proc/matching_response(slot, id)
+	var/list/response = id ? read_json("[root][slot].response.json", 24000) : null
+	return islist(response) && response["id"] == id ? response : null
+
 /// Sends a question from asker (whatever the game uses: a client, a mob) for account key.
-/// turns is the earlier conversation, a list of list("question", "answer"). Returns TRUE when sent,
-/// or text saying why not.
-/datum/player_help/proc/ask(asker, key, question, list/turns = null)
+/// turns is the earlier conversation, a list of list("question", "answer"); its oldest exchanges are left
+/// out when the request would be too large, unless keep_turns is TRUE (a question about one chosen
+/// exchange must never lose it). Returns TRUE when sent, or text saying why not.
+/datum/player_help/proc/ask(asker, key, question, list/turns = null, keep_turns = FALSE)
 	if (!available())
 		return "The helper is unavailable right now. Try again later."
+	question = trim(question)
 	if (!istext(question) || !length(question) || length(question) > 500)
 		return "Please keep your question to 1 through 500 characters."
 	if (length(turns) && !conversation_supported)
@@ -193,25 +264,25 @@ var/global/datum/player_help/player_help_instance = null
 	var/slot = reserve(account)
 	if (!isnum(slot))
 		return slot
-	var/id = "[world.realtime]-[rand(1, 999999)]-[++serial]"
-	var/list/request = list("id" = id, "account" = account, "question" = question, "game_context" = context_for(asker), "render_contract" = list("version" = 1, "capabilities" = list("markdown-basic-v1")))
-	if (length(turns) && conversation_supported)
-		request["conversation"] = list("version" = 1, "turns" = turns.Copy())
+	// The id and account are placeholders of full length here, so the size below is the final one;
+	// send() fills them in.
+	var/list/request = list("id" = "[world.realtime]-999999-[serial + 1]", "account" = account, "question" = question, "game_context" = context_for(asker), "render_contract" = list("version" = 1, "capabilities" = list("markdown-basic-v1")))
+	// The conversation field is sent even when empty: it asks a bridge that can to answer as the first
+	// turn of one.
+	var/list/sent_turns = conversation_supported ? fit_turns(turns) : null
+	if (sent_turns)
+		request["conversation"] = list("version" = 1, "turns" = sent_turns)
+	if (keep_turns && request_size(request) > PLAYER_HELP_MAX_REQUEST)
+		clear_slot(slot)
+		return "The selected exchange and your character's details are too large to send together. Try a shorter question or start a new conversation."
 	// Keep the newest complete exchanges when the request would be too large.
-	while (length(json_encode(request)) > PLAYER_HELP_MAX_REQUEST && request["conversation"])
-		var/list/sent = request["conversation"]["turns"]
-		if (!sent.len)
-			break
-		sent.Cut(1, 2)
-	if (length(json_encode(request)) > PLAYER_HELP_MAX_REQUEST)
+	while (length(sent_turns) && request_size(request) > PLAYER_HELP_MAX_REQUEST)
+		sent_turns.Cut(1, 2)
+	if (request_size(request) > PLAYER_HELP_MAX_REQUEST)
 		clear_slot(slot)
 		return "That question and your character's details are too long to send together. Try a shorter question."
-	fdel("[root][slot].response.json")
-	if (!text2file(json_encode(request), "[root][slot].request.json") || !text2file(id, "[root][slot].ready"))
-		clear_slot(slot)
+	if (!send(slot, account, request, list("asker" = asker, "question" = question, "conversation" = sent_turns ? TRUE : FALSE, "had_history" = length(sent_turns) ? TRUE : FALSE)))
 		return "The helper could not send your question. Try again in a moment."
-	var/list/sent_conversation = request["conversation"]
-	pending["[slot]"] = list("id" = id, "account" = account, "asker" = asker, "question" = question, "conversation" = sent_conversation ? TRUE : FALSE, "deadline" = world.time + request_timeout_seconds * 10)
 	return TRUE
 
 /datum/player_help/proc/clear_slot(slot)
@@ -247,23 +318,35 @@ var/global/datum/player_help/player_help_instance = null
 	available()
 	for (var/i in 1 to PLAYER_HELP_SLOTS)
 		var/list/entry = pending ? pending["[i]"] : null
-		if (!islist(entry) || !entry["id"])
+		if (!islist(entry))
+			continue
+		// Someone else reads this answer; free the slot only when they never came back for it. A slot
+		// that was reserved but never sent (its context failed) is freed at its deadline too.
+		if (entry["external"] || !entry["id"])
+			if (world.time >= entry["deadline"] + (entry["external"] ? 100 : 0))
+				clear_slot(i)
 			continue
 		var/asker = entry["asker"]
 		if (!still_there(asker, entry))
 			asker = null
 		var/question = entry["question"]
-		var/list/response = read_json("[root][i].response.json", 24000)
-		if (!islist(response) || response["id"] != entry["id"])
+		var/list/response = matching_response(i, entry["id"])
+		if (!response)
 			if (world.time >= entry["deadline"])
+				clear_slot(i)
 				if (asker)
 					refused(asker, "The helper took too long to answer. Try again in a moment.", question)
-				clear_slot(i)
 			continue
+		// The slot goes first: a game hook that fails must not deliver the same answer again next time.
+		clear_slot(i)
 		var/answer_format = response_format(response)
 		var/answer = response["answer"]
 		if (!asker)
 			// Gone before the answer came: nothing to show.
+		else if (response["status"] == "ok" && entry["had_history"] && response["conversation_protocol"] != 1)
+			// Answered without the conversation the question refers to: such an answer would mislead.
+			conversation_dropped(asker)
+			refused(asker, "The helper did not accept the earlier conversation, so it was cleared. Ask your question again.", question)
 		else if (response["status"] == "ok" && answer_format && istext(answer) && length(answer) && length(answer) <= 4000)
 			answered(asker, question, answer, answer_format, entry["conversation"] && response["conversation_protocol"] == 1)
 		else if (response["status"] == "rate_limited")
@@ -272,7 +355,6 @@ var/global/datum/player_help/player_help_instance = null
 			refused(asker, "The helper is busy with other questions. Wait [clamp(text2num("[response["retry_seconds"]]"), 1, 86400)] seconds, then ask again.", question)
 		else
 			refused(asker, "The helper could not answer that. Try again in a moment.", question)
-		clear_slot(i)
 
 /// Polls the spool twice a second while Ask for Help is on.
 /datum/subsystem/player_help
@@ -287,3 +369,6 @@ var/global/datum/player_help/player_help_instance = null
 
 #undef PLAYER_HELP_SLOTS
 #undef PLAYER_HELP_MAX_REQUEST
+#undef PLAYER_HELP_MAX_TURNS
+#undef PLAYER_HELP_MAX_TURN_ANSWER
+#undef PLAYER_HELP_MAX_HISTORY

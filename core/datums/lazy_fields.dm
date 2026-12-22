@@ -154,8 +154,10 @@ var/global/list/lazy_fields_to_adopt = null
 
 /datum/lazy_ref/proc/on_target_destroyed(datum/source, force)
 	SIGNAL_HANDLER
-	var/datum/owner = bound_owner ? bound_owner.resolve() : null
-	if (owner && bound_field && owner.vars[bound_field] == source)
+	// Not resolve(): an owner that is being destroyed too (one that points at itself, or a pair
+	// that destroy each other) must also let go.
+	var/datum/owner = bound_owner ? locate(bound_owner.reference) : null
+	if (owner && owner.weak_reference == bound_owner && bound_field && owner.vars[bound_field] == source)
 		owner.vars[bound_field] = null
 
 // ---------------------------------------------------------------------------
@@ -252,9 +254,14 @@ var/global/list/lazy_fields_to_adopt = null
 /// After a load sets an object's fields: binds every field the save guard saved as a lazy reference.
 /proc/lazy_ref_guard_restore_fields(datum/D, list/fields)
 	for (var/field in fields)
-		if (copytext(field, -4) == "_ref" || !(field in D.vars))
+		if (copytext(field, -4) == "_ref")
 			continue
-		var/value = D.vars[field]
+		// A try, not (field in D.vars): that walks every var for every field of every object a load restores.
+		var/value
+		try
+			value = D.vars[field]
+		catch
+			continue
 		if (istype(value, /datum/lazy_ref))
 			D.vars[field] = lazy_ref_guard_restore(D, field, value)
 

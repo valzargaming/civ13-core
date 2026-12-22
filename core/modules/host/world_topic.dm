@@ -6,11 +6,12 @@
 //
 // Callers not on the trusted list are flood-guarded: an over-long request or a second request
 // inside min_interval bans that address from Topic calls until the world restarts. Private
-// handlers (those that carry credentials) are never written to the log.
+// handlers (those that carry credentials) are never written to the log, and answer before any other
+// keyword in the same request.
 //
 // Core handlers: ping, status (the launcher's status poll: players, map_name,
-// round_duration_in_ticks, plus game fields), shard_region (the region directory) and
-// agent_control (the agent API).
+// round_duration_in_ticks, plus game fields), shard_region (the region directory, also as
+// region_directory) and agent_control (the agent API).
 // Ported from Civ13's /world/Topic and world_topic.dm.
 
 var/global/world_topic_router_type = /datum/world_topic_router
@@ -54,7 +55,8 @@ var/global/datum/world_topic_router/world_topic_router_instance = null
 		for (var/path in typesof(/datum/world_topic))
 			var/datum/world_topic/T = path
 			var/keyword = initial(T.keyword)
-			if (!keyword)
+			// route() drops "key" from every request, so it can't name a handler.
+			if (!keyword || keyword == "key")
 				continue
 			if (handlers[keyword])
 				core_hooks().log_core("Topic: [path] and [handlers[keyword]] share the keyword [keyword]; keeping the first.")
@@ -72,10 +74,16 @@ var/global/datum/world_topic_router/world_topic_router_instance = null
 	var/list/input = params2list(T)
 	var/datum/world_topic/handler_type = null
 	var/list/types = handler_types()
+	// A private handler wins over any other keyword, so its credentials never reach the log.
 	for (var/key in input)
-		if (types[key])
-			handler_type = types[key]
+		var/datum/world_topic/found = types[key]
+		if (!found)
+			continue
+		if (initial(found.private))
+			handler_type = found
 			break
+		if (!handler_type)
+			handler_type = found
 	var/is_private = handler_type && initial(handler_type.private)
 	// Private handlers have their own limits (the agent API locks out failed logins).
 	if (!(host in trusted) && !is_private)
@@ -126,6 +134,10 @@ var/global/datum/world_topic_router/world_topic_router_instance = null
 
 /datum/world_topic/shard_region/Run(list/input, addr)
 	return region_directory_topic(input)
+
+// What core worlds from before 2026-12-22 ask their peers.
+/datum/world_topic/shard_region/old_name
+	keyword = "region_directory"
 
 /datum/world_topic/agent_control
 	keyword = "agent_control"

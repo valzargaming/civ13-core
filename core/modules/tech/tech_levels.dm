@@ -142,6 +142,11 @@ var/global/datum/tech_levels/tech_levels_instance = null
 	SEND_SIGNAL(S, COMSIG_TECH_LEVEL_CHANGED, old, L.id)
 	return TRUE
 
+/// Moves a scope up to level id, never back: for floors, and for scopes that follow another one that may be
+/// behind them. Returns TRUE when it moved.
+/datum/tech_levels/proc/raise_level(thing, id)
+	return level(id) && !reached(thing, id) ? set_level(thing, id) : FALSE
+
 /// TRUE when a thing or scope key has reached level id (or further).
 /datum/tech_levels/proc/reached(thing, id)
 	var/datum/tech_level/need = level(id)

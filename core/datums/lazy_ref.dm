@@ -150,7 +150,7 @@ var/global/datum/unloaded_store/lazy_ref_store = null
 		return null
 	var/list/found = list()
 	// Only the storey it was last seen on: a twin on another floor of the tile is not it.
-	for (var/atom/movable/A in T)
+	for (var/atom/movable/A in T) // any storey: the storey is checked below
 		if (core_hooks().storey_of(A) != R.last_storey)
 			continue
 		if (A.type == R.target_type && !A.persistent_id)
@@ -221,7 +221,7 @@ var/global/list/lazy_ref_settle_calls = null
 		last_x = T.x
 		last_y = T.y
 		last_z = T.z
-		last_storey = core_hooks().storey_of(A)
+		last_storey = storey_of(A) // a held target is on its holder's storey
 	if (istype(A.loc, /atom/movable))
 		var/atom/movable/holder = A.loc
 		// Only a holder that already has an id is named: giving every
