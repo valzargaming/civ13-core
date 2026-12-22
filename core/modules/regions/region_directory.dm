@@ -360,7 +360,7 @@ var/global/datum/region_directory/region_directory_instance = null
 	return target
 
 /// The answer to a peer's "shard_region" topic, as JSON.
-/// With input["peers"] it also lists the state this world sees for each peer.
+/// With "peers" in input it also lists the state this world sees for each peer.
 /proc/region_directory_topic(list/input)
 	var/datum/region_directory/D = region_directory()
 	if (!D.enabled)

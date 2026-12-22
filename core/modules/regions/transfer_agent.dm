@@ -180,7 +180,7 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 
 /// Records an effect with the agent before the world applies it. Returns the agent's result, or null
 /// when the effect must not happen now. Never apply the effect when this returns null.
-/// body["peer"] names where something leaves for; body["fast"] asks the agent to confirm the effect at once.
+/// "peer" in body names where something leaves for; "fast" asks the agent to confirm the effect at once.
 /datum/transfer_agent/proc/begin_effect(path, list/body)
 	if (!ready() || core_hooks().save_in_progress() || length(applied) >= TRANSFER_CAPTURE_MAX / 2)
 		return null

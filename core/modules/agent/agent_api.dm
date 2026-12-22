@@ -415,7 +415,7 @@ var/global/datum/agent_api/agent_api_instance = null
 	return "[value]"
 
 /// A value from a request: scalars as they are; {"ref"}, {"id"}, {"type"}, {"ckey"},
-/// {"turf": [x, y, z]}, {"text"} and {"list"} objects resolved.
+/// {"turf": x, y, z}, {"text"} and {"list"} objects resolved.
 /datum/agent_api/proc/decode(value)
 	if (!islist(value))
 		return value
