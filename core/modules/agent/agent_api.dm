@@ -37,6 +37,13 @@ var/global/datum/agent_api/agent_api_instance = null
 		agent_api_instance = new agent_api_type
 	return agent_api_instance
 
+/datum/world_topic/agent_control
+	keyword = "agent_control"
+	private = TRUE
+
+/datum/world_topic/agent_control/Run(list/input, addr)
+	return agent_api().handle(input, addr)
+
 /// Stops the current request with an error code and detail; handle() turns it into {"ok": false}.
 /proc/agent_fail(code, detail = "")
 	var/exception/E = new("agent_api_error")
