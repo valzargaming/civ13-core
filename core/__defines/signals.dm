@@ -16,6 +16,7 @@
 
 // Core signals. A game names its own with its own prefix.
 #define COMSIG_QDELETING "qdeleting" // (force): sent by qdel() before Destroy()
+#define COMSIG_QDELETED "qdeleted" // (force): sent by qdel() after Destroy(), unless that asked to live
 #define COMSIG_COMPONENT_ADDED "component_added" // (datum/component/C): after C is attached
 #define COMSIG_COMPONENT_REMOVING "component_removing" // (datum/component/C): before C is detached
 

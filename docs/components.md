@@ -21,8 +21,8 @@ SEND_SIGNAL(src, COMSIG_DOOR_OPENED, opener)
 - One handler per listener, target and signal. Registering again logs a warning unless `override` is set.
 - Handlers never sleep. `SIGNAL_HANDLER` makes DreamChecker check that.
 - A handler that fails goes to `core_hooks().caught_error()`; the sender and the other handlers go on.
-- `qdel()` sends `COMSIG_QDELETING` before `Destroy()`, then drops every registration to and from the datum.
-- A game names its signals with its own prefix. The core only defines `COMSIG_QDELETING`, `COMSIG_COMPONENT_ADDED` and `COMSIG_COMPONENT_REMOVING`.
+- `qdel()` sends `COMSIG_QDELETING` before `Destroy()` and `COMSIG_QDELETED` after it, then drops every registration to and from the datum.
+- A game names its signals with its own prefix. The core only defines `COMSIG_QDELETING`, `COMSIG_QDELETED`, `COMSIG_COMPONENT_ADDED` and `COMSIG_COMPONENT_REMOVING`.
 
 ## Components
 

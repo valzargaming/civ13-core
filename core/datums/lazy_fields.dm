@@ -4,10 +4,10 @@
 // is declared with LAZY_VAR(type, name). Code reads the field as usual; writes go through
 // SET_LAZY(name, value), which also keeps name_ref, the lazy reference that is saved. After a
 // load, lazy_ref_note_restored() binds the field again, now or the moment its target arrives.
-// When the target is destroyed, the field is cleared so it can't keep a deleted object alive.
+// Once the target's Destroy() is done, the field is cleared so it can't keep a deleted object alive.
 //
 // A tmp field for someone busy right now (the user of a progress bar) is set with
-// SET_WEAK(name, value): the field is cleared when its target is destroyed.
+// SET_WEAK(name, value): the field is cleared the same way.
 //
 // A field that still points straight at something elsewhere reaches the saver as a raw pointer.
 // The game's saver passes every field holding a movable through lazy_ref_guard(), which saves a
@@ -122,7 +122,8 @@ var/global/list/lazy_fields_to_adopt = null
 	if (!fields)
 		fields = list()
 		_weak_fields[key] = fields
-		RegisterSignal(value, COMSIG_QDELETING, PROC_REF(_weak_target_gone), TRUE)
+	// Every time: a target deleted natively leaves its entry behind for the next thing with its \ref.
+	RegisterSignal(value, COMSIG_QDELETED, PROC_REF(_weak_target_gone), TRUE)
 	fields |= field
 
 /datum/proc/_drop_weak_field(datum/target, field)
@@ -133,7 +134,7 @@ var/global/list/lazy_fields_to_adopt = null
 	fields -= field
 	if (!fields.len)
 		_weak_fields -= key
-		UnregisterSignal(target, COMSIG_QDELETING)
+		UnregisterSignal(target, COMSIG_QDELETED)
 
 /datum/proc/_weak_target_gone(datum/source, force)
 	SIGNAL_HANDLER
@@ -150,7 +151,7 @@ var/global/list/lazy_fields_to_adopt = null
 // Clearing a lazy field when its target is destroyed
 
 /datum/lazy_ref/proc/watch_target(atom/movable/A)
-	RegisterSignal(A, COMSIG_QDELETING, PROC_REF(on_target_destroyed), TRUE)
+	RegisterSignal(A, COMSIG_QDELETED, PROC_REF(on_target_destroyed), TRUE)
 
 /datum/lazy_ref/proc/on_target_destroyed(datum/source, force)
 	SIGNAL_HANDLER

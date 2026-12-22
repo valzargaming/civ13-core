@@ -42,6 +42,8 @@
 	if (hint == QDEL_HINT_LETMELIVE && !force)
 		D.gc_destroyed = null
 		return
+	// Fields that point at D are cleared now, not before: Destroy() works on them ("if (user.seat == src)").
+	SEND_SIGNAL(D, COMSIG_QDELETED, force)
 	D._clear_components(force)
 	D._clear_signals()
 	D.tag = null // BYOND never frees a datum with a tag
