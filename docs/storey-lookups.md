@@ -47,7 +47,8 @@ need a storey passed in, or `// any storey` when the code filters by storey itse
 
 A wider tool finds lookups the base branch's tool can't, and the older check would call their baseline entries grown.
 Raise `TOOL` in the script and write the baseline with `baseline --next --allowed-baseline <base branch's copy>`: what
-the base branch doesn't list goes under `next`, which older tools ignore. The next plain `baseline` folds it in.
+the base branch doesn't list goes under `next`, which older tools ignore. The next plain `baseline` folds it in;
+`fix` lowers the counts and keeps the two parts apart.
 
 The config is JSON. Every key is optional:
 
