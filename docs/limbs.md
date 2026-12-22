@@ -8,6 +8,14 @@ The game says what somebody looks like. The core draws that once onto a hidden p
 
 The pieces hang on the mob in `vis_contents`, so its steps, slides and other animations carry them along. While they are there, the mob's own `alpha` is 0. The rig puts it back when it goes.
 
+### Pieces cut once
+
+Cutting along the masks is work for the players' machines in every frame. So once an outfit has been worn on moving limbs for 2 seconds, the server draws it into one icon and cuts that along the same masks (`limb_cuts.dm`). Everybody who looks the same shares the result. The rigs change over about 1.5 seconds after it is made, when the players have had time to fetch it, and look the same as before.
+
+- `rig.cut_up` tells whether a rig shows such pieces. Change what somebody looks like only through `limbs_dress()`; do not draw on the pieces.
+- Something stays on the masks when it can't be one still icon: a body given as an appearance instead of an icon, or a picture with frames, filters, a turn, a colour matrix or a plane of its own.
+- One outfit takes the server about 50 ms, spread over several ticks, and about 5 kB that are not freed before the world ends. After 5000 outfits no more are cut.
+
 ## What the game supplies
 
 Subtype `/datum/core_hooks`:
@@ -78,5 +86,5 @@ A player whose map is turned sees another side of everybody. `rig.seen_from(degr
 ## Limits
 
 - Everything on the rig is `tmp`. A save made in the middle of a movement must store the mob's real `alpha`, which is `limb_rig.kept_alpha`.
-- Each moving person costs the players about 16 more pictures with filters. Civ13 has not yet measured frame rates in a large crowd, so a game should move only people somebody can see.
+- Each moving person costs the players about 16 more pictures, with filters until their outfit is cut. With 40 people dancing, Dream Seeker 516.1693 on software drawing showed 3 frames a second through the masks and 25, the world's own rate, with cut pieces; 80 people came to about 15. A game should still move only people somebody can see.
 - The smoke test has no client. Walking, jogging, sprinting, a routine, a movement and two kinds of skirt were also watched in Dream Seeker 516.1693 in a small test world with Civ13's icons.

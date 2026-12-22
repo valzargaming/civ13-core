@@ -750,14 +750,17 @@ var/global/list/smoke_remote_peers = null
 
 /mob/smoke_dancer
 	icon = 'smoke_tile.dmi'
+	var/dyed = null
 
 /datum/core_hooks/smoke/limb_mask_icon(mob/M)
 	return istype(M, /mob/smoke_dancer) ? 'smoke_tile.dmi' : null
 
-/datum/core_hooks/smoke/limb_state(mob/M)
+/datum/core_hooks/smoke/limb_state(mob/smoke_dancer/M)
 	var/datum/limb_state/S = new
 	S.body = M.icon
-	S.worn = list(image('smoke_tile.dmi'))
+	var/image/shirt = image('smoke_tile.dmi')
+	shirt.color = M.dyed
+	S.worn = list(shirt)
 	S.r_held = list(image('smoke_tile.dmi'))
 	return S
 
@@ -1462,6 +1465,32 @@ var/global/smoke_failed = FALSE
 	rig = dancer.limbs()
 	rig.once(list(list(5, "ease", limb_pose(ra = 120))))
 	smoke_check(rig.mode == LIMBS_ONCE && !dancer.limbs_moved("walk", 0, 32, 5), "a step does not break off a movement")
+	// Outfits cut once: two tiles in one picture, the higher layer on top wherever it is in the list.
+	var/image/over_all = image('smoke_tile.dmi', layer = 5)
+	over_all.color = "#ff0000"
+	var/image/under_it = image('smoke_tile.dmi', layer = 2)
+	under_it.color = "#0000ff"
+	var/mutable_appearance/stack = new
+	stack.overlays = list(over_all, under_it)
+	var/icon/in_one = limb_drawn_flat('smoke_tile.dmi', stack.overlays, 32)
+	var/top_colour = lowertext(copytext(in_one.GetPixel(16, 16, "", NORTH), 1, 8))
+	smoke_check(copytext(top_colour, 4) == "0000", "an outfit is drawn into one picture for every way, the highest layer on top ([top_colour])")
+	over_all.filters = filter(type = "blur", size = 1)
+	stack.overlays = list(over_all)
+	smoke_check(isnull(limb_drawn_flat('smoke_tile.dmi', stack.overlays, 32)), "an outfit with a filter on it stays on the masks")
+	qdel(rig)
+	dancer.dyed = "#00ff00"
+	rig = dancer.limbs()
+	var/obj/effect/limb_piece/trunk = rig.pieces["torso"]
+	var/masked = !rig.cut_up && trunk.render_source && length(trunk.filters)
+	for (var/wait = 1 to 80)
+		if (rig.cut_up)
+			break
+		sleep(1)
+	smoke_check(masked && rig.cut_up && !trunk.render_source && !length(trunk.filters) && trunk.icon == rig.outfit.icon && dancer.vis_contents.len == 1, "an outfit worn for a while gets pieces of its own ([length(icon_states(rig.outfit.icon))] of them)")
+	dancer.dyed = "#ffff00"
+	dancer.limbs_dress()
+	smoke_check(!rig.cut_up && trunk.render_source && length(trunk.filters) && !trunk.icon, "a new outfit is shown through the masks at first")
 	qdel(dancer)
 	smoke_check(QDELETED(rig) && isnull(rig.owner), "limbs go with their mob")
 
