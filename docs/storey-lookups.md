@@ -30,9 +30,11 @@ It flags `locate(type) in X`, `for (var/... in X)` and `for (M in X)` when X is 
 and their kin, `locate(x, y, z)`, a typed turf variable or field (the variable of a loop over tiles included), `loc`
 in a proc of a type that stands on a tile (`loc_is_tile`), `M.loc` with M of such a type, and `T.contents` for any of
 those. Text inside a string is not code and is skipped (an
-`[interpolation]` is still read). `check` fails on lookups the baseline doesn't list, and on baseline entries that
-are gone, so the baseline only shrinks. With `--allowed-baseline` (the base branch's copy) it also fails when the
-submitted baseline adds an entry or raises a count. Entries are counted per file, proc and line text, so moving a
+`[interpolation]` is still read). `check` fails on lookups the baseline doesn't list. Entries that are
+gone are only a note (`stale` in the JSON), because two merges that cross can leave one on the base branch and that is
+not the next pull request's fault; `fix --new` lowers them. With `--allowed-baseline` (the base branch's copy) it also
+fails when the submitted baseline adds an entry or raises a count, so the baseline only shrinks. Repeat the option to
+allow what any of several lists has. Entries are counted per file, proc and line text, so moving a
 line doesn't change them.
 
 `fix` rewrites flagged lookups in procs of a type that has a storey of its own (`who_roots`) to ask about src's
