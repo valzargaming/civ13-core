@@ -314,7 +314,7 @@ var/global/datum/region_directory/region_directory_instance = null
 		return "127.0.0.1:[region_address_port(target)]"
 	return target
 
-/// The answer to a peer's "region_directory" topic, as JSON. A game's world/Topic calls this.
+/// The answer to a peer's "shard_region" topic, as JSON (world_topic.dm).
 /// With input["peers"] it also lists the state this world sees for each peer.
 /proc/region_directory_topic(list/input)
 	var/datum/region_directory/D = region_directory()
@@ -345,6 +345,10 @@ var/global/datum/region_directory/region_directory_instance = null
 			by_port["[entry["port"]]"] = entry
 	return by_port
 
+/// What a direct poll asks the world at address. The shard_region Topic handler (world_topic.dm) answers it.
+/datum/region_directory/proc/poll_url(address)
+	return "byond://[address]?shard_region=1&format=json"
+
 /// Asks one peer directly; TRUE when it answered as itself. A peer that does not answer within
 /// REGION_POLL_TIMEOUT keeps its last state and is not asked again until that call ends. Sleeps.
 /datum/region_directory/proc/poll_peer(id)
@@ -360,7 +364,7 @@ var/global/datum/region_directory/region_directory_instance = null
 	if (!polls_waiting)
 		polls_waiting = list()
 	polls_waiting[id] = poll
-	poll.ask("byond://[polled_address]?region_directory=1&format=json")
+	poll.ask(poll_url(polled_address))
 	var/deadline = world.time + REGION_POLL_TIMEOUT
 	while (!poll.done && world.time < deadline)
 		sleep(1)

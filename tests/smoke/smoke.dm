@@ -274,6 +274,13 @@ var/global/list/smoke_timer_hits = null
 /datum/world_topic/smoke_hello/Run(list/input, addr)
 	return list("hello" = input["name"])
 
+/datum/world_topic/smoke_logged
+	keyword = "smoke_logged"
+	log = TRUE
+
+/datum/world_topic/smoke_logged/Run(list/input, addr)
+	return "logged"
+
 /datum/world_topic_router/smoke/status_extra(list/out)
 	out["map_name"] = "Smoke Station"
 
@@ -1237,6 +1244,9 @@ var/global/smoke_failed = FALSE
 	var/list/status = json_decode(router.route("status&format=json", "127.0.0.1:5000"))
 	smoke_check(status["players"] == 0 && status["map_name"] == "Smoke Station", "the status answer has the launcher's fields and the game's")
 	smoke_check(isnull(router.route("nothing_here", "127.0.0.1:5000")) && json_decode(router.route("shard_region&peers=1", "127.0.0.1:5000"))["group"] == "earth", "unknown keywords get no answer and the region directory answers shard_region")
+	smoke_check(json_decode(router.route(splittext(D.poll_url("h:1"), "?")[2], "127.0.0.1:5000"))["group"] == "earth", "the region directory answers what peers ask it")
+	smoke_check(findtext(router.route("smoke_logged=1&host_lifecycle=1&token=x&action=status", "127.0.0.1:5000"), "unauthorized_or_disabled"), "a request carrying credentials never goes to another handler")
+	host_lifecycle_instance = null
 	smoke_check(router.route("ping", "192.0.2.5:1") == "pong" && isnull(router.route("ping", "192.0.2.5:1")) && router.banned["192.0.2.5"] && isnull(router.route("ping", "192.0.2.5:2")), "an untrusted address asking too often is banned")
 	var/long_request = "ping&pad="
 	for (var/i in 1 to 110)
