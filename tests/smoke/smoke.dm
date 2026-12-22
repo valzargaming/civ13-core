@@ -22,6 +22,30 @@
 	colour = new_colour
 	return "painted [new_colour]"
 
+/datum/smoke_pair
+	var/datum/smoke_pair/other = null
+	var/destroyed = 0
+	var/saw_destroying = FALSE
+
+/datum/smoke_pair/Destroy(force = FALSE)
+	destroyed++
+	saw_destroying = QDELETED(src) && QDESTROYING(src)
+	qdel(other)
+	return ..()
+
+/datum/smoke_survivor/Destroy(force = FALSE)
+	..()
+	return QDEL_HINT_LETMELIVE
+
+/datum/smoke_suicide/Destroy(force = FALSE)
+	del(src)
+
+/datum/smoke_now/Destroy(force = FALSE)
+	..()
+	return QDEL_HINT_HARDDEL_NOW
+
+/turf/smoke_ground
+
 /proc/smoke_slow(x)
 	sleep(2)
 	return x * 2
@@ -603,6 +627,41 @@ var/global/smoke_failed = FALSE
 	smoke_check(QDELETED(I), "qdel marks a datum deleted")
 	smoke_check(isnull(W.resolve()), "a deleted datum's weak reference stops resolving")
 	smoke_check(isnull(I.loc), "qdel takes a movable off the map")
+	var/datum/smoke_pair/one = new
+	var/datum/smoke_pair/two = new
+	one.other = two
+	two.other = one
+	qdel(one)
+	smoke_check(QDELETED(one) && QDELETED(two) && one.destroyed == 1 && two.destroyed == 1 && one.saw_destroying, "two things that destroy each other are each destroyed once")
+	var/datum/smoke_survivor/survivor = new
+	qdel(survivor)
+	smoke_check(!QDELETED(survivor), "a datum that asks to live is not marked deleted")
+	var/obj/smoke_item/box = new(locate(1, 1, 1))
+	var/obj/smoke_item/boxed = new(box)
+	box.tag = "smoke_box"
+	var/box_ref = REF(box)
+	qdel(box)
+	smoke_check(QDELETED(boxed) && isnull(boxed.loc) && isnull(locate("smoke_box")), "a destroyed container destroys what it held and gives up its tag")
+	box = null
+	boxed = null
+	sleep(1)
+	smoke_check(isnull(locate(box_ref)), "BYOND frees a destroyed container")
+	var/datum/smoke_suicide/suicide = new
+	qdel(suicide)
+	smoke_check(isnull(suicide), "a datum its Destroy() deletes natively is not touched again")
+	var/datum/smoke_now/now = new
+	qdel(now)
+	smoke_check(isnull(now), "QDEL_HINT_HARDDEL_NOW deletes at once")
+	new /turf/smoke_ground(locate(1, 4, 1))
+	qdel(locate(1, 4, 1))
+	var/turf/replaced = locate(1, 4, 1)
+	smoke_check(replaced && replaced.type == world.turf && !QDELETED(replaced), "a destroyed turf leaves a working one in its place")
+	var/obj/smoke_linker/loop = new(locate(1, 1, 1))
+	loop.raw = loop
+	var/datum/lazy_ref/loop_ref = lazy_ref(loop)
+	loop_ref.bind(loop, "raw")
+	qdel(loop)
+	smoke_check(isnull(loop.raw), "something that points at itself lets go when it is destroyed")
 
 	// Signals.
 	var/datum/smoke_bell/bell = new

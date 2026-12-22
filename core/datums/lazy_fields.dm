@@ -113,8 +113,10 @@
 
 /datum/lazy_ref/proc/on_target_destroyed(datum/source, force)
 	SIGNAL_HANDLER
-	var/datum/owner = bound_owner ? bound_owner.resolve() : null
-	if (owner && bound_field && owner.vars[bound_field] == source)
+	// Not resolve(): an owner that is being destroyed too (one that points at itself, or a pair
+	// that destroy each other) must also let go.
+	var/datum/owner = bound_owner ? locate(bound_owner.reference) : null
+	if (owner && owner.weak_reference == bound_owner && bound_field && owner.vars[bound_field] == source)
 		owner.vars[bound_field] = null
 
 // ---------------------------------------------------------------------------
