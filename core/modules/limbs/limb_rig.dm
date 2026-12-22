@@ -707,6 +707,15 @@ var/global/list/limb_moves_kept = null
 			pose = target // the routine keeps its time
 			return
 		catch_up()
+	// Before this move's animates, so the pieces start it with their new pictures:
+	// a whole-body move restarts every piece; half of one only when the rest stands still.
+	if (!only || (!loop_running && world.time >= moving_until))
+		show_due_cuts()
+	if (!only)
+		loop_running = FALSE
+		moving_until = world.time + time
+	else
+		moving_until = max(moving_until, world.time + time)
 	var/list/from = pose
 	// A finished flip starts the next move from upright instead of unwinding.
 	if (abs(from["spin"]) >= 360)
@@ -856,6 +865,9 @@ var/global/list/limb_moves_kept = null
 		var/obj/effect/limb_piece/P = pieces[part]
 		place_piece(P, part, at[P.joint])
 	place_piece(body, "body", at["body"])
+	moving_until = 0
+	loop_running = FALSE
+	show_due_cuts()
 
 // ---- What the limbs do ----
 
@@ -877,6 +889,8 @@ var/global/list/limb_moves_kept = null
 	sleep(time)
 	if (run != me)
 		return
+	if (world.time >= moving_until && !loop_running)
+		show_due_cuts()
 	held_again()
 	for (var/left = linger, left > 0, left -= 1)
 		if (run != me)

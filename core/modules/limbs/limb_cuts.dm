@@ -266,6 +266,12 @@ var/global/list/limb_states_kept = null
 	/// What the body wears, and whether the pieces show it cut up instead of through their masks.
 	var/tmp/datum/limb_outfit/outfit = null
 	var/tmp/cut_up = FALSE
+	/// The cut pieces are ready but wait for the pieces to stop moving (show_cuts).
+	var/tmp/cuts_due = FALSE
+	/// world.time the pieces' last move ends.
+	var/tmp/moving_until = 0
+	/// TRUE while a looping gait runs on some pieces (loop_all), until a whole-body move or settle().
+	var/tmp/loop_running = FALSE
 
 /// Shows outfit O on the pieces: cut up if that is done, and through their masks until then or without one.
 /obj/effect/limb_rig/proc/wear(datum/limb_outfit/O)
@@ -301,8 +307,29 @@ var/global/list/limb_states_kept = null
 	if (owner && outfit == O && O.icon)
 		show_cuts()
 
+// A piece swapped while an animate() runs keeps drawing the old look, a render
+// source that is gone, so trunk, arms, legs and head vanished until the move
+// ended (a fighter lost his body for a quarter second after a blow; swapped
+// before a move's animates, or at rest, it was clean). The swap waits for the
+// pieces to stop, or for the start of the next move, before its animates.
 /// Gives the pieces their own pictures, so that nothing has to be cut out while they move.
 /obj/effect/limb_rig/proc/show_cuts()
+	if (world.time < moving_until || loop_running)
+		cuts_due = TRUE
+		return
+	show_cuts_now()
+
+/// Shows cuts that waited for the pieces to stop, if they are still wanted.
+/obj/effect/limb_rig/proc/show_due_cuts()
+	if (!cuts_due)
+		return
+	cuts_due = FALSE
+	if (owner && outfit && outfit.icon && outfit.is_ready())
+		show_cuts_now()
+
+/// Swaps the pieces to the cut pictures at once.
+/obj/effect/limb_rig/proc/show_cuts_now()
+	cuts_due = FALSE
 	cut_up = TRUE
 	owner.vis_contents -= list(source, bare_source)
 	for (var/part in pieces)
@@ -319,6 +346,7 @@ var/global/list/limb_states_kept = null
 
 /// Shows the pieces through their masks. put_on() has put back what goes with the head.
 /obj/effect/limb_rig/proc/show_masks()
+	cuts_due = FALSE
 	if (!cut_up)
 		return
 	cut_up = FALSE
