@@ -1755,6 +1755,8 @@ var/global/smoke_failed = FALSE
 	sleep(1)
 	while (world.tick_usage < 85)
 		continue
+	// Due now, even when the scheduler's own loop ran first in this tick.
+	counter.next_fire = 0
 	var/counted = counter.times_fired
 	sched.run_tick()
 	smoke_check(counter.times_fired == counted + 1, "a tick that is already full still leaves the scheduler a little")
