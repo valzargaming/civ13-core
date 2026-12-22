@@ -68,7 +68,35 @@
 /datum/unloaded_store/smoke/has(id)
 	return id == kept_id
 
+/datum/core_hooks/smoke_regions
+	var/list/alerts = list()
+	var/saving = FALSE
+	var/list/gets = list()
+	var/get_answer = null
+
+/datum/core_hooks/smoke_regions/alert_staff(message)
+	alerts += message
+
+/datum/core_hooks/smoke_regions/save_in_progress()
+	return saving
+
+/datum/core_hooks/smoke_regions/http_get(url, list/headers)
+	gets += url
+	return get_answer
+
+/datum/region_directory/smoke
+	var/wakes = FALSE // the next poll finds the peer up
+	var/list/told = list()
+
+/datum/region_directory/smoke/poll_peer(id)
+	return wakes && record(id, list("group" = group, "region" = id), world.time)
+
+/datum/region_directory/smoke/wake_told(client/C, id, phase, line)
+	told += phase
+
 /datum/transfer_agent/smoke
+	var/save_during = FALSE // a save starts while the agent answers
+	var/verdict = "ELSEWHERE"
 	var/list/paths = null
 	var/list/replayed = null
 	var/load_answer = null
@@ -87,6 +115,11 @@
 
 /datum/transfer_agent/smoke/send(path, payload)
 	LAZYADD(paths, path)
+	if (save_during && istype(core_hooks(), /datum/core_hooks/smoke_regions))
+		var/datum/core_hooks/smoke_regions/hooks = core_hooks()
+		hooks.saving = TRUE
+		spawn(5)
+			hooks.saving = FALSE
 	switch (path)
 		if ("/load")
 			return load_answer
@@ -103,7 +136,7 @@
 			next_effect++
 			return json_encode(list("ok" = TRUE, "result" = list("effect_id" = "e[next_effect]", "payloads" = list(json_encode(list("owner" = "arriver", "name" = "Ada"))))))
 		if ("/account")
-			return json_encode(list("ok" = TRUE, "result" = list("verdict" = "ELSEWHERE", "home" = "south")))
+			return json_encode(list("ok" = TRUE, "result" = list("verdict" = verdict, "home" = "south")))
 		if ("/save")
 			var/list/body = json_decode(payload)
 			return json_encode(list("ok" = TRUE, "result" = list("ledger_seq" = body["ledger_seq"] + length(body["effects"]))))
@@ -331,6 +364,13 @@ var/global/list/smoke_timer_hits = null
 /datum/world_topic/smoke_hello/Run(list/input, addr)
 	return list("hello" = input["name"])
 
+/datum/world_topic/smoke_logged
+	keyword = "smoke_logged"
+	log = TRUE
+
+/datum/world_topic/smoke_logged/Run(list/input, addr)
+	return "logged"
+
 /datum/world_topic_router/smoke/status_extra(list/out)
 	out["map_name"] = "Smoke Station"
 
@@ -340,11 +380,16 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 	token_path = "smoke_lifecycle_token.txt"
 	revision_path = "smoke_lifecycle_revision.txt"
 	var/save_ok = TRUE
+	var/is_ready = TRUE
+	var/generation = "g1"
 	var/saved = 0
 	var/stopped = null
 
 /datum/host_lifecycle/smoke/world_ready()
-	return TRUE
+	return is_ready
+
+/datum/host_lifecycle/smoke/save_generation()
+	return generation
 
 /datum/host_lifecycle/smoke/status_extra(list/state)
 	state["map"] = "Smoke Station"
@@ -948,7 +993,7 @@ var/global/smoke_failed = FALSE
 	lazy_ref_report_instance = null
 
 	// Region directory.
-	var/datum/region_directory/D = new
+	var/datum/region_directory/smoke/D = new
 	smoke_check(region_id_valid("north-1") && !region_id_valid("North") && region_address_valid("example.org:1714") && !region_address_valid("http://x:1") && region_address_port("10.0.0.2:4000") == 4000, "region ids and addresses validate")
 	var/list/settings = list("group" = "earth", "region" = "north", "doorman" = "127.0.0.1:9000", "regions" = list(
 		list("id" = "north", "name" = "North", "kind" = "SURFACE", "address" = "play.example.org:2000"),
@@ -969,6 +1014,34 @@ var/global/smoke_failed = FALSE
 	region_directory_instance = D
 	var/list/topic = json_decode(region_directory_topic(list("peers" = 1)))
 	smoke_check(topic["group"] == "earth" && topic["region"] == "north" && topic["peers"]["moon"] == "COLD", "the topic answer describes this world and its peers")
+	smoke_check(bad.peers.len == 0 && isnull(bad.poll_once()) && !bad.refresh_now(), "a world outside a group has no peers to ask")
+
+	// Holds and sleeping peers. The hooks answer for the doorman.
+	var/datum/core_hooks/old_hooks = core_hooks()
+	var/datum/core_hooks/smoke_regions/region_hooks = new
+	core_hooks_instance = region_hooks
+	D.record("isle", list("group" = "earth", "region" = "isle", "transfers_held" = 1), 12)
+	D.record("isle", list("group" = "earth", "region" = "isle", "transfers_held" = 1), 13)
+	smoke_check(D.peer_transfers_held("isle") && region_hooks.alerts.len == 1, "a peer whose transfer agent is on hold is known and staff hear it once")
+	smoke_check(D.peer_wakeable("moon") && !D.peer_closed("moon") && !D.peer_wakeable("south"), "a sleeping peer can be woken")
+	region_hooks.get_answer = json_encode(list("ok" = TRUE, "eta" = 90))
+	var/list/woken = D.ask_wake("moon")
+	smoke_check(woken["result"] == "accepted" && woken["eta"] == 90 && D.peers["moon"]["state"] == "WAKING" && region_hooks.gets[1] == "http://127.0.0.1:9000/?wake=1&port=3000&start=1", "a sleeping peer is woken through the doorman")
+	D.record_sleeping("moon", list("state" = "stopped", "startable" = TRUE), 14)
+	region_hooks.get_answer = json_encode(list("ok" = FALSE, "error" = "kept down"))
+	smoke_check(D.peer_wakeable("moon") && D.ask_wake("moon")["result"] == "refused" && D.peer_closed("moon"), "a peer kept down on purpose is refused and reads as closed")
+	region_hooks.get_answer = json_encode(list("instances" = list(list("port" = 2005, "state" = "asleep"))))
+	smoke_check(!D.refresh_peer("south") && D.peers["south"]["state"] == "ASLEEP", "a refresh reads a sleeping peer from the doorman without waking it")
+	region_hooks.get_answer = json_encode(list("ok" = FALSE, "error" = "low memory"))
+	smoke_check(findtext(D.ready_peer("south"), "short of memory") && D.peers["south"]["state"] == "ASLEEP", "a traveller hears why a sleeping peer can't be woken")
+	region_hooks.get_answer = json_encode(list("ok" = TRUE, "eta" = 1))
+	D.wakes = TRUE
+	smoke_check(isnull(D.ready_peer("south")) && D.peers["south"]["state"] == "UP", "a sleeping peer is woken and answers before anyone is sent there")
+	D.wakes = FALSE
+	region_hooks.gets.Cut()
+	smoke_check(isnull(D.local_query("play.example.org:2005", "x=1")) && !region_hooks.gets.len, "only helpers on this machine are asked")
+	core_hooks_instance = old_hooks
+	D.record("south", list("group" = "earth", "region" = "south"), 15)
 
 	// Transfer agent client.
 	var/token = "0123456789abcdef0123456789abcdef"
@@ -979,19 +1052,36 @@ var/global/smoke_failed = FALSE
 	smoke_check(!T.ready() && isnull(T.begin_effect("/move", list("who" = "a"))), "no effect is applied before reconciliation")
 	var/list/saved_capture = list("generation" = "g1", "effects" = list("e0"), "ledger_seq" = 4)
 	smoke_check(transfer_capture_valid(saved_capture) && !transfer_capture_valid(list("generation" = "g1", "effects" = list(), "ledger_seq" = -1)), "save captures validate")
-	T.load_answer = json_encode(list("ok" = TRUE, "result" = list("ledger_seq" = 5, "replay" = list(list("effect_id" = "e0"), list("effect_id" = "r1")))))
+	T.load_answer = json_encode(list("ok" = TRUE, "result" = list("ledger_seq" = 5, "replay" = list(list("effect_id" = "e0", "kind" = "credit", "payloads" = list("a")), list("effect_id" = "r1", "kind" = "remove", "payloads" = list("b")), list("effect_id" = "r2", "kind" = "mystery", "payloads" = list("c"))))))
 	T.loaded(saved_capture, "g1")
-	smoke_check(T.ready() && T.ledger_base == 5 && T.replayed && T.replayed.len == 2 && ("r1" in T.applied), "reconciliation sets the ledger position and replays confirmed effects")
+	smoke_check(T.ready() && T.ledger_base == 5 && T.replayed && T.replayed.len == 2 && ("r1" in T.applied) && !("r2" in T.applied), "reconciliation sets the ledger position, replays confirmed effects and never lists one it can't apply")
 	var/list/moved = T.begin_effect("/move", list("who" = "a"))
 	smoke_check(moved && moved["effect_id"] == "e1" && ("e1" in T.applied), "an effect the agent recorded is listed as applied")
 	var/list/cap = T.capture("g2")
 	smoke_check(transfer_capture_valid(cap) && cap["ledger_seq"] == 5 && cap["effects"].len == 3, "a capture lists the effects applied since the ledger position")
 	smoke_check(T.report_save(cap) && T.ledger_base == 8 && !length(T.applied), "a confirmed save advances the ledger and clears applied effects")
+	core_hooks_instance = region_hooks
+	region_hooks.alerts.Cut()
+	T.save_during = TRUE
+	smoke_check(isnull(T.begin_effect("/move", list("who" = "a"))) && !length(T.applied), "an effect a save overtakes is not applied")
+	while (region_hooks.saving)
+		sleep(1)
+	var/list/fast = T.begin_effect("/move", list("who" = "a", "fast" = 1))
+	smoke_check(fast && !region_hooks.saving && (fast["effect_id"] in T.applied), "an effect the agent confirmed at once waits for the save and is applied after it")
+	T.save_during = FALSE
+	T.applied = null
+	smoke_check(isnull(T.begin_effect("/move", list("peer" = "isle"))), "nothing is sent to a region whose agent is on hold")
 	var/datum/transfer_agent/smoke/refused = new
 	refused.configure(list("port" = 5001), token)
 	refused.load_answer = json_encode(list("ok" = FALSE, "held" = TRUE, "error" = "ledger mismatch"))
 	refused.loaded(null, "g9")
 	smoke_check(refused.held() && !refused.ready() && refused.hold_reason == "ledger mismatch" && refused.capture("g10")["generation"] == "g9", "a refused reconciliation puts transfers on hold and saves repeat the loaded capture")
+	refused.request("/account", null)
+	refused.request("/load", null)
+	smoke_check(region_hooks.alerts.len == 1, "staff hear of a hold once, not at every refused request")
+	transfer_agent_instance = refused
+	smoke_check(D.describe()["transfers_held"] == 1, "peers are told that nothing can arrive here")
+	core_hooks_instance = old_hooks
 	var/datum/transfer_agent/smoke/off = new
 	off.loaded(saved_capture, "g1")
 	smoke_check(off.capture("g2")["ledger_seq"] == 4 && !off.paths, "a world without its agent carries the loaded capture and sends nothing")
@@ -1003,6 +1093,9 @@ var/global/smoke_failed = FALSE
 	walker.name = "Bea"
 	walker.key = "walker"
 	smoke_check(istext(V.depart(walker, "moon")) && !QDELETED(walker), "a trip to a region the agent does not serve is refused and the body stays")
+	V.leaving = list("walker")
+	smoke_check(V.depart(walker, "south") == "You are already setting off." && !QDELETED(walker), "a second departure while the first is recorded is refused")
+	V.leaving = null
 	smoke_check(isnull(V.depart(walker, "south")) && QDELETED(walker) && findtext(T.escrowed, "Bea"), "a recorded trip removes the body after the agent holds its payload")
 	smoke_check(V.poll() == 1 && V.waiting && V.waiting["arriver"] && V.waiting["arriver"].name == "Ada", "an arriving character is built and waits for its player")
 	var/mob/smoke_traveller/ghost = new(locate(3, 3, 1))
@@ -1011,7 +1104,14 @@ var/global/smoke_failed = FALSE
 	smoke_check(QDELETED(ghost), "a replayed departure removes the body again")
 	V.replay(list("kind" = "return", "payloads" = list(json_encode(list("owner" = "back", "name" = "Cal")))))
 	smoke_check(V.waiting["back"] && V.waiting["back"].name == "Cal", "a replayed return builds the body again")
+	var/mob/back = V.waiting["back"]
+	V.replay(list("kind" = "remove", "payloads" = list(json_encode(list("owner" = "back")))))
+	smoke_check(QDELETED(back) && !V.waiting["back"], "a replayed departure of someone nobody claimed yet removes the waiting body")
 	smoke_check(V.destination("someone")["home"] == "south" && V.player_link(null, "south") == "byond://play.example.org:2005", "the gateway finds a character's home region and its link")
+
+	smoke_check(V.guest_key("Guest-123") && !V.guest_key("Guest-Star") && !V.guest_key("Val") && V.destination("guest123", TRUE)["home"] == "north", "a guest starts in the start region")
+	T.verdict = "HOME"
+	smoke_check(isnull(V.destination("someone")["home"]) && V.destination("someone")["wait"], "an account whose home is the gateway itself is not sent round in a circle")
 
 	// Agent API.
 	var/datum/agent_api/api = new
@@ -1382,6 +1482,9 @@ var/global/smoke_failed = FALSE
 	var/list/status = json_decode(router.route("status&format=json", "127.0.0.1:5000"))
 	smoke_check(status["players"] == 0 && status["map_name"] == "Smoke Station", "the status answer has the launcher's fields and the game's")
 	smoke_check(isnull(router.route("nothing_here", "127.0.0.1:5000")) && json_decode(router.route("shard_region&peers=1", "127.0.0.1:5000"))["group"] == "earth", "unknown keywords get no answer and the region directory answers shard_region")
+	smoke_check(json_decode(router.route(splittext(D.poll_url("h:1"), "?")[2], "127.0.0.1:5000"))["group"] == "earth", "the region directory answers what peers ask it")
+	smoke_check(findtext(router.route("smoke_logged=1&host_lifecycle=1&token=x&action=status", "127.0.0.1:5000"), "unauthorized_or_disabled"), "a request carrying credentials never goes to another handler")
+	host_lifecycle_instance = null
 	smoke_check(router.route("ping", "192.0.2.5:1") == "pong" && isnull(router.route("ping", "192.0.2.5:1")) && router.banned["192.0.2.5"] && isnull(router.route("ping", "192.0.2.5:2")), "an untrusted address asking too often is banned")
 	var/long_request = "ping&pad="
 	for (var/i in 1 to 110)
@@ -1525,5 +1628,17 @@ var/global/smoke_failed = FALSE
 	sched.stop()
 	life_reply = smoke_life("status", null)
 	smoke_check(life_reply["error"] == "save_failed" && !life_reply["busy"] && life.stopped == op1 && life.saved == 2 && isnull(countdown.remaining()), "a failed save leaves the world running and tells the host")
+	life.generation = "g2"
+	smoke_check(isnull(smoke_life("status", null)["error"]), "a failed save stops being news once a later one completes")
+	life.is_ready = FALSE
+	life_reply = smoke_life("save_shutdown", list("session" = session, "operation" = md5("smoke-op-4")))
+	smoke_check(life_reply["error"] == "refused:not_ready" && life.saved == 2, "a world still starting is never saved over its good save")
+	life.is_ready = TRUE
+	life.save_ok = TRUE
+	life.stop_wait = 2
+	smoke_life("save_shutdown", list("session" = session, "operation" = md5("smoke-op-5")))
+	sleep(5)
+	life_reply = smoke_life("status", null)
+	smoke_check(life.saved == 3 && life_reply["error"] == "stop_failed" && !life_reply["busy"], "a stop that never closes the world doesn't leave it busy")
 	slow_job = smoke_agent(api, "bot", good, "job", list("job" = slow_id))
 	smoke_check(slow_job["ok"] && slow_job["result"]["done"] && slow_job["result"]["result"] == 42, "a job reports its result once the call finishes")
