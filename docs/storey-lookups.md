@@ -22,7 +22,7 @@ with `// any storey` on its line.
 ## The check (tools/storeys/check_storey_lookups.py)
 
     python3 tools/storeys/check_storey_lookups.py scan  --dme game.dme [--config storeys.json]
-    python3 tools/storeys/check_storey_lookups.py check --dme game.dme --baseline storey-baseline.json [--allowed-baseline base.json] [--json]
+    python3 tools/storeys/check_storey_lookups.py check --dme game.dme --baseline storey-baseline.json [--allowed-baseline base.json] [--base-scan scan.json] [--json]
     python3 tools/storeys/check_storey_lookups.py baseline --dme game.dme --baseline storey-baseline.json [--next --allowed-baseline base.json]
     python3 tools/storeys/check_storey_lookups.py fix   --dme game.dme --baseline storey-baseline.json (--new | --prefix code/x | --file code/x.dm)
 
@@ -33,8 +33,9 @@ those. Text inside a string is not code and is skipped (an
 `[interpolation]` is still read). `check` fails on lookups the baseline doesn't list. Entries that are
 gone are only a note (`stale` in the JSON), because two merges that cross can leave one on the base branch and that is
 not the next pull request's fault; `fix --new` lowers them. With `--allowed-baseline` (the base branch's copy) it also
-fails when the submitted baseline adds an entry or raises a count, so the baseline only shrinks. Repeat the option to
-allow what any of several lists has. Entries are counted per file, proc and line text, so moving a
+fails when the submitted baseline adds an entry or raises a count, so the baseline only shrinks. `--base-scan` takes a
+baseline written from the base branch's code: only lookups found there may use the list, so a leftover entry can't let
+its lookup back in. Entries are counted per file, proc and line text, so moving a
 line doesn't change them.
 
 `fix` rewrites flagged lookups in procs of a type that has a storey of its own (`who_roots`) to ask about src's
