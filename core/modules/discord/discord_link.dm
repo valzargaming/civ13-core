@@ -20,6 +20,12 @@ var/global/datum/discord_link/discord_link_instance = null
 		discord_link_instance = new discord_link_type
 	return discord_link_instance
 
+/// TRUE when account (a key or a ckey) is a BYOND guest, whose key changes every connect. An account whose
+/// own name merely starts with "guest" is not one.
+/proc/is_guest_account(account)
+	var/static/regex/guest = regex(@"^guestw?[0-9]*$")
+	return guest.Find(ckey(account)) ? TRUE : FALSE
+
 /datum/discord_link
 	var/tmp/endpoint = null
 	var/tmp/key = null
@@ -35,6 +41,8 @@ var/global/datum/discord_link/discord_link_instance = null
 /// Points the service at the bot's webhook address with its key. TRUE when the address is safe to use.
 /datum/discord_link/proc/configure(address, webhook_key)
 	endpoint = endpoint_for(address)
+	if (!endpoint && istext(address) && length(address))
+		core_hooks().log_core("Discord links: the bot's address is neither https nor loopback, so linking in game stays off.")
 	key = istext(webhook_key) && length(webhook_key) ? webhook_key : null
 	return enabled()
 
@@ -69,7 +77,7 @@ var/global/datum/discord_link/discord_link_instance = null
 			answer = null
 	if (!islist(answer) || !istext(answer["message"]) || !length(answer["message"]))
 		return list("ok" = FALSE, "message" = "The Discord bot did not answer. Try again in a minute.")
-	return list("ok" = answer["ok"] ? TRUE : FALSE, "message" = copytext(answer["message"], 1, 401))
+	return list("ok" = answer["ok"] ? TRUE : FALSE, "message" = copytext_char(answer["message"], 1, 401))
 
 /// Replaces the link list with ckey -> Discord id pairs from the bot.
 /datum/discord_link/proc/set_links(list/pairs)
@@ -84,10 +92,11 @@ var/global/datum/discord_link/discord_link_instance = null
 /datum/discord_link/proc/linked_id(account)
 	return links ? links[ckey(account)] : null
 
-/// Checks code for account with the bot. Returns list("ok", "message") for the player. Sleeps.
+/// Checks code for account with the bot. Returns list("ok", "message") for the player; the message is
+/// plain text from the bot, so escape it before showing it as HTML. Sleeps.
 /datum/discord_link/proc/verify(account, code)
 	account = ckey(account)
-	if (!length(account) || findtext(account, "guest") == 1)
+	if (!length(account) || is_guest_account(account))
 		return list("ok" = FALSE, "message" = "Guest accounts cannot be linked. Sign in to BYOND first.")
 	if (linked_id(account))
 		return list("ok" = FALSE, "message" = "This BYOND account is already linked to Discord.")
@@ -103,7 +112,13 @@ var/global/datum/discord_link/discord_link_instance = null
 		return list("ok" = FALSE, "message" = "Wait a few seconds before trying another code.")
 	next_try[account] = world.time + DISCORD_LINK_COOLDOWN
 	LAZYADD(busy, account)
-	var/list/answer = parse_answer(post(json_encode(list("ckey" = account, "code" = clean))))
+	var/reply = null
+	// Whatever goes wrong in the game's HTTP client, the account must not stay "being checked".
+	try
+		reply = post(json_encode(list("ckey" = account, "code" = clean)))
+	catch (var/e)
+		core_hooks().log_core("Discord links: the request failed: [e].")
+	var/list/answer = parse_answer(reply)
 	LAZYREMOVE(busy, account)
 	core_hooks().log_core("[account] tried to link Discord: [answer["ok"] ? "linked" : "refused"].")
 	return answer
