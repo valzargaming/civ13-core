@@ -22,6 +22,7 @@ tech_levels().reached(user, "iron")            // the user's scope is at Iron or
 tech_levels().knows(user, "smelting")          // from its level or unlocked early
 tech_levels().unlock("land:north", "printing", "books")
 tech_levels().set_level("land:north", "steam") // sends COMSIG_TECH_LEVEL_CHANGED on the scope
+tech_levels().raise_level("land:north", "iron") // FALSE: it is past Iron, and this never moves a scope back
 tech_levels().compare("iron", "steam")         // -1
 ```
 

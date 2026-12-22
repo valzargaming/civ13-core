@@ -11,23 +11,25 @@
 #define SS_RUNNING 1
 #define SS_PAUSING 2 // fire() called pause() and returns now
 #define SS_PAUSED 3 // resumes first next tick
+#define SS_SLEEPING 4 // fire() slept, which it never should; not fired again until it returns
 
 // Initialize() results.
 #define SS_INIT_SUCCESS 1
 #define SS_INIT_FAILURE 2
 #define SS_INIT_NO_NEED 3
 
-/// In a subsystem's fire(): TRUE (after pausing it) once this tick's share is spent. Use `if (MC_TICK_CHECK) return`.
-#define MC_TICK_CHECK (world.tick_usage > scheduler_tick_limit ? pause() : FALSE)
-/// Anywhere that may sleep: waits for the next tick once this tick's share is spent.
-#define CHECK_TICK if (world.tick_usage > scheduler_tick_limit) { sleep(world.tick_lag); }
+/// In a subsystem's fire(): TRUE (after pausing it) once its share of this tick is spent. Use `if (MC_TICK_CHECK) return`.
+#define MC_TICK_CHECK (world.tick_usage > scheduler_share_limit ? share_spent() : FALSE)
+/// Anywhere that may sleep: waits for a tick with time left once this tick's share is spent.
+#define CHECK_TICK if (world.tick_usage > scheduler_tick_limit) { wait_for_tick(); }
 
 // Callbacks (core/datums/callback.dm).
 #define GLOBAL_PROC "global"
 #define CALLBACK new /datum/callback
 
 // addtimer() flags (core/controllers/subsystems/timer.dm).
-#define TIMER_UNIQUE (1<<0) // a second timer for the same callback target and proc is refused while the first waits
+#define TIMER_UNIQUE (1<<0) // a second timer for the same callback (target, proc and arguments) is refused while the first waits
 #define TIMER_OVERRIDE (1<<1) // with TIMER_UNIQUE: the new timer replaces the waiting one
 #define TIMER_LOOP (1<<2) // fires every wait until deltimer()
 #define TIMER_STOPPABLE (1<<3) // kept for ported code: every timer returns an id
+#define TIMER_NO_HASH_WAIT 0 // kept for ported code: the wait never tells two unique timers apart

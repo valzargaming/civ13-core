@@ -132,6 +132,10 @@
 	SIGNAL_HANDLER
 	saw_delete = TRUE
 
+/datum/smoke_ear/proc/on_ring_badly(datum/source)
+	SIGNAL_HANDLER
+	CRASH("smoke bad handler")
+
 /datum/component/smoke_heat
 	var/heat = 0
 
@@ -218,6 +222,35 @@ var/global/list/smoke_init_order = null
 	if (!paused_once)
 		paused_once = TRUE
 		pause()
+
+// Sleeps in fire(), which nothing should.
+/datum/subsystem/smoke_sleeper
+	name = "Smoke sleeper"
+	wait = 0
+	var/returned = 0
+
+/datum/subsystem/smoke_sleeper/fire(resumed)
+	sleep(3)
+	returned++
+
+// Always has more work than its share allows.
+/datum/subsystem/smoke_hog
+	name = "Smoke hog"
+	wait = 0
+	priority = 10
+	var/worst = 0
+
+/datum/subsystem/smoke_hog/fire(resumed)
+	while (TRUE)
+		if (MC_TICK_CHECK)
+			worst = max(worst, world.tick_usage)
+			return
+
+var/global/smoke_again_hits = 0
+
+/proc/smoke_again()
+	smoke_again_hits++
+	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_again)), 0)
 
 var/global/list/smoke_timer_hits = null
 
@@ -681,6 +714,13 @@ var/global/smoke_failed = FALSE
 	ear2.RegisterSignal(bell, "smoke_ring", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
 	ear2.RegisterSignal(bell, "smoke_ring", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
 	smoke_check(SEND_SIGNAL(bell, "smoke_ring", 3) == 2 && ear1.heard == 3 && ear2.heard == 3, "every listener's handler runs once with the signal's arguments")
+	var/datum/smoke_ear/bad_ear = new
+	bad_ear.RegisterSignal(bell, "smoke_crack", TYPE_PROC_REF(/datum/smoke_ear, on_ring_badly))
+	smoke_check(SEND_SIGNAL(bell, "smoke_crack") == 0, "a handler that fails doesn't stop the sender")
+	ear2.RegisterSignal(bell, "smoke_crack", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	smoke_check(SEND_SIGNAL(bell, "smoke_crack", 0) == 2, "a handler that fails doesn't stop the other handlers")
+	qdel(bad_ear)
+	ear2.UnregisterSignal(bell, "smoke_crack")
 	ear1.UnregisterSignal(bell, "smoke_ring")
 	SEND_SIGNAL(bell, "smoke_ring", 3)
 	smoke_check(ear1.heard == 3 && ear2.heard == 6 && !ear1.is_registered(bell, "smoke_ring"), "an unregistered listener hears nothing more")
@@ -1144,6 +1184,19 @@ var/global/smoke_failed = FALSE
 	rr.reset()
 	crew.finish_now = null
 	qdel(rule_ear)
+	rr.choose("smoke_crew")
+	core_hooks_instance = new /datum/core_hooks/smoke_loading
+	smoke_check(rr.start(5, TRUE) == "The world is still loading." && rr.state == ROUND_NOT_STARTED, "no round starts while the world loads")
+	core_hooks_instance = null
+	smoke_check(isnull(rr.start(1, TRUE)) && rr.state == ROUND_RUNNING, "staff can start a round with too few players")
+	crew.finish_now = "Everyone is gone."
+	rr.next_check = 0
+	core_hooks_instance = new /datum/core_hooks/smoke_loading
+	rr.check()
+	smoke_check(rr.state == ROUND_RUNNING, "a round doesn't end while the world loads or saves")
+	core_hooks_instance = null
+	rr.reset()
+	crew.finish_now = null
 
 	// Tech levels.
 	core_hooks_instance = new /datum/core_hooks/smoke_tech
@@ -1154,6 +1207,7 @@ var/global/smoke_failed = FALSE
 	smoke_check(tl.level_of(tool) == tl.level("smoke_iron") && tl.level_of("world") == tl.lowest() && tl.scope(tool) == tl.scope("land:north"), "things map to their scope, which starts where the game says or at the lowest level")
 	smoke_check(tl.reached(tool, "smoke_stone") && tl.reached(tool, "smoke_iron") && !tl.reached(tool, "smoke_steam") && !tl.reached(tool, "nope"), "reached compares a scope's level with the one asked for")
 	smoke_check(tl.knows(tool, "knapping") && tl.knows(tool, "smelting") && !tl.knows(tool, "boilers") && !tl.knows("world", "smelting"), "a level brings its techs and those of every level below")
+	smoke_check(!tl.raise_level(tool, "smoke_stone") && tl.level_of(tool) == tl.level("smoke_iron") && !tl.raise_level(tool, "nope"), "raise_level never moves a scope back")
 	tl.unlock("world", "boilers", "books")
 	tl.unlock("world", "boilers", "trader")
 	tl.forget("world", "boilers", "books")
@@ -1362,7 +1416,7 @@ var/global/smoke_failed = FALSE
 		tr.handle_topic(reader, list("chat_translate" = "[10 + attempt]", "lang" = "en", "text" = "guten tag [attempt]"))
 	smoke_check(tr.paused_until > world.time && tr.answers.len == 8 && tr.answers[8][3] == "", "three translator failures in a row pause translation and every request is still answered")
 
-	smoke_check(trim(" \tread me [ascii2text(13)]\n") == "read me" && trim("") == "", "trim drops spaces, tabs and line ends from both edges")
+	smoke_check(trim(" \tread me [ascii2text(13)]\n") == "read me" && trim("") == "" && trim(null) == "" && trim(5) == "" && trim(ascii2text(1) + "a") == "a", "trim drops spaces, line ends and control characters from both edges, and what isn't text")
 
 	// Host lifecycle and planned stop countdowns.
 	host_lifecycle_type = /datum/host_lifecycle/smoke
@@ -1416,9 +1470,26 @@ var/global/smoke_failed = FALSE
 	var/loop_id = addtimer(CALLBACK(loop_ear, TYPE_PROC_REF(/datum/smoke_ear, count)), 1, TIMER_LOOP)
 	var/datum/smoke_ear/dead_ear = new
 	addtimer(CALLBACK(dead_ear, TYPE_PROC_REF(/datum/smoke_ear, count)), 1)
+	var/dead_id = addtimer(CALLBACK(dead_ear, TYPE_PROC_REF(/datum/smoke_ear, count)), 9000)
+	addtimer(CALLBACK(dead_ear, TYPE_PROC_REF(/datum/smoke_ear, count)), 9000, TIMER_LOOP)
 	qdel(dead_ear)
+	smoke_check(isnull(timeleft(dead_id)) && isnull(dead_ear._timers), "destroying a callback's target drops its timers at once")
+	smoke_check(addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_hit), unique_ear), 500, TIMER_UNIQUE) != addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_hit), loop_ear), 500, TIMER_UNIQUE), "unique timers with different arguments are different timers")
+	smoke_check(!deltimer(null) && !deltimer(-1) && isnull(timeleft(null)) && isnull(timeleft(-1)), "no timer id is no timer")
+	smoke_check(isnull(addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_hit), "never"), 1.#INF)), "an endless wait is refused")
+	for (var/i in 1 to 4)
+		addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_boom)), i)
+	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_hit), "after"), 5)
+	addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_again)), 0)
+	var/ticks_before = world.time / world.tick_lag
+	sched.start()
+	sched.stop()
 	sched.start()
 	sleep(10)
+	var/ticks_passed = world.time / world.tick_lag - ticks_before
+	smoke_check("after" in smoke_timer_hits, "timers that fail don't stop the ones after them")
+	smoke_check(smoke_again_hits >= 3 && smoke_again_hits <= ticks_passed + 1, "a timer that starts itself again fires once a tick at most")
+	smoke_check(sched.ticks <= ticks_passed + 2, "stopping and starting again leaves one loop running")
 	smoke_check(("a" in smoke_timer_hits) && !("b" in smoke_timer_hits), "a timer fires after its wait and a cancelled one never does")
 	smoke_check(unique_ear.heard == 1 && loop_ear.heard >= 3 && dead_ear.heard == 0, "unique timers fire once, looping timers repeat, and a destroyed target is skipped")
 	smoke_check(deltimer(loop_id) && isnull(timeleft(loop_id)), "a looping timer stops when cancelled")
@@ -1433,6 +1504,24 @@ var/global/smoke_failed = FALSE
 	smoke_check(pauser && pauser.paused_once && pauser.resumed_once, "a paused subsystem resumes next tick")
 	smoke_check(refuses && !refuses.initialized && !refuses.can_fire && refuses.times_fired == 0, "a subsystem that cannot start never fires")
 	smoke_check(isnull(sched.get(/datum/subsystem)), "a subsystem type without a name is never made")
+	var/datum/subsystem/smoke_sleeper/sleeper = sched.get(/datum/subsystem/smoke_sleeper)
+	smoke_check(sleeper.returned >= 1 && sleeper.returned <= 4 && counter.times_fired > sleeper.returned, "a fire() that sleeps holds up nobody else and is not entered twice")
+	var/datum/subsystem/smoke_hog/hog = sched.get(/datum/subsystem/smoke_hog)
+	smoke_check(hog.worst > 0 && loop_ear.heard >= 3, "a job that always wants more leaves the others their share")
+	sleep(1)
+	while (world.tick_usage < 85)
+		continue
+	var/counted = counter.times_fired
+	sched.run_tick()
+	smoke_check(counter.times_fired == counted + 1, "a tick that is already full still leaves the scheduler a little")
+	sched.watch_wait = 3
+	var/list/lost_token = list()
+	sched.run_token = lost_token // the running loop ends here, as if it had died
+	sched.watch(lost_token)
+	sleep(2)
+	var/lost_ticks = sched.ticks
+	sleep(5)
+	smoke_check(sched.ticks > lost_ticks && sched.run_token != lost_token, "the scheduler's loop starts again after it died")
 	sched.stop()
 	life_reply = smoke_life("status", null)
 	smoke_check(life_reply["error"] == "save_failed" && !life_reply["busy"] && life.stopped == op1 && life.saved == 2 && isnull(countdown.remaining()), "a failed save leaves the world running and tells the host")
