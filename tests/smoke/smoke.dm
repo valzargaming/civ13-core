@@ -741,6 +741,15 @@ var/global/list/smoke_remote_peers = null
 	S.r_held = list(image('smoke_tile.dmi'))
 	return S
 
+/obj/effect/limb_rig/smoke
+	var/hidden = FALSE
+
+/obj/effect/limb_rig/smoke/watched()
+	return !hidden
+
+/datum/core_hooks/smoke/limb_rig_type(mob/M)
+	return /obj/effect/limb_rig/smoke
+
 /datum/limb_routine/smoke
 	hands_free = TRUE
 	var/list/cues = list()
@@ -1411,6 +1420,13 @@ var/global/smoke_failed = FALSE
 	smoke_check(rig.facing == EAST && in_hand.alpha == 0 && routine.cues.len == 1, "a routine turns the body, frees the hands and gives its cues")
 	sleep(20)
 	smoke_check(routine.cues.len == 2 && routine.left == 1 && QDELETED(rig), "a routine that can't go on ends and lets go of the rig ([routine.cues.len], [routine.left])")
+	var/obj/effect/limb_rig/smoke/out_of_sight = dancer.limbs()
+	out_of_sight.hidden = TRUE
+	out_of_sight.perform(new /datum/limb_routine/smoke, 40)
+	var/unmoved = out_of_sight.facing
+	dancer.limbs_revealed()
+	smoke_check(unmoved == SOUTH && out_of_sight.facing == EAST && !out_of_sight.unseen && out_of_sight.pose["r_arm"] == 90, "a routine nobody sees keeps its time, and is put right when somebody looks")
+	qdel(out_of_sight)
 	rig = dancer.limbs()
 	rig.once(list(list(5, "ease", limb_pose(ra = 120))))
 	smoke_check(rig.mode == LIMBS_ONCE && !dancer.limbs_moved("walk", 0, 32, 5), "a step does not break off a movement")

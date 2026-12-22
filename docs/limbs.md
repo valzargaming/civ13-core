@@ -49,6 +49,7 @@ R.rest()
 - The gaits are `walk`, `jog`, `sprint`, `sneak`, `crawl` and `scramble`. The pace of the legs follows the speed of the move.
 - Give several people the same routine datum, beat and `start_at` and they move together.
 - Easing is `in` (speeds up), `out` (slows down), `line` (even) or `ease`.
+- While `watched()` is FALSE a routine keeps its time and sends nothing. Call `limbs_revealed()` when your game shows a mob it had hidden from a player, or its limbs stay put until the next step.
 - The numbers of a pose are listed at the top of `limb_poses.dm`.
 - A game's own rig modes start at 10. Call `start(mode)` first; it ends whatever went on before and returns the run number to compare with `run` after each sleep.
 
@@ -59,7 +60,7 @@ R.rest()
 | Proc | What it decides |
 | --- | --- |
 | `take_over()`, `give_back()` | What else happens as the pieces replace the mob's own picture, and as it comes back |
-| `can_show()`, `watched()` | Whether the mob can be drawn with limbs now, and whether anyone is near enough to see it |
+| `can_show()`, `watched()` | Whether the mob can be drawn with limbs now, and whether anyone can see it, asked at each step of a routine |
 | `arms_busy()`, `gait_over()`, `turned_away()` | Whether something else moves the arms while the legs walk, and what follows a gait or a turn |
 | `gait_pose(which, angle)` | The pose of a step, for example with one hand kept still around a cup |
 | `hides_held()`, `level_hand()` | Whether held things are put away, and which hand keeps its thing upright |

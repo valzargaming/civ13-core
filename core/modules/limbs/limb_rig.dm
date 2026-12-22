@@ -104,6 +104,9 @@
 	var/tmp/wide = FALSE
 	/// The mob's own alpha, given back when the rig goes.
 	var/tmp/kept_alpha = 255
+	/// Set while nobody can see a routine: the pieces stay where they are, and face_due is the way they should face by now.
+	var/tmp/unseen = FALSE
+	var/tmp/face_due = null
 	/// What the rig is doing: a LIMBS_ define or one of the game's own.
 	var/tmp/mode = LIMBS_IDLE
 	/// Raised whenever something new starts, which ends the loop of what went on before.
@@ -142,6 +145,14 @@
 		return null
 	var/rig_type = hooks.limb_rig_type(src)
 	return new rig_type(null, src, state)
+
+/// Brings the limbs of somebody who comes into a player's sight to where their routine has got to. The game calls it when it shows a hidden mob.
+/mob/proc/limbs_revealed()
+	if (!limb_rig)
+		return
+	for (var/obj/effect/limb_rig/R in limb_rig.rigs())
+		if (R.unseen)
+			R.catch_up()
 
 /// Draws the limbs again from what this mob wears and holds now. The game calls it when that changes.
 /mob/proc/limbs_dress()
@@ -242,7 +253,7 @@
 /obj/effect/limb_rig/proc/body_layer()
 	return owner.layer
 
-/// FALSE while nobody can see the limbs: what goes on then keeps its time and is not sent.
+/// FALSE while nobody can see the limbs. Asked before each step of a routine, which then keeps its time and is not sent.
 /obj/effect/limb_rig/proc/watched()
 	return TRUE
 
@@ -462,12 +473,16 @@ var/global/list/limb_cuts_kept = null
 /// Turns the body, for every side it is seen from, and with settled puts the limbs at the last pose as it looks now.
 /obj/effect/limb_rig/proc/face_all(new_dir, settled = TRUE)
 	for (var/obj/effect/limb_rig/R in rigs())
+		if (settled || new_dir != facing)
+			R.face_due = null
 		R.face(turn(new_dir, R.by))
 		if (settled)
 			R.settle()
 
 /// Turns the body on this side only: picks the masks, the pictures and which pieces lie in front.
 /obj/effect/limb_rig/proc/face(new_dir)
+	if (new_dir == face_due)
+		face_due = null
 	facing = new_dir
 	base_layer = body_layer()
 	layer = base_layer
@@ -673,11 +688,11 @@ var/global/list/limb_moves_kept = null
 		return
 	if (only)
 		target = half_pose(target, only)
-	if (!watched())
-		pose = target
-		pixel_w = target["x"]
-		pixel_z = target["y"]
-		return
+	if (unseen)
+		if (mode == LIMBS_ROUTINE)
+			pose = target // the routine keeps its time
+			return
+		catch_up()
 	var/list/from = pose
 	// A finished flip starts the next move from upright instead of unwinding.
 	if (abs(from["spin"]) >= 360)
@@ -711,6 +726,26 @@ var/global/list/limb_moves_kept = null
 		animate(src, pixel_w = target["x"], pixel_z = target["y"], time = time)
 	layer = base_layer + pose_depth(target) * 0.0001
 	pose = target
+
+/// Notes whether anybody can see the limbs. Pieces that nobody saw are put where the routine has got to.
+/obj/effect/limb_rig/proc/note_seen()
+	if (!watched())
+		unseen = TRUE
+	else if (unseen)
+		catch_up()
+
+/// Puts pieces that nobody saw where the routine has got to.
+/obj/effect/limb_rig/proc/catch_up()
+	unseen = FALSE
+	if (face_due)
+		face(face_due)
+	settle()
+	animate(src)
+	pixel_w = pose["x"]
+	pixel_z = pose["y"]
+	animate(shadow)
+	shadow.alpha = pose["hop"] > 3 ? 90 : 0
+	layer = base_layer + pose_depth(pose) * 0.0001
 
 /// Works out joint name = list of list(transform, share of the time) for a move from one pose to another.
 /obj/effect/limb_rig/proc/work_out_move(list/from, list/target, kind)
@@ -922,7 +957,8 @@ var/global/list/limb_moves_kept = null
 					return
 			// A big crowd takes a few ticks over it. Whoever starts late moves faster, so they all end on the beat.
 			for (var/late = 1 to LIMB_LATE_TICKS)
-				if (world.tick_usage < LIMB_BUSY || end - world.time < 2 * world.tick_lag)
+				// The room that other work, which stops short of it, leaves in a tick beside the map's.
+				if (world.tick_usage < max(LIMB_BUSY, 100 - world.map_cpu) || end - world.time < 2 * world.tick_lag)
 					break
 				sleep(world.tick_lag)
 				if (run != me)
@@ -933,7 +969,10 @@ var/global/list/limb_moves_kept = null
 				return
 			for (var/obj/effect/limb_rig/R in rigs())
 				var/list/seen = R.steps[i]
-				if (seen[3] && seen[3] != R.facing)
+				R.note_seen()
+				if (R.unseen)
+					R.face_due = seen[3] || R.face_due
+				else if (seen[3] && seen[3] != R.facing)
 					R.face(seen[3])
 					R.settle()
 				R.strike(seen[4], end - world.time, seen[2])
