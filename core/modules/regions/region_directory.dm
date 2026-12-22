@@ -74,8 +74,8 @@ var/global/datum/region_directory/region_directory_instance = null
 	var/doorman = null
 	var/doorman_answering = TRUE
 	// id -> list("name", "kind", "address", "state", "players", "checked", ...game fields)
-	var/list/peers = null
-	var/list/order = null
+	var/list/peers = list()
+	var/list/order = list()
 	var/last_error = null
 	var/last_poll = 0
 	// Bumped by each reload, so a poll that started before it is dropped.
@@ -126,8 +126,8 @@ var/global/datum/region_directory/region_directory_instance = null
 /// Disables the directory and says why. Returns FALSE.
 /datum/region_directory/proc/refuse(reason)
 	enabled = FALSE
-	peers = null
-	order = null
+	peers = list()
+	order = list()
 	last_error = reason
 	core_hooks().log_core("Region group: [reason]; this world runs on its own.")
 	return FALSE
@@ -230,6 +230,7 @@ var/global/datum/region_directory/region_directory_instance = null
 			// Whatever answered on the old port was another world: ask again.
 			peer["state"] = "UNKNOWN"
 			peer["checked"] = null
+			peer["transfers_held"] = FALSE
 			forget_game(entry["id"], peer)
 	if (istext(settings["mainland"]) && (settings["mainland"] in found))
 		mainland = settings["mainland"]
@@ -245,6 +246,10 @@ var/global/datum/region_directory/region_directory_instance = null
 /// This world's answer to a peer's poll.
 /datum/region_directory/proc/describe()
 	. = list("group" = group, "region" = region, "name" = name, "kind" = kind, "players" = clients_count())
+	// Nothing can arrive while the transfer agent here is on hold (transfer_agent.dm): peers stop sending.
+	if (transfer_agent().held())
+		.["transfers_held"] = 1
+		transfer_agent().warn_held()
 	describe_game(.)
 
 /// How many players are connected. Games with their own client list may override it.
@@ -277,6 +282,10 @@ var/global/datum/region_directory/region_directory_instance = null
 		return FALSE
 	peer["state"] = "UP"
 	peer["players"] = isnum(reply["players"]) ? reply["players"] : null
+	var/was_held = peer["transfers_held"]
+	peer["transfers_held"] = reply["transfers_held"] ? TRUE : FALSE
+	if (peer["transfers_held"] && !was_held)
+		core_hooks().alert_staff("Travel to [peer["name"]] is paused: its transfer agent is on hold. Nobody is sent there from here until an operator clears it.")
 	record_game(id, peer, reply)
 	return TRUE
 
@@ -303,6 +312,18 @@ var/global/datum/region_directory/region_directory_instance = null
 			peer["state"] = "DOWN"
 			peer["players"] = null
 	return TRUE
+
+/// TRUE when region id last said its transfer agent is on hold: it would refuse anything sent.
+/datum/region_directory/proc/peer_transfers_held(id)
+	var/list/peer = peers[id]
+	return peer && peer["transfers_held"] ? TRUE : FALSE
+
+/// A region's display name: this one, a peer's, or the id when unknown.
+/datum/region_directory/proc/region_name(id)
+	if (id == region)
+		return name
+	var/list/peer = peers[id]
+	return peer ? peer["name"] : id
 
 /// Where this world reaches a peer: over loopback when the peer shares this world's host.
 /datum/region_directory/proc/peer_address(list/peer)

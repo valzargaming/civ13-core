@@ -23,6 +23,8 @@
 // Ported from Civ13's transfer bridge (code/modules/persistence/transfer_bridge.dm).
 
 #define TRANSFER_CAPTURE_MAX 1024
+// Deciseconds between reminders to staff that transfers are on hold.
+#define TRANSFER_HOLD_REMIND 18000
 
 var/global/transfer_agent_type = /datum/transfer_agent
 var/global/datum/transfer_agent/transfer_agent_instance = null
@@ -67,13 +69,16 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 	// The loaded save's capture, kept by a world running without its agent.
 	var/list/carried_capture = null
 	var/hold_reason = null
+	// world.time before which staff are not reminded of the hold again.
+	var/tmp/hold_warned_until = 0
 	var/reconciling = FALSE
 	var/polling = FALSE
 
 // ---------------------------------------------------------------------------
 // Game hooks
 
-/// Applies one confirmed effect that the loaded save does not hold yet. Never sleeps.
+/// Applies one confirmed effect that the loaded save does not hold yet: "effect_id", "kind" ("remove",
+/// "credit" or "return") and "payloads". Never sleeps.
 /// The base replays character trips (region_travel.dm); a game with other cargo extends it.
 /datum/transfer_agent/proc/replay_effect(list/entry)
 	region_travel().replay(entry)
@@ -103,6 +108,7 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 /datum/transfer_agent/proc/configure(list/settings, token_text)
 	port = 0
 	token = null
+	token_text = trim(token_text) // a token file usually ends in a line feed
 	if (!islist(settings) || !isnum(settings["port"]) || settings["port"] < 1024 || settings["port"] > 65535)
 		core_hooks().log_core("Transfer agent: the settings need a port from 1024 to 65535; transfers stay off.")
 		return FALSE
@@ -133,6 +139,14 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 
 /datum/transfer_agent/proc/hold(reason)
 	hold_reason = reason || "on hold"
+	warn_held()
+
+/// Tells staff once when the hold starts, and again every half hour while it lasts: a held world
+/// looks healthy from inside, and nobody can arrive. Every refused request and peer poll comes here.
+/datum/transfer_agent/proc/warn_held()
+	if (!held() || world.time < hold_warned_until)
+		return
+	hold_warned_until = world.time + TRANSFER_HOLD_REMIND
 	core_hooks().alert_staff("Transfers are paused: the transfer agent is on hold ([hold_reason]). Nothing can arrive or leave until an operator clears it.")
 
 /// One request to the agent. Returns the decoded answer, or null when it cannot be reached. Sleeps.
@@ -157,19 +171,40 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 // ---------------------------------------------------------------------------
 // Effects and saves
 
+/// Why the agent would refuse a trip to region id now (for example the regions run builds that cannot
+/// exchange characters), or null. An older agent that cannot say also gives null. Sleeps.
+/datum/transfer_agent/proc/travel_problem(id)
+	var/list/answer = request("/travel/build", list("peer" = id))
+	var/list/result = answer && answer["ok"] ? answer["result"] : null
+	return islist(result) && istext(result["problem"]) ? result["problem"] : null
+
 /// Records an effect with the agent before the world applies it. Returns the agent's result, or null
 /// when the effect must not happen now. Never apply the effect when this returns null.
+/// body["peer"] names where something leaves for; body["fast"] asks the agent to confirm the effect at once.
 /datum/transfer_agent/proc/begin_effect(path, list/body)
 	if (!ready() || core_hooks().save_in_progress() || length(applied) >= TRANSFER_CAPTURE_MAX / 2)
 		return null
+	// A region whose own agent is on hold refuses everything sent to it, so what leaves here would
+	// wait in this region's escrow with nobody to tell.
+	if (body && body["peer"] && region_directory().peer_transfers_held(body["peer"]))
+		return null
+	var/list/asked_under = loaded_capture
 	var/list/answer = request(path, body)
 	if (!answer || !answer["ok"])
 		return null
 	var/list/result = answer["result"]
 	if (!islist(result) || !istext(result["effect_id"]))
 		return null
-	// A save may have started while the request was in flight; the effect stays tentative and is voided.
+	// A save may have started while the request was in flight. An ordinary effect stays tentative and is
+	// voided. A fast one is already confirmed: refusing it here would leave the thing in both regions, so
+	// it waits for the save, which does not list it, and is applied after.
 	if (core_hooks().save_in_progress())
+		if (!body || !body["fast"])
+			return null
+		while (core_hooks().save_in_progress())
+			sleep(10)
+	// A world loaded meanwhile gets this effect as a replay. One listed already is never applied twice.
+	if (asked_under != loaded_capture || !ready() || (result["effect_id"] in applied))
 		return null
 	LAZYADD(applied, result["effect_id"])
 	return result
@@ -217,17 +252,19 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 		reconciling = TRUE
 		reconcile_loop()
 
-/// Retries reconciliation until the agent answers.
+/// Retries reconciliation until the agent answers. A save loaded meanwhile is asked about at once.
 /datum/transfer_agent/proc/reconcile_loop()
 	set waitfor = FALSE
 	while (enabled())
-		var/result = reconcile_once()
-		if (!isnull(result))
+		var/list/capture = loaded_capture
+		if (!isnull(reconcile_once()))
 			break
-		sleep(600)
+		if (capture == loaded_capture)
+			sleep(600)
 	reconciling = FALSE
 
-/// One reconciliation request. Returns TRUE when reconciled, FALSE when refused (on hold), null when the agent did not answer. Sleeps.
+/// One reconciliation request. Returns TRUE when reconciled, FALSE when refused (on hold), null when the
+/// agent did not answer or another save was loaded meanwhile. Sleeps.
 /datum/transfer_agent/proc/reconcile_once()
 	var/list/capture = loaded_capture
 	var/list/asked = capture.Copy()
@@ -242,6 +279,8 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 	// A save running now must not list replayed effects it did not capture.
 	while (core_hooks().save_in_progress() || core_hooks().load_in_progress())
 		sleep(10)
+	if (capture != loaded_capture)
+		return null
 	ledger_base = result["ledger_seq"]
 	replay(result["replay"])
 	start_polling()
@@ -256,12 +295,18 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 		var/effect_id = entry["effect_id"]
 		if (!istext(effect_id) || (effect_id in applied))
 			continue
+		// Listing an effect this world cannot apply would confirm it with the next save and lose it.
+		if (!(entry["kind"] in list("remove", "credit", "return")) || !islist(entry["payloads"]))
+			core_hooks().log_core("Transfer agent: [effect_id] is not an effect this world can replay; it was left with the agent.")
+			continue
 		LAZYADD(applied, effect_id)
 		.++
 		try
 			replay_effect(entry)
 		catch (var/exception/E)
 			core_hooks().alert_staff("Transfer agent: replaying [effect_id] failed: [E].")
+	if (.)
+		core_hooks().log_core("Transfer agent: replayed [.] effect\s the loaded save did not hold yet.")
 
 /datum/transfer_agent/proc/start_polling()
 	if (polling)
@@ -278,3 +323,4 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 	polling = FALSE
 
 #undef TRANSFER_CAPTURE_MAX
+#undef TRANSFER_HOLD_REMIND
