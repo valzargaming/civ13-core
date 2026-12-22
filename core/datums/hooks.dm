@@ -74,7 +74,7 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/remote_field_allowed(field, atom/movable/A)
 	return FALSE
 
-/// TRUE when the save guard should leave a raw pointer from owner.vars[field] to value as it is
+/// TRUE when the save guard should leave the raw pointer to value in owner's variable field as it is
 /// (for example a game's own link records). The guard already keeps carried things.
 /datum/core_hooks/proc/lazy_guard_skip(datum/owner, field, atom/movable/value)
 	return FALSE
