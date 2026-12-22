@@ -91,7 +91,7 @@
 /datum/region_directory/smoke/poll_peer(id)
 	return wakes && record(id, list("group" = group, "region" = id), world.time)
 
-/datum/region_directory/smoke/wake_told(client/C, id, phase, line)
+/datum/region_directory/smoke/wake_told(mob/notify, id, phase, line, waited = 0)
 	told += phase
 
 /datum/transfer_agent/smoke
@@ -1098,11 +1098,15 @@ var/global/smoke_failed = FALSE
 	settings["regions"][2]["address"] = "play.example.org:2005"
 	settings["regions"] += list(list("id" = "isle", "name" = "Isle", "kind" = "SURFACE", "address" = "play.example.org:2002"))
 	smoke_check(D.reload(settings) == "reloaded" && D.peers["south"]["state"] == "UNKNOWN" && D.peers["moon"]["state"] == "COLD" && ("isle" in D.order), "a reload keeps what is known, forgets moved peers and adds new ones")
+	settings["regions"] += list(list("id" = "deep", "name" = "Deep", "kind" = "New kind 2", "address" = "play.example.org:2003"))
+	smoke_check(D.reload(settings) == "reloaded" && D.peers["deep"]["kind"] == "New kind 2", "a reload takes a region of a kind this build does not know, with every other address")
+	D.order -= "deep"
+	D.peers -= "deep"
 	smoke_check(D.reload(list("group" = "other", "region" = "north", "regions" = list())) == "refused:another_region", "a reload for another group changes nothing")
 	var/datum/region_directory/bad = new
 	smoke_check(!bad.configure(list("group" = "earth", "region" = "x", "regions" = list(list("id" = "y", "name" = "Y", "kind" = "SURFACE", "address" = "h:1")))) && !bad.enabled && bad.last_error, "a group without this region is refused")
 	region_directory_instance = D
-	var/list/topic = json_decode(region_directory_topic(list("peers" = 1)))
+	var/list/topic = region_directory_topic(list("peers" = 1))
 	smoke_check(topic["group"] == "earth" && topic["region"] == "north" && topic["peers"]["moon"] == "COLD", "the topic answer describes this world and its peers")
 	smoke_check(bad.peers.len == 0 && isnull(bad.poll_once()) && !bad.refresh_now(), "a world outside a group has no peers to ask")
 
@@ -1126,7 +1130,8 @@ var/global/smoke_failed = FALSE
 	smoke_check(findtext(D.ready_peer("south"), "short of memory") && D.peers["south"]["state"] == "ASLEEP", "a traveller hears why a sleeping peer can't be woken")
 	region_hooks.get_answer = json_encode(list("ok" = TRUE, "eta" = 1))
 	D.wakes = TRUE
-	smoke_check(isnull(D.ready_peer("south")) && D.peers["south"]["state"] == "UP", "a sleeping peer is woken and answers before anyone is sent there")
+	D.told.Cut()
+	smoke_check(isnull(D.ready_peer("south")) && D.peers["south"]["state"] == "UP" && D.told.len == 2 && D.told[2] == "ready", "a sleeping peer is woken and answers before anyone is sent there")
 	D.wakes = FALSE
 	region_hooks.gets.Cut()
 	smoke_check(isnull(D.local_query("play.example.org:2005", "x=1")) && !region_hooks.gets.len, "only helpers on this machine are asked")
@@ -1715,7 +1720,7 @@ var/global/smoke_failed = FALSE
 	smoke_check(router.route("ping", "127.0.0.1:5000") == "pong" && router.route("smoke_hello&name=val", "127.0.0.1:5000") == "hello=val", "Topic requests reach core and game handlers by keyword")
 	var/list/status = json_decode(router.route("status&format=json", "127.0.0.1:5000"))
 	smoke_check(status["players"] == 0 && status["map_name"] == "Smoke Station", "the status answer has the launcher's fields and the game's")
-	smoke_check(isnull(router.route("nothing_here", "127.0.0.1:5000")) && json_decode(router.route("shard_region&peers=1", "127.0.0.1:5000"))["group"] == "earth", "unknown keywords get no answer and the region directory answers shard_region")
+	smoke_check(isnull(router.route("nothing_here", "127.0.0.1:5000")) && json_decode(router.route("shard_region&peers=1&format=json", "127.0.0.1:5000"))["group"] == "earth" && json_decode(router.route("region_directory=1", "127.0.0.1:5000"))["group"] == "earth", "unknown keywords get no answer and the region directory answers shard_region")
 	smoke_check(json_decode(router.route(splittext(D.poll_url("h:1"), "?")[2], "127.0.0.1:5000"))["group"] == "earth", "the region directory answers what peers ask it")
 	smoke_check(findtext(router.route("smoke_logged=1&host_lifecycle=1&token=x&action=status", "127.0.0.1:5000"), "unauthorized_or_disabled"), "a request carrying credentials never goes to another handler")
 	host_lifecycle_instance = null

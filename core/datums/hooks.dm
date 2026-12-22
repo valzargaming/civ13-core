@@ -125,6 +125,10 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/http_get(url, list/headers)
 	return null
 
+/// Tells a player (a mob or a client) something in chat. A game with its own chat window overrides it.
+/datum/core_hooks/proc/tell(target, message)
+	target << message
+
 /// Tells the game's staff something they must act on.
 /datum/core_hooks/proc/alert_staff(message)
 	log_core(message)

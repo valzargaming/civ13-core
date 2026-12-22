@@ -139,7 +139,13 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 
 /datum/transfer_agent/proc/hold(reason)
 	hold_reason = reason || "on hold"
+	region_directory().arrivals_held = CALLBACK(src, PROC_REF(held_for_peers))
 	warn_held()
+
+/// What the region directory asks before it answers a peer: TRUE while nothing can arrive here.
+/datum/transfer_agent/proc/held_for_peers()
+	warn_held()
+	return held()
 
 /// Tells staff once when the hold starts, and again every half hour while it lasts: a held world
 /// looks healthy from inside, and nobody can arrive. Every refused request and peer poll comes here.

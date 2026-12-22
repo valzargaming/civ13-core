@@ -86,6 +86,9 @@ var/global/datum/region_directory/region_directory_instance = null
 	// id -> the direct poll still waiting on it.
 	var/list/polls_waiting = null
 	var/polling = FALSE
+	// Asked before each answer to a peer, when set: returns TRUE while nothing may arrive here.
+	// The transfer agent sets it when it goes on hold.
+	var/datum/callback/arrivals_held = null
 
 // ---------------------------------------------------------------------------
 // Game hooks
@@ -139,10 +142,20 @@ var/global/datum/region_directory/region_directory_instance = null
 	return
 
 /// Tells a player waiting for region id how it is getting on. phase is "waking", "ready" or "failed";
-/// the caller of ready_peer() already gets the text of a failure, so the base says nothing for it.
-/datum/region_directory/proc/wake_told(client/C, id, phase, line)
+/// the caller of wake_peer() already gets the text of a failure, so the base says nothing for it.
+/// A player who waited a minute or more may have looked away, so their window flashes once it is ready.
+/// waited is in deciseconds.
+/datum/region_directory/proc/wake_told(mob/notify, id, phase, line, waited = 0)
+	if (!notify || !notify.client)
+		return
 	if (phase != "failed")
-		region_travel().tell(C, line)
+		core_hooks().tell(notify, line)
+	if (phase == "ready" && waited >= 600)
+		winset(notify.client, "mainwindow", "flash=2;")
+
+/// What a player first hears when region id is woken for them. eta is in seconds.
+/datum/region_directory/proc/wake_notice(id, eta, mob/notify = null)
+	return "[region_name(id)] is [wait_state(id)].[eta >= 60 ? " It may take up to [round(eta / 60) + 1] minutes." : ""]"
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -231,8 +244,9 @@ var/global/datum/region_directory/region_directory_instance = null
 		return "refused:region_count"
 	var/list/found = list()
 	var/list/seen_addresses = list()
+	// A kind this build does not know is taken: the host may be newer, and refusing it would leave every old address.
 	for (var/list/entry in regions)
-		if (!islist(entry) || !region_id_valid(entry["id"]) || (entry["id"] in found) || !istext(entry["name"]) || !length(entry["name"]) || length(entry["name"]) > 64 || !kind_valid(entry["kind"]))
+		if (!islist(entry) || !region_id_valid(entry["id"]) || (entry["id"] in found) || !istext(entry["name"]) || !length(entry["name"]) || length(entry["name"]) > 64)
 			return "refused:bad_region"
 		if (!region_address_valid(entry["address"]) || (entry["address"] in seen_addresses))
 			return "refused:bad_address"
@@ -271,9 +285,8 @@ var/global/datum/region_directory/region_directory_instance = null
 /datum/region_directory/proc/describe()
 	. = list("group" = group, "region" = region, "name" = name, "kind" = kind, "players" = clients_count())
 	// Nothing can arrive while the transfer agent here is on hold (transfer_agent.dm): peers stop sending.
-	if (transfer_agent().held())
+	if (arrivals_held && arrivals_held.Invoke())
 		.["transfers_held"] = 1
-		transfer_agent().warn_held()
 	describe_game(.)
 
 /// How many players are connected. Games with their own client list may override it.
@@ -359,12 +372,12 @@ var/global/datum/region_directory/region_directory_instance = null
 		return "127.0.0.1:[region_address_port(target)]"
 	return target
 
-/// The answer to a peer's "shard_region" topic, as JSON.
+/// The answer to a peer's "shard_region" topic, as a list.
 /// With "peers" in input it also lists the state this world sees for each peer.
 /proc/region_directory_topic(list/input)
 	var/datum/region_directory/D = region_directory()
 	if (!D.enabled)
-		return json_encode(list("group" = null))
+		return list("group" = null)
 	var/list/answer = D.describe()
 	if (islist(input) && input["peers"])
 		var/list/seen = list()
@@ -372,7 +385,7 @@ var/global/datum/region_directory/region_directory_instance = null
 			var/list/peer = D.peers[id]
 			seen[id] = peer["state"]
 		answer["peers"] = seen
-	return json_encode(answer)
+	return answer
 
 /datum/world_topic/shard_region
 	keyword = "shard_region"
@@ -380,18 +393,23 @@ var/global/datum/region_directory/region_directory_instance = null
 /datum/world_topic/shard_region/Run(list/input, addr)
 	return region_directory_topic(input)
 
-// What core worlds from before 2026-12-22 ask their peers.
+// What core worlds from before 2026-12-22 ask their peers. They read JSON without asking for it.
 /datum/world_topic/shard_region/old_name
 	keyword = "region_directory"
+
+/datum/world_topic/shard_region/old_name/Run(list/input, addr)
+	return json_encode(..())
 
 // ---------------------------------------------------------------------------
 // Polling
 
+/// The doorman's answer as a list, or null when there is none. Sleeps.
+/datum/region_directory/proc/ask_doorman(query)
+	return doorman ? local_query(doorman, query) : null
+
 /// "port" -> the doorman's entry for every world it hosts, or null.
 /datum/region_directory/proc/doorman_states()
-	if (!doorman)
-		return null
-	var/list/reply = local_query(doorman, "host_status=1")
+	var/list/reply = ask_doorman("host_status=1")
 	if (!islist(reply) || !islist(reply["instances"]))
 		return null
 	var/list/by_port = list()
@@ -489,6 +507,7 @@ var/global/datum/region_directory/region_directory_instance = null
 	if (!enabled || polling)
 		return
 	polling = TRUE
+	sleep(0) // start-up goes on before the first poll
 	while (enabled)
 		poll_once()
 		polled()
@@ -524,7 +543,7 @@ var/global/datum/region_directory/region_directory_instance = null
 	if (!peer_wakeable(id))
 		return list("result" = "refused", "reason" = "[peer["name"]] is not answering right now.")
 	// start=1: a stopped world is started too. The doorman starts one already being prepared only once.
-	var/list/reply = local_query(doorman, "wake=1&port=[region_address_port(peer["address"])]&start=1")
+	var/list/reply = ask_doorman("wake=1&port=[region_address_port(peer["address"])]&start=1")
 	if (!islist(reply))
 		core_hooks().log_core("Region group: no reply from the doorman to waking [id]; it may be waking.")
 		return list("result" = "ambiguous", "eta" = 60)
@@ -541,7 +560,7 @@ var/global/datum/region_directory/region_directory_instance = null
 					peer["startable"] = FALSE
 		return list("result" = "refused", "reason" = "[peer["name"]] cannot be woken right now. Ask an admin.")
 	if (reply["preparing"] && peer["state"] == "STOPPED")
-		core_hooks().log_core("Region group: [id] was not running; the host is preparing it for a traveller.")
+		core_hooks().alert_staff("[peer["name"]] was not running, so it is being started for a traveller.")
 	peer["state"] = "WAKING"
 	peer["preparing"] = reply["preparing"] ? TRUE : FALSE
 	return list("result" = "accepted", "eta" = isnum(reply["eta"]) ? clamp(reply["eta"], 0, peer["preparing"] ? 1800 : 900) : 60, "preparing" = peer["preparing"])
@@ -566,9 +585,9 @@ var/global/datum/region_directory/region_directory_instance = null
 	return "waking up"
 
 /// Asks a waking peer every two seconds until it answers (TRUE), or until deadline (world.time), its start
-/// ends without it, or still_wanted (optional) returns FALSE. C hears how it is getting on about once a
+/// ends without it, or still_wanted (optional) returns FALSE. notify hears how it is getting on about once a
 /// minute, with the time left of eta seconds from now. Sleeps.
-/datum/region_directory/proc/await_peer(id, deadline, client/C = null, eta = 0, datum/callback/still_wanted = null)
+/datum/region_directory/proc/await_peer(id, deadline, mob/notify = null, eta = 0, datum/callback/still_wanted = null)
 	var/started = world.time
 	var/asks = 0
 	var/said = null
@@ -586,19 +605,20 @@ var/global/datum/region_directory/region_directory_instance = null
 		if (entry && entry["state"] == "stopped")
 			record_sleeping(id, entry, world.time)
 			return FALSE
-		if (!C)
+		// The player may be away for a moment: they hear the next line once they are back.
+		if (!notify || !notify.client)
 			continue
 		var/left = round(eta - (world.time - started) / 10)
 		var/line = "[region_name(id)]: [wait_state(id)]. [left > 90 ? "About [round(left / 60, 1)] minutes left." : left > 0 ? "Less than two minutes left." : "Taking longer than expected; still waiting."]"
 		if (line != said || world.time - said_at >= 600)
 			said = line
 			said_at = world.time
-			wake_told(C, id, "waking", line)
+			wake_told(notify, id, "waking", line)
 	return FALSE
 
 /// Makes sure region id answers, waking it through the doorman when it can. Returns null once it is up,
-/// or why it is not. C hears how long it takes. Sleeps, for minutes when a stopped world is started.
-/datum/region_directory/proc/ready_peer(id, client/C = null, datum/callback/still_wanted = null)
+/// or why it is not. notify hears how long it takes. Sleeps, for minutes when a stopped world is started.
+/datum/region_directory/proc/ready_peer(id, mob/notify = null, datum/callback/still_wanted = null)
 	var/list/peer = peers[id]
 	if (!peer)
 		return "That land is not known here."
@@ -607,6 +627,11 @@ var/global/datum/region_directory/region_directory_instance = null
 	// The state here may be an old poll that failed: ask again first.
 	if (!peer_wakeable(id) && refresh_peer(id))
 		return null
+	return wake_peer(id, notify, still_wanted)
+
+/// Wakes a peer through the doorman and waits until it answers. Returns null once it is up, or why it is
+/// not. notify hears how long it takes. Sleeps, for minutes when a stopped world is started.
+/datum/region_directory/proc/wake_peer(id, mob/notify = null, datum/callback/still_wanted = null)
 	var/list/asked = ask_wake(id)
 	switch (asked["result"])
 		if ("up")
@@ -614,18 +639,17 @@ var/global/datum/region_directory/region_directory_instance = null
 		if ("refused")
 			. = asked["reason"]
 		if ("ambiguous")
-			. = "Nobody answers the call to [peer["name"]] right now. Try again in a while."
+			. = "Nobody answers the call to [region_name(id)] right now. Try again in a while."
 	if (!.)
 		var/eta = asked["eta"]
-		if (C)
-			wake_told(C, id, "waking", "[peer["name"]] is [wait_state(id)].[eta >= 60 ? " It may take up to [round(eta / 60) + 1] minutes." : ""]")
-		if (await_peer(id, world.time + (eta + 60) * 10, C, eta, still_wanted))
-			if (C)
-				wake_told(C, id, "ready", "[peer["name"]] is ready.")
+		wake_told(notify, id, "waking", wake_notice(id, eta, notify))
+		var/started = world.time
+		if (await_peer(id, world.time + (eta + 60) * 10, notify, eta, still_wanted))
+			wake_told(notify, id, "ready", "[region_name(id)] is ready.", world.time - started)
 			return null
-		. = peer["state"] == "STOPPED" ? "[peer["name"]] could not be made ready. Ask an admin." : "[peer["name"]] did not answer in time. Try again in a while."
-	if (C)
-		wake_told(C, id, "failed", .)
+		var/list/peer = peers[id]
+		. = peer && peer["state"] == "STOPPED" ? "[region_name(id)] could not be made ready. Ask an admin." : "[region_name(id)] did not answer in time. Try again in a while."
+	wake_told(notify, id, "failed", .)
 
 // One world.Export to a peer, run apart so the caller can stop waiting.
 /datum/region_peer_poll

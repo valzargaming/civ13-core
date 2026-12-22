@@ -113,7 +113,7 @@ var/global/datum/region_travel/region_travel_instance = null
 
 /// Tells a client something about their trip.
 /datum/region_travel/proc/tell(client/C, message)
-	C << message
+	core_hooks().tell(C, message)
 
 // ---------------------------------------------------------------------------
 // Departures
@@ -177,7 +177,7 @@ var/global/datum/region_travel/region_travel_instance = null
 	if (.)
 		return
 	// The player is sent there at once, so the region must answer first.
-	. = region_directory().ready_peer(id, M.client) || transfer_agent().travel_problem(id) || refusal(M, id, account)
+	. = region_directory().ready_peer(id, M) || transfer_agent().travel_problem(id) || refusal(M, id, account)
 	if (.)
 		return
 	var/list/payload = pack(M)
@@ -353,7 +353,7 @@ var/global/datum/region_travel/region_travel_instance = null
 		var/said = route["wait"]
 		var/list/peer = home ? D.peers[home] : null
 		if (peer && peer["state"] != "UP")
-			said = D.ready_peer(home, C)
+			said = D.ready_peer(home, C.mob)
 			if (!said)
 				continue // waking it can take minutes: ask again where they live before sending them
 		else if (home && send_player(C, home))
