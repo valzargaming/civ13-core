@@ -30,6 +30,16 @@ deleted object alive. Lazy references do all of it.
   moment it arrives later in the load.
 - When the target is destroyed, lazy and weak fields are cleared, so they never keep a deleted object alive.
 
+## Converting a field a game already saves
+
+A save made before the change holds the field itself and no `<name>_ref`. The game's loader asks
+`lazy_field_saved_raw(owner, field, saved_fields)` for each saved field. When it answers TRUE, the loader sets the
+field as before (although it is `tmp` now) and passes it to `lazy_fields_adopt(owner, fields)`. The field gets its lazy
+reference when the load ends, so converting it costs no world its links.
+
+A target in nullspace is saved only through a raw pointer to it: move it into its holder instead of converting the
+field. Code that copies fields by name sets them with `set_link_field(field, value)`.
+
 ## The save guard
 
 A field that still points straight at something elsewhere is fixed when the world saves:

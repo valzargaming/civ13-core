@@ -17,7 +17,8 @@ A field typed as an `/obj`, `/mob` or `/atom` path that is not:
 
 - a `LAZY_VAR`;
 - a typepath default (`= /obj/item/ammo`) or a part made with its holder (`= new ...`);
-- marked `// carried` on its line, for something the holder carries in its contents;
+- marked on its line as something that comes and goes with the holder: `// carried` (it sits in the holder's contents),
+  `// owned` (the holder makes and deletes it, such as a HUD panel) or `// holder` (it carries or made this one);
 - `global`, `static` or `const`.
 
 Each field it finds is one of three kinds:
