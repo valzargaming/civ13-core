@@ -8,8 +8,9 @@
 //
 // Icons are drawn from above, so nothing here is a true side view. People and most machines are
 // drawn upright and read well; facings are turned to the camera, so a person walking along a hull
-// shows in profile. Floors are squashed into a slab and walls stretched to the ceiling. A game
-// with a proper side icon for something returns it from side_look().
+// shows in profile. Floors are squashed into a slab and walls stretched to the ceiling. Ladders
+// and stairs are drawn from scratch, running from one floor to the next. A game with a proper
+// side icon for something returns it from side_look().
 //
 // Nothing is put in vis_contents: the picture is a list of appearance copies in one screen
 // object's overlays. It ignores line of sight, so the game decides who may have one.
@@ -44,9 +45,12 @@
 	var/backdrop = "#10181c"
 	var/lane_shade = 45
 	var/fluid_colour = "#2f6f9f"
+	var/ladder_colour = "#c4c8cc"
+	var/stairs_colour = "#b08a5c"
 
 	var/tmp/icon/blank = null // a white tile, made from the first icon drawn
 	var/tmp/list/widths = null // icon -> its width in pixels
+	var/tmp/list/climbs = null // "ladder", "stairs[facing]" -> its picture, one storey tall
 	var/tmp/copied = 0
 
 /datum/side_view/New(atom/focus, look = NORTH)
@@ -58,17 +62,20 @@
 	focus = null
 	blank = null
 	widths = null
+	climbs = null
 	return ..()
 
 // ---------------------------------------------------------------------------
 // What a game may answer
 
-/// How A is drawn: SIDE_VIEW_HIDE, _FLOOR, _WALL or _STAND.
+/// How A is drawn: SIDE_VIEW_HIDE, _FLOOR, _WALL, _STAND, _LADDER or _STAIRS.
 /datum/side_view/proc/kind_of(atom/A)
 	if (A.invisibility > see_invisible)
 		return SIDE_VIEW_HIDE
 	if (isturf(A))
 		return A.density ? SIDE_VIEW_WALL : SIDE_VIEW_FLOOR
+	if (core_hooks().storey_connector(A))
+		return SIDE_VIEW_LADDER
 	if (!ismob(A) && A.density && A.opacity)
 		return SIDE_VIEW_WALL
 	return SIDE_VIEW_STAND
@@ -77,6 +84,11 @@
 /// the camera, EAST: right), or null to draw A as the map does.
 /datum/side_view/proc/side_look(atom/A, facing)
 	return null
+
+/// How many storeys ladder or stairs A climbs from the floor it stands on: negative for a hatch that
+/// leads down, 0 when its other end is a thing of its own that is drawn already.
+/datum/side_view/proc/climb_rise(atom/A)
+	return 1
 
 /// How much of the room at storey of T is under water or another fluid, 0 to 1.
 /datum/side_view/proc/fluid_share(turf/T, storey)
@@ -243,6 +255,8 @@
 		return FALSE
 	if (!blank)
 		make_blank(M.icon, M.icon_state)
+	if (!own && (kind == SIDE_VIEW_LADDER || kind == SIDE_VIEW_STAIRS))
+		return draw_climb(L, A, kind, facing, x, y, base)
 	// An overlay forgets a direction set on its appearance; only one given to image() is kept.
 	if (!own)
 		M = new(image(M, dir = kind == SIDE_VIEW_STAND ? facing : A.dir))
@@ -272,6 +286,56 @@
 			M.pixel_y += y + slab
 	L += M
 	return TRUE
+
+/// Adds ladder or stairs A to L, from the floor at x, y to the one it leads to. Returns TRUE when it drew something.
+/datum/side_view/proc/draw_climb(list/L, atom/A, kind, facing, x, y, base)
+	var/rise = climb_rise(A)
+	if (!rise || !blank)
+		return FALSE
+	copied++
+	for (var/i in min(0, rise) to max(0, rise) - 1)
+		var/mutable_appearance/M = new
+		M.icon = climb_picture(kind, facing)
+		M.color = kind == SIDE_VIEW_STAIRS ? stairs_colour : ladder_colour
+		// Over the slab it passes through, behind whoever stands by it.
+		M.layer = base + 3
+		M.plane = FLOAT_PLANE
+		M.blend_mode = BLEND_INSET_OVERLAY
+		M.pixel_x = x
+		M.pixel_y = y + slab + i * storey_height
+		L += M
+	return TRUE
+
+/// A ladder, or stairs that climb the way facing points in the picture, one storey tall in shades of white.
+/datum/side_view/proc/climb_picture(kind, facing)
+	var/sideways = facing & (EAST|WEST)
+	var/key = kind == SIDE_VIEW_LADDER ? "ladder" : "stairs[sideways]"
+	if (climbs?[key])
+		return climbs[key]
+	var/icon/I = icon(blank)
+	I.Scale(SIDE_VIEW_TILE, storey_height)
+	I.DrawBox(null, 1, 1, SIDE_VIEW_TILE, storey_height)
+	if (kind == SIDE_VIEW_LADDER)
+		for (var/rung = 4, rung <= storey_height, rung += 6)
+			I.DrawBox("#d0d0d0", 11, rung, 22, rung + 1)
+		I.DrawBox("#ffffff", 9, 1, 10, storey_height)
+		I.DrawBox("#a0a0a0", 23, 1, 24, storey_height)
+	else
+		var/steps = 8
+		for (var/i in 1 to steps)
+			var/top = round(storey_height * i / steps)
+			var/under = round(storey_height * (i - 1) / steps)
+			if (!sideways)
+				// Seen end on: one step above the other.
+				I.DrawBox("#909090", 3, under + 1, 30, top)
+				I.DrawBox("#ffffff", 3, top - 1, 30, top)
+				continue
+			var/wide = SIDE_VIEW_TILE / steps
+			var/from = (sideways == EAST ? i - 1 : steps - i) * wide + 1
+			I.DrawBox("#808080", from, max(1, under - 5), from + wide - 1, top)
+			I.DrawBox("#ffffff", from, top - 1, from + wide - 1, top)
+	LAZYSET(climbs, key, I)
+	return I
 
 /// Squeezes or stretches tile picture M to tall pixels with its bottom left corner at x, y.
 /datum/side_view/proc/flatten(mutable_appearance/M, x, y, tall)

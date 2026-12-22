@@ -404,6 +404,12 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 	icon = 'tests/smoke/smoke_tile.dmi'
 	dir = EAST
 
+/datum/side_view/smoke
+	var/rise = 1
+
+/datum/side_view/smoke/climb_rise(atom/A)
+	return rise
+
 /datum/side_view/smoke/fluid_share(turf/T, storey)
 	return storey == -1 ? 0.5 : 0
 
@@ -1029,6 +1035,16 @@ var/global/smoke_failed = FALSE
 			side_spots += "[MA.pixel_x],[MA.pixel_y]"
 	smoke_check(side.copied == 3 && ("32,6" in side_spots) && ("32,86" in side_spots), "things stand on their storey's row, and a wall hides what is behind it: [json_encode(side_spots)]")
 	smoke_check(side_picture.len == 3 + 1 + 3 + 1, "the cut wall is shaded, flooded rooms hold water and each lane behind has a veil ([side_picture.len])")
+	steps.icon = in_hold.icon
+	var/list/side_climb = list()
+	for (var/rise in list(1, -2, 0))
+		side.rise = rise
+		var/list/climbing = side.picture()
+		side_climb += climbing.len - side_picture.len
+	side.rise = 1
+	var/list/side_ladder = side.climbs
+	smoke_check(side_climb[1] == 1 && side_climb[2] == 2 && side_climb[3] == 0 && length(side_ladder) == 1 && side.climb_picture(SIDE_VIEW_STAIRS, EAST) != side.climb_picture(SIDE_VIEW_STAIRS, WEST) && length(side_ladder) == 3, "a ladder is drawn once for each storey it climbs, and stairs by the way they face ([json_encode(side_climb)])")
+	steps.icon = null
 	var/datum/side_view_camera/smoke/side_camera = new(pilot, side)
 	smoke_check(side_camera.screen.overlays.len == side_picture.len && side_camera.screen.icon, "a side view camera puts the picture on its screen object")
 	var/side_turned = 0

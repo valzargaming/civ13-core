@@ -12,7 +12,8 @@ BYOND icons are drawn from above, so this is not a true side view:
 
 - People, machines and crates stand upright and look as they do on the map. Facings are turned to the camera, so someone walking along a hull shows in profile.
 - Floors are squashed into a thin slab and walls are stretched from floor to ceiling.
-- Something that only makes sense from above (a rug, a ladder drawn for each direction) looks wrong until the game returns a side icon for it from `side_look()`.
+- Ladders and stairs are not drawn from their icons. The core draws a ladder or a flight of steps from the floor it stands on up to the next one, through the slab between them. Stairs climb the way they face: up to the side, or step over step when they climb towards or away from the camera.
+- Something else that only makes sense from above (a rug, a chalk mark) looks wrong until the game returns a side icon for it from `side_look()`.
 
 ## Using it
 
@@ -36,8 +37,9 @@ The camera owns the view and closes itself when `usable()` says no. `move_cut(1)
 
 | Proc on `/datum/side_view` | The game answers |
 | --- | --- |
-| `kind_of(A)` | Hidden, floor, wall or standing. The default reads `density` and `opacity`. Games with floor pieces, roofs, cables or see-through effects override it |
+| `kind_of(A)` | Hidden, floor, wall, standing, ladder or stairs. The default reads `density` and `opacity`, and draws whatever `storey_connector()` names as a ladder. Games with floor pieces, roofs, cables or see-through effects override it |
 | `side_look(A, facing)` | A side icon for A, or null to use its own |
+| `climb_rise(A)` | How many storeys a ladder or stairs goes up from its floor. The default is 1; -1 for a hatch that leads down; 0 for an end whose other half is drawn already |
 | `fluid_share(T, storey)` | How full of water the room is, 0 to 1 |
 | `darkness(T, storey)` | How black the room is drawn, 0 to 255 |
 
