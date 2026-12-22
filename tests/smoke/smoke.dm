@@ -1116,6 +1116,7 @@ var/global/smoke_failed = FALSE
 	smoke_check(tl.level_of(tool) == tl.level("smoke_iron") && tl.level_of("world") == tl.lowest() && tl.scope(tool) == tl.scope("land:north"), "things map to their scope, which starts where the game says or at the lowest level")
 	smoke_check(tl.reached(tool, "smoke_stone") && tl.reached(tool, "smoke_iron") && !tl.reached(tool, "smoke_steam") && !tl.reached(tool, "nope"), "reached compares a scope's level with the one asked for")
 	smoke_check(tl.knows(tool, "knapping") && tl.knows(tool, "smelting") && !tl.knows(tool, "boilers") && !tl.knows("world", "smelting"), "a level brings its techs and those of every level below")
+	smoke_check(!tl.raise_level(tool, "smoke_stone") && tl.level_of(tool) == tl.level("smoke_iron") && !tl.raise_level(tool, "nope"), "raise_level never moves a scope back")
 	tl.unlock("world", "boilers", "books")
 	tl.unlock("world", "boilers", "trader")
 	tl.forget("world", "boilers", "books")
