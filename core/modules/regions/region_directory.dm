@@ -20,6 +20,9 @@
 // A doorman's cached answer older than this (seconds) means it lost the world.
 #define REGION_DOORMAN_FRESH_SECONDS 90
 #define REGION_MAX_REGIONS 512
+// Deciseconds between start_polling()'s polls, and how soon refresh_now() may ask again.
+#define REGION_POLL_INTERVAL 600
+#define REGION_REFRESH_FLOOR 150
 
 var/global/region_directory_type = /datum/region_directory
 var/global/datum/region_directory/region_directory_instance = null
@@ -82,6 +85,7 @@ var/global/datum/region_directory/region_directory_instance = null
 	var/generation = 0
 	// id -> the direct poll still waiting on it.
 	var/list/polls_waiting = null
+	var/polling = FALSE
 
 // ---------------------------------------------------------------------------
 // Game hooks
@@ -116,9 +120,29 @@ var/global/datum/region_directory/region_directory_instance = null
 /datum/region_directory/proc/forget_game(id, list/peer)
 	return
 
-/// One GET of a host helper on this machine as a decoded list, or null. Sleeps. The base has no HTTP client.
+/// One GET of a host helper on this machine as a decoded list, or null. Sleeps. Only loopback addresses are asked.
 /datum/region_directory/proc/local_query(address, query)
-	return null
+	if (!istext(address) || copytext(address, 1, 11) != "127.0.0.1:")
+		return null
+	var/text = core_hooks().http_get("http://[address]/?[query]")
+	if (!istext(text))
+		return null
+	var/list/reply = null
+	try
+		reply = json_decode(text)
+	catch
+		return null
+	return islist(reply) ? reply : null
+
+/// Runs after each poll of start_polling(), for the game's own refreshes. May sleep.
+/datum/region_directory/proc/polled()
+	return
+
+/// Tells a player waiting for region id how it is getting on. phase is "waking", "ready" or "failed";
+/// the caller of ready_peer() already gets the text of a failure, so the base says nothing for it.
+/datum/region_directory/proc/wake_told(client/C, id, phase, line)
+	if (phase != "failed")
+		region_travel().tell(C, line)
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -402,6 +426,8 @@ var/global/datum/region_directory/region_directory_instance = null
 
 /// Polls every peer once, reading sleeping and recently seen worlds from the doorman. Sleeps.
 /datum/region_directory/proc/poll_once()
+	if (!enabled)
+		return
 	last_poll = world.time
 	var/list/hosted = doorman_states()
 	if (doorman && (hosted ? !doorman_answering : doorman_answering))
@@ -421,6 +447,176 @@ var/global/datum/region_directory/region_directory_instance = null
 		if (!islist(entry) || entry["state"] == "awake")
 			poll_peer(id)
 
+/// Reads one peer's state afresh, before a player is sent there. The doorman is asked first: it knows
+/// whether a world on this host sleeps, where a direct poll would fail and read it as down.
+/// TRUE when the peer answers as up. Sleeps.
+/datum/region_directory/proc/refresh_peer(id)
+	var/list/peer = peers[id]
+	if (!peer)
+		return FALSE
+	var/list/entry = doorman_entry(peer)
+	if (entry && entry["state"] != "awake")
+		record_sleeping(id, entry, world.time)
+		return FALSE
+	return poll_peer(id)
+
+/// The doorman's entry for a peer it hosts, or null. Sleeps.
+/datum/region_directory/proc/doorman_entry(list/peer)
+	var/list/hosted = peer ? doorman_states() : null
+	var/list/entry = hosted ? hosted["[region_address_port(peer["address"])]"] : null
+	return islist(entry) ? entry : null
+
+/// Asks the peers again for a player's Refresh, unless they were asked moments ago. Sleeps.
+/datum/region_directory/proc/refresh_now()
+	if (!enabled || (last_poll && world.time - last_poll < REGION_REFRESH_FLOOR))
+		return FALSE
+	poll_once()
+	return TRUE
+
+/// Polls the peers once a minute for as long as this world is in a group. Call it once at start-up.
+/datum/region_directory/proc/start_polling()
+	set waitfor = FALSE
+	if (!enabled || polling)
+		return
+	polling = TRUE
+	while (enabled)
+		poll_once()
+		polled()
+		sleep(REGION_POLL_INTERVAL)
+	polling = FALSE
+
+// ---------------------------------------------------------------------------
+// Waking
+
+/// TRUE for a peer that sleeps, or is stopped but not kept down, and that the doorman can wake.
+/datum/region_directory/proc/peer_wakeable(id)
+	var/list/peer = peers[id]
+	if (!doorman || !peer)
+		return FALSE
+	return (peer["state"] in list("ASLEEP", "COLD", "WAKING")) || (peer["state"] == "STOPPED" && peer["startable"])
+
+/// TRUE for a stopped peer that no traveller may start: kept down on purpose, or without a doorman to start it.
+/datum/region_directory/proc/peer_closed(id)
+	var/list/peer = peers[id]
+	return peer && peer["state"] == "STOPPED" && !peer_wakeable(id)
+
+/// Asks the doorman to wake a peer, without waiting for it. Sleeps while the doorman is asked. A list:
+/// "result" is "up", "refused" (nothing was woken; "reason" says why), "accepted" ("eta" in seconds) or
+/// "ambiguous" (no reply: it may be waking, so wake nothing else).
+/datum/region_directory/proc/ask_wake(id)
+	var/list/peer = peers[id]
+	if (!peer)
+		return list("result" = "refused", "reason" = "That land is not known here.")
+	if (peer["state"] == "UP")
+		return list("result" = "up")
+	if (peer_closed(id))
+		return list("result" = "refused", "reason" = "[peer["name"]] is closed for now. It opens again once the land is back.")
+	if (!peer_wakeable(id))
+		return list("result" = "refused", "reason" = "[peer["name"]] is not answering right now.")
+	// start=1: a stopped world is started too. The doorman starts one already being prepared only once.
+	var/list/reply = local_query(doorman, "wake=1&port=[region_address_port(peer["address"])]&start=1")
+	if (!islist(reply))
+		core_hooks().log_core("Region group: no reply from the doorman to waking [id]; it may be waking.")
+		return list("result" = "ambiguous", "eta" = 60)
+	if (!reply["ok"])
+		core_hooks().log_core("Region group: waking [id] was refused: [reply["error"]][reply["reason"] ? " ([reply["reason"]])" : ""].")
+		switch (reply["error"])
+			if ("low memory")
+				return list("result" = "refused", "reason" = "[peer["name"]] cannot be reached while its host is short of memory. Try again later.")
+			if ("kept down")
+				peer["startable"] = FALSE
+				return list("result" = "refused", "reason" = "[peer["name"]] is closed for now. It opens again once the land is back.")
+			if ("not startable")
+				if (peer["state"] == "STOPPED")
+					peer["startable"] = FALSE
+		return list("result" = "refused", "reason" = "[peer["name"]] cannot be woken right now. Ask an admin.")
+	if (reply["preparing"] && peer["state"] == "STOPPED")
+		core_hooks().log_core("Region group: [id] was not running; the host is preparing it for a traveller.")
+	peer["state"] = "WAKING"
+	peer["preparing"] = reply["preparing"] ? TRUE : FALSE
+	return list("result" = "accepted", "eta" = isnum(reply["eta"]) ? clamp(reply["eta"], 0, peer["preparing"] ? 1800 : 900) : 60, "preparing" = peer["preparing"])
+
+/// The state of a peer being woken or prepared, in words.
+/datum/region_directory/proc/wait_state(id)
+	var/list/peer = peers[id]
+	if (!peer)
+		return "not answering"
+	if (peer["preparing"])
+		var/phase = peer["phase"]
+		if (istext(phase))
+			if (findtext(phase, "waiting"))
+				return "waiting its turn to be built"
+			if (findtext(phase, "compil") || findtext(phase, "checking out") || findtext(phase, "install"))
+				return "being built"
+			if (findtext(phase, "start") || findtext(phase, "save"))
+				return "starting up"
+		return "being prepared"
+	if (peer["state"] == "COLD" || peer["cold"])
+		return "waking from a deep sleep"
+	return "waking up"
+
+/// Asks a waking peer every two seconds until it answers (TRUE), or until deadline (world.time), its start
+/// ends without it, or still_wanted (optional) returns FALSE. C hears how it is getting on about once a
+/// minute, with the time left of eta seconds from now. Sleeps.
+/datum/region_directory/proc/await_peer(id, deadline, client/C = null, eta = 0, datum/callback/still_wanted = null)
+	var/started = world.time
+	var/asks = 0
+	var/said = null
+	var/said_at = world.time
+	while (world.time < deadline)
+		sleep(20)
+		if (still_wanted && !still_wanted.Invoke())
+			return FALSE
+		if (poll_peer(id))
+			return TRUE
+		// Every half minute the doorman is asked too: a start that failed reads as stopped again, so nobody waits out the deadline.
+		if (++asks % 15)
+			continue
+		var/list/entry = doorman_entry(peers[id])
+		if (entry && entry["state"] == "stopped")
+			record_sleeping(id, entry, world.time)
+			return FALSE
+		if (!C)
+			continue
+		var/left = round(eta - (world.time - started) / 10)
+		var/line = "[region_name(id)]: [wait_state(id)]. [left > 90 ? "About [round(left / 60, 1)] minutes left." : left > 0 ? "Less than two minutes left." : "Taking longer than expected; still waiting."]"
+		if (line != said || world.time - said_at >= 600)
+			said = line
+			said_at = world.time
+			wake_told(C, id, "waking", line)
+	return FALSE
+
+/// Makes sure region id answers, waking it through the doorman when it can. Returns null once it is up,
+/// or why it is not. C hears how long it takes. Sleeps, for minutes when a stopped world is started.
+/datum/region_directory/proc/ready_peer(id, client/C = null, datum/callback/still_wanted = null)
+	var/list/peer = peers[id]
+	if (!peer)
+		return "That land is not known here."
+	if (peer["state"] == "UP")
+		return null
+	// The state here may be an old poll that failed: ask again first.
+	if (!peer_wakeable(id) && refresh_peer(id))
+		return null
+	var/list/asked = ask_wake(id)
+	switch (asked["result"])
+		if ("up")
+			return null
+		if ("refused")
+			. = asked["reason"]
+		if ("ambiguous")
+			. = "Nobody answers the call to [peer["name"]] right now. Try again in a while."
+	if (!.)
+		var/eta = asked["eta"]
+		if (C)
+			wake_told(C, id, "waking", "[peer["name"]] is [wait_state(id)].[eta >= 60 ? " It may take up to [round(eta / 60) + 1] minutes." : ""]")
+		if (await_peer(id, world.time + (eta + 60) * 10, C, eta, still_wanted))
+			if (C)
+				wake_told(C, id, "ready", "[peer["name"]] is ready.")
+			return null
+		. = peer["state"] == "STOPPED" ? "[peer["name"]] could not be made ready. Ask an admin." : "[peer["name"]] did not answer in time. Try again in a while."
+	if (C)
+		wake_told(C, id, "failed", .)
+
 // One world.Export to a peer, run apart so the caller can stop waiting.
 /datum/region_peer_poll
 	var/answer = null
@@ -439,3 +635,5 @@ var/global/datum/region_directory/region_directory_instance = null
 #undef REGION_POLL_TIMEOUT
 #undef REGION_DOORMAN_FRESH_SECONDS
 #undef REGION_MAX_REGIONS
+#undef REGION_POLL_INTERVAL
+#undef REGION_REFRESH_FLOOR

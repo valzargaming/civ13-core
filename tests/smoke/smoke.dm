@@ -44,7 +44,35 @@
 /datum/unloaded_store/smoke/has(id)
 	return id == kept_id
 
+/datum/core_hooks/smoke_regions
+	var/list/alerts = list()
+	var/saving = FALSE
+	var/list/gets = list()
+	var/get_answer = null
+
+/datum/core_hooks/smoke_regions/alert_staff(message)
+	alerts += message
+
+/datum/core_hooks/smoke_regions/save_in_progress()
+	return saving
+
+/datum/core_hooks/smoke_regions/http_get(url, list/headers)
+	gets += url
+	return get_answer
+
+/datum/region_directory/smoke
+	var/wakes = FALSE // the next poll finds the peer up
+	var/list/told = list()
+
+/datum/region_directory/smoke/poll_peer(id)
+	return wakes && record(id, list("group" = group, "region" = id), world.time)
+
+/datum/region_directory/smoke/wake_told(client/C, id, phase, line)
+	told += phase
+
 /datum/transfer_agent/smoke
+	var/save_during = FALSE // a save starts while the agent answers
+	var/verdict = "ELSEWHERE"
 	var/list/paths = null
 	var/list/replayed = null
 	var/load_answer = null
@@ -63,6 +91,11 @@
 
 /datum/transfer_agent/smoke/send(path, payload)
 	LAZYADD(paths, path)
+	if (save_during && istype(core_hooks(), /datum/core_hooks/smoke_regions))
+		var/datum/core_hooks/smoke_regions/hooks = core_hooks()
+		hooks.saving = TRUE
+		spawn(5)
+			hooks.saving = FALSE
 	switch (path)
 		if ("/load")
 			return load_answer
@@ -79,7 +112,7 @@
 			next_effect++
 			return json_encode(list("ok" = TRUE, "result" = list("effect_id" = "e[next_effect]", "payloads" = list(json_encode(list("owner" = "arriver", "name" = "Ada"))))))
 		if ("/account")
-			return json_encode(list("ok" = TRUE, "result" = list("verdict" = "ELSEWHERE", "home" = "south")))
+			return json_encode(list("ok" = TRUE, "result" = list("verdict" = verdict, "home" = "south")))
 		if ("/save")
 			var/list/body = json_decode(payload)
 			return json_encode(list("ok" = TRUE, "result" = list("ledger_seq" = body["ledger_seq"] + length(body["effects"]))))
@@ -847,7 +880,7 @@ var/global/smoke_failed = FALSE
 	lazy_ref_report_instance = null
 
 	// Region directory.
-	var/datum/region_directory/D = new
+	var/datum/region_directory/smoke/D = new
 	smoke_check(region_id_valid("north-1") && !region_id_valid("North") && region_address_valid("example.org:1714") && !region_address_valid("http://x:1") && region_address_port("10.0.0.2:4000") == 4000, "region ids and addresses validate")
 	var/list/settings = list("group" = "earth", "region" = "north", "doorman" = "127.0.0.1:9000", "regions" = list(
 		list("id" = "north", "name" = "North", "kind" = "SURFACE", "address" = "play.example.org:2000"),
@@ -868,6 +901,34 @@ var/global/smoke_failed = FALSE
 	region_directory_instance = D
 	var/list/topic = json_decode(region_directory_topic(list("peers" = 1)))
 	smoke_check(topic["group"] == "earth" && topic["region"] == "north" && topic["peers"]["moon"] == "COLD", "the topic answer describes this world and its peers")
+	smoke_check(bad.peers.len == 0 && isnull(bad.poll_once()) && !bad.refresh_now(), "a world outside a group has no peers to ask")
+
+	// Holds and sleeping peers. The hooks answer for the doorman.
+	var/datum/core_hooks/old_hooks = core_hooks()
+	var/datum/core_hooks/smoke_regions/region_hooks = new
+	core_hooks_instance = region_hooks
+	D.record("isle", list("group" = "earth", "region" = "isle", "transfers_held" = 1), 12)
+	D.record("isle", list("group" = "earth", "region" = "isle", "transfers_held" = 1), 13)
+	smoke_check(D.peer_transfers_held("isle") && region_hooks.alerts.len == 1, "a peer whose transfer agent is on hold is known and staff hear it once")
+	smoke_check(D.peer_wakeable("moon") && !D.peer_closed("moon") && !D.peer_wakeable("south"), "a sleeping peer can be woken")
+	region_hooks.get_answer = json_encode(list("ok" = TRUE, "eta" = 90))
+	var/list/woken = D.ask_wake("moon")
+	smoke_check(woken["result"] == "accepted" && woken["eta"] == 90 && D.peers["moon"]["state"] == "WAKING" && region_hooks.gets[1] == "http://127.0.0.1:9000/?wake=1&port=3000&start=1", "a sleeping peer is woken through the doorman")
+	D.record_sleeping("moon", list("state" = "stopped", "startable" = TRUE), 14)
+	region_hooks.get_answer = json_encode(list("ok" = FALSE, "error" = "kept down"))
+	smoke_check(D.peer_wakeable("moon") && D.ask_wake("moon")["result"] == "refused" && D.peer_closed("moon"), "a peer kept down on purpose is refused and reads as closed")
+	region_hooks.get_answer = json_encode(list("instances" = list(list("port" = 2005, "state" = "asleep"))))
+	smoke_check(!D.refresh_peer("south") && D.peers["south"]["state"] == "ASLEEP", "a refresh reads a sleeping peer from the doorman without waking it")
+	region_hooks.get_answer = json_encode(list("ok" = FALSE, "error" = "low memory"))
+	smoke_check(findtext(D.ready_peer("south"), "short of memory") && D.peers["south"]["state"] == "ASLEEP", "a traveller hears why a sleeping peer can't be woken")
+	region_hooks.get_answer = json_encode(list("ok" = TRUE, "eta" = 1))
+	D.wakes = TRUE
+	smoke_check(isnull(D.ready_peer("south")) && D.peers["south"]["state"] == "UP", "a sleeping peer is woken and answers before anyone is sent there")
+	D.wakes = FALSE
+	region_hooks.gets.Cut()
+	smoke_check(isnull(D.local_query("play.example.org:2005", "x=1")) && !region_hooks.gets.len, "only helpers on this machine are asked")
+	core_hooks_instance = old_hooks
+	D.record("south", list("group" = "earth", "region" = "south"), 15)
 
 	// Transfer agent client.
 	var/token = "0123456789abcdef0123456789abcdef"
@@ -886,11 +947,28 @@ var/global/smoke_failed = FALSE
 	var/list/cap = T.capture("g2")
 	smoke_check(transfer_capture_valid(cap) && cap["ledger_seq"] == 5 && cap["effects"].len == 3, "a capture lists the effects applied since the ledger position")
 	smoke_check(T.report_save(cap) && T.ledger_base == 8 && !length(T.applied), "a confirmed save advances the ledger and clears applied effects")
+	core_hooks_instance = region_hooks
+	region_hooks.alerts.Cut()
+	T.save_during = TRUE
+	smoke_check(isnull(T.begin_effect("/move", list("who" = "a"))) && !length(T.applied), "an effect a save overtakes is not applied")
+	while (region_hooks.saving)
+		sleep(1)
+	var/list/fast = T.begin_effect("/move", list("who" = "a", "fast" = 1))
+	smoke_check(fast && !region_hooks.saving && (fast["effect_id"] in T.applied), "an effect the agent confirmed at once waits for the save and is applied after it")
+	T.save_during = FALSE
+	T.applied = null
+	smoke_check(isnull(T.begin_effect("/move", list("peer" = "isle"))), "nothing is sent to a region whose agent is on hold")
 	var/datum/transfer_agent/smoke/refused = new
 	refused.configure(list("port" = 5001), token)
 	refused.load_answer = json_encode(list("ok" = FALSE, "held" = TRUE, "error" = "ledger mismatch"))
 	refused.loaded(null, "g9")
 	smoke_check(refused.held() && !refused.ready() && refused.hold_reason == "ledger mismatch" && refused.capture("g10")["generation"] == "g9", "a refused reconciliation puts transfers on hold and saves repeat the loaded capture")
+	refused.request("/account", null)
+	refused.request("/load", null)
+	smoke_check(region_hooks.alerts.len == 1, "staff hear of a hold once, not at every refused request")
+	transfer_agent_instance = refused
+	smoke_check(D.describe()["transfers_held"] == 1, "peers are told that nothing can arrive here")
+	core_hooks_instance = old_hooks
 	var/datum/transfer_agent/smoke/off = new
 	off.loaded(saved_capture, "g1")
 	smoke_check(off.capture("g2")["ledger_seq"] == 4 && !off.paths, "a world without its agent carries the loaded capture and sends nothing")
