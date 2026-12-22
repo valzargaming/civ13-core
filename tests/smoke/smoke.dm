@@ -363,8 +363,8 @@ var/global/list/smoke_timer_hits = null
 /datum/player_help/smoke/answered(asker, question, answer, answer_format, followed_up)
 	LAZYADD(answers, list(list(asker, question, answer, answer_format, followed_up)))
 
-/datum/player_help/smoke/refused(asker, notice, question)
-	LAZYADD(refusals, list(list(asker, notice, question)))
+/datum/player_help/smoke/refused(asker, notice, question, reason)
+	LAZYADD(refusals, list(list(asker, notice, question, reason)))
 
 /datum/discord_link/smoke
 	var/last_body = null
@@ -1584,12 +1584,14 @@ var/global/smoke_failed = FALSE
 	// Ask for Help.
 	var/datum/player_help/smoke/help = new
 	smoke_check(help.configure("help_spool") && help.root == "help_spool/", "Ask for Help turns on with a spool folder")
-	smoke_check(findtext(help.ask("alice", "Alice", "How do I eat?"), "unavailable"), "without a beating bridge, questions are refused")
+	smoke_check(!help.heartbeat_fresh() && help.ask("alice", "Alice", "How do I eat?") == "The helper is unavailable right now. Try again later.", "without a beating bridge, questions are refused")
+	help.elsewhere = "read the smoke guide"
+	smoke_check(findtext(help.ask("alice", "Alice", "How do I eat?"), "Try again later, or read the smoke guide."), "a refusal names where else to look")
 	text2file(json_encode(list("enabled" = TRUE, "sequence" = "1", "conversation_protocol" = 1)), "help_spool/health.json")
 	smoke_check(!help.available(), "a first heartbeat alone does not prove the bridge is alive")
 	fdel("help_spool/health.json")
 	text2file(json_encode(list("enabled" = TRUE, "sequence" = "2", "conversation_protocol" = 1)), "help_spool/health.json")
-	smoke_check(help.available() && isnull(help.account_key("Guest-123")) && length(help.account_key("Alice")) == 32, "a changing heartbeat means the bridge is up; guests have no account")
+	smoke_check(help.available() && help.heartbeat_fresh() && isnull(help.account_key("Guest-123")) && length(help.account_key("Alice")) == 32, "a changing heartbeat means the bridge is up; guests have no account")
 	smoke_check(findtext(help.ask("guest", "Guest-123", "hi"), "Sign in") && findtext(help.ask("alice", "Alice", " "), "1 through 500"), "guests and empty questions are refused")
 	smoke_check(is_guest_account("Guest-W12") && !is_guest_account("Guestbook"), "an account whose name starts with guest is not a guest")
 	text2file("left over", "help_spool/1.request.json")
@@ -1605,7 +1607,7 @@ var/global/smoke_failed = FALSE
 	smoke_check(help.ask("bob", "Bob", "Where am I?") == TRUE, "another account can ask")
 	help.pending["1"]["deadline"] = world.time - 1
 	help.poll()
-	smoke_check(help.refusals && help.refusals[help.refusals.len][1] == "bob" && findtext(help.refusals[help.refusals.len][2], "too long"), "a question with no answer in time is refused")
+	smoke_check(help.refusals && help.refusals[help.refusals.len][1] == "bob" && findtext(help.refusals[help.refusals.len][2], "too long") && help.refusals[help.refusals.len][4] == "timeout", "a question with no answer in time is refused")
 	smoke_check(help.ask("carol", "Carol", "First?") == TRUE, "a third account can ask")
 	sent = json_decode(file2text("help_spool/1.request.json"))
 	smoke_check(islist(sent["conversation"]) && !length(sent["conversation"]["turns"]), "a first question asks the bridge to start a conversation")
@@ -1618,7 +1620,7 @@ var/global/smoke_failed = FALSE
 	smoke_check(length(sent["conversation"]["turns"]) == 3 && sent["conversation"]["turns"][3]["question"] == "q5", "only the newest exchanges the bridge accepts are sent")
 	text2file(json_encode(list("id" = sent["id"], "status" = "ok", "answer" = "No idea what you mean.")), "help_spool/1.response.json")
 	help.poll()
-	smoke_check(help.answers.len == 1 && help.dropped && help.dropped[1] == "dora" && findtext(help.refusals[help.refusals.len][2], "earlier conversation"), "an answer that ignored the conversation is dropped and the question given back")
+	smoke_check(help.answers.len == 1 && help.dropped && help.dropped[1] == "dora" && findtext(help.refusals[help.refusals.len][2], "earlier conversation") && help.refusals[help.refusals.len][4] == "conversation_dropped", "an answer that ignored the conversation is dropped and the question given back")
 	help.pending["1"] = list("account" = "x", "deadline" = world.time - 1)
 	help.pending["2"] = list("id" = "y", "external" = TRUE, "deadline" = world.time - 1)
 	help.poll()
