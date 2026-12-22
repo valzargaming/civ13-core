@@ -130,11 +130,12 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 		if (!page)
 			page = P[1]
 	var/datum/mfd/D = new
-	D.viewer = M
-	D.source = source
+	SET_WEAK_ON(D, viewer, M)
+	SET_WEAK_ON(D, source, source)
 	D.slot = slot
 	D.page = page
-	LAZYSET(open, "\ref[M]#[slot]", D)
+	D.open_key = "\ref[M]#[slot]"
+	LAZYSET(open, D.open_key, D)
 	var/list/data = list("REF" = "\ref[D]", "FIRST" = D.reading())
 	// Names are players' words: no "<" may close the page's script block.
 	var/json = replacetext(json_encode(data), "<", "\\u003c")
@@ -154,8 +155,11 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 // One display
 
 /datum/mfd
-	var/mob/viewer = null
-	var/atom/source = null
+	// A display is never saved. Both let go of a viewer or source that is destroyed.
+	var/tmp/mob/viewer = null
+	var/tmp/atom/source = null
+	// Its entry in the frame's open list, kept because the viewer may be gone before it closes.
+	var/tmp/open_key = null
 	var/slot = 1
 	var/page = null
 	// Settings a page keeps while the display is open, such as a range: key -> value.
@@ -170,11 +174,10 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 		deltimer(timer)
 		timer = null
 	var/datum/mfd_frame/F = mfd_frame()
-	var/key = "\ref[viewer]#[slot]"
-	if (viewer && F.open && F.open[key] == src)
-		LAZYREMOVE(F.open, key)
-	viewer = null
-	source = null
+	if (open_key && F.open && F.open[open_key] == src)
+		LAZYREMOVE(F.open, open_key)
+	SET_WEAK(viewer, null)
+	SET_WEAK(source, null)
 	settings = null
 	return ..()
 
