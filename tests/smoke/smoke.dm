@@ -239,6 +239,18 @@ var/global/list/smoke_timer_hits = null
 		agent_fail("bad_args", "say is required")
 	return req["say"]
 
+/datum/agent_action/smoke_throw
+	name = "smoke_throw"
+
+/datum/agent_action/smoke_throw/perform(datum/agent_api/api, datum/agent_identity/A, list/req)
+	throw "not an exception"
+
+/datum/agent_action/smoke_label
+	name = "smoke_label"
+
+/datum/agent_action/smoke_label/perform(datum/agent_api/api, datum/agent_identity/A, list/req)
+	return "[api.agent_label(A)] [req["_request_id"]]"
+
 /proc/smoke_agent(datum/agent_api/api, agent, token, action, list/args, addr = "127.0.0.1:5000")
 	var/list/input = list("agent" = agent, "token" = token, "action" = action, "request_id" = "r1")
 	if (args)
@@ -248,6 +260,10 @@ var/global/list/smoke_timer_hits = null
 /datum/player_help/smoke
 	var/list/answers = null
 	var/list/refusals = null
+	var/list/dropped = null
+
+/datum/player_help/smoke/conversation_dropped(asker)
+	LAZYADD(dropped, asker)
 
 /datum/player_help/smoke/context_for(asker)
 	return list("where" = "smoke room")
@@ -263,6 +279,8 @@ var/global/list/smoke_timer_hits = null
 
 /datum/discord_link/smoke/post(body)
 	last_body = body
+	if (findtext(body, "\"dave\""))
+		throw "no HTTP library"
 	var/list/asked = json_decode(body)
 	if (asked["code"] == "ABCDEFGH")
 		return json_encode(list("ok" = TRUE, "message" = "Linked."))
@@ -331,6 +349,8 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 	return data
 
 /datum/discord_bridge/smoke/deliver(query)
+	if (findtext(query, "method=broken"))
+		throw "no HTTP library"
 	LAZYADD(delivered, query)
 	return TRUE
 
@@ -935,6 +955,13 @@ var/global/smoke_failed = FALSE
 	var/list/slow_job = smoke_agent(api, "bot", good, "call_proc", list("proc" = "smoke_slow", "arguments" = list(21)))
 	var/slow_id = slow_job["result"]["job"]
 	smoke_check(slow_job["ok"] && !slow_job["result"]["done"] && slow_id && smoke_agent(api, "viewer", viewer, "job", list("job" = slow_id))["error"] == "not_found", "a sleeping call answers with a job id only its agent can follow")
+	smoke_check(smoke_agent(api, "bot", good, "smoke_throw")["error"] == "runtime_error" && isnull(api.current_agent), "an action that throws plain text still gets an answer")
+	var/list/labelled = json_decode(api.handle(list("agent" = "bot", "token" = good, "action" = "smoke_label", "request_id" = "r7", "args" = json_encode(list("_request_id" = "forged")), "actor" = "Val's phone<b>"), "127.0.0.1:5000"))
+	smoke_check(labelled["result"] == "bot (Val's phoneb) r7" && isnull(api.current_actor), "log lines name the person behind a request, cleaned, and arguments cannot forge the request id")
+	smoke_check(smoke_agent(api, "bot", good, "get_vars", list("target" = "global:agent_api_type"))["error"] == "bad_target" && smoke_agent(api, "bot", good, "get_vars", list("target" = "global:core_hooks_instance"))["ok"] && smoke_agent(api, "bot", good, "set_var", list("target" = "global", "name" = "agent_api_instance", "value" = null))["error"] == "locked_var", "global:<var> names the object a global holds, and the API itself cannot be replaced")
+	var/datum/discord_link/keyed = new
+	keyed.key = "secret-key"
+	smoke_check(!findtext(json_encode(smoke_agent(api, "bot", good, "get_vars", list("target" = REF(keyed)))), "secret-key"), "the core's own service keys are never readable")
 	for (var/attempt in 1 to 5)
 		smoke_agent(api, "bot", "wrongwrongwrongwrongwrongwrong00", "status", null, "10.0.0.9:1")
 	smoke_check(smoke_agent(api, "bot", good, "status", null, "10.0.0.9:1")["error"] == "locked_out" && smoke_agent(api, "bot", good, "status")["ok"], "five failed logins lock that address out and no other")
@@ -1143,6 +1170,7 @@ var/global/smoke_failed = FALSE
 	md_html = md.render("# Title\n- one\n2. two\n```\n<b>x</b>\n```")
 	smoke_check(findtext(md_html, "<h1>Title</h1>") && findtext(md_html, "&bull; one") && findtext(md_html, "2. two") && findtext(md_html, "<pre>&lt;b&gt;x&lt;/b&gt;\n</pre>"), "Markdown makes headings, list lines and escaped code blocks")
 	smoke_check(md.render("\[wiki](https://example.org/a)") == "<p><a href=\"https://example.org/a\">wiki</a></p>" && !findtext(md.render("\[x](javascript:alert(1))"), "<a"), "Markdown makes web links and leaves other schemes as text")
+	smoke_check(md.render("**caf\u00e9** \u2014 \u65e5") == "<p><b>caf\u00e9</b> \u2014 \u65e5</p>", "Markdown keeps accented letters and other scripts whole")
 	md.link_prefixes = list("https://civ13.github.io/")
 	smoke_check(!findtext(md.render("\[wiki](https://example.org/a)"), "<a") && findtext(md.render("\[wiki](https://civ13.github.io/wiki)"), "<a href"), "link prefixes keep links to the game's own sites")
 	md.max_length = 10
@@ -1157,7 +1185,10 @@ var/global/smoke_failed = FALSE
 	fdel("help_spool/health.json")
 	text2file(json_encode(list("enabled" = TRUE, "sequence" = "2", "conversation_protocol" = 1)), "help_spool/health.json")
 	smoke_check(help.available() && isnull(help.account_key("Guest-123")) && length(help.account_key("Alice")) == 32, "a changing heartbeat means the bridge is up; guests have no account")
-	smoke_check(findtext(help.ask("guest", "Guest-123", "hi"), "Sign in") && findtext(help.ask("alice", "Alice", ""), "1 through 500"), "guests and empty questions are refused")
+	smoke_check(findtext(help.ask("guest", "Guest-123", "hi"), "Sign in") && findtext(help.ask("alice", "Alice", " "), "1 through 500"), "guests and empty questions are refused")
+	smoke_check(is_guest_account("Guest-W12") && !is_guest_account("Guestbook"), "an account whose name starts with guest is not a guest")
+	text2file("left over", "help_spool/1.request.json")
+	text2file("left over", "help_spool/1.ready")
 	smoke_check(help.ask("alice", "Alice", "How do I eat?", list(list("question" = "hi", "answer" = "hello"))) == TRUE && fexists("help_spool/1.ready"), "a question is written to a free slot")
 	var/list/sent = json_decode(file2text("help_spool/1.request.json"))
 	smoke_check(sent["account"] == help.account_key("Alice") && sent["game_context"]["where"] == "smoke room" && sent["conversation"]["turns"].len == 1 && !findtext(file2text("help_spool/1.request.json"), "alice"), "the request carries a hashed account, the game's context and the conversation")
@@ -1170,6 +1201,25 @@ var/global/smoke_failed = FALSE
 	help.pending["1"]["deadline"] = world.time - 1
 	help.poll()
 	smoke_check(help.refusals && help.refusals[help.refusals.len][1] == "bob" && findtext(help.refusals[help.refusals.len][2], "too long"), "a question with no answer in time is refused")
+	smoke_check(help.ask("carol", "Carol", "First?") == TRUE, "a third account can ask")
+	sent = json_decode(file2text("help_spool/1.request.json"))
+	smoke_check(islist(sent["conversation"]) && !length(sent["conversation"]["turns"]), "a first question asks the bridge to start a conversation")
+	help.clear_slot(1)
+	var/list/long_talk = list()
+	for (var/i in 1 to 5)
+		long_talk += list(list("question" = "q[i]", "answer" = "a[i]"))
+	smoke_check(help.ask("dora", "Dora", "And then?", long_talk) == TRUE, "a follow-up can be sent")
+	sent = json_decode(file2text("help_spool/1.request.json"))
+	smoke_check(length(sent["conversation"]["turns"]) == 3 && sent["conversation"]["turns"][3]["question"] == "q5", "only the newest exchanges the bridge accepts are sent")
+	text2file(json_encode(list("id" = sent["id"], "status" = "ok", "answer" = "No idea what you mean.")), "help_spool/1.response.json")
+	help.poll()
+	smoke_check(help.answers.len == 1 && help.dropped && help.dropped[1] == "dora" && findtext(help.refusals[help.refusals.len][2], "earlier conversation"), "an answer that ignored the conversation is dropped and the question given back")
+	help.pending["1"] = list("account" = "x", "deadline" = world.time - 1)
+	help.pending["2"] = list("id" = "y", "external" = TRUE, "deadline" = world.time - 1)
+	help.poll()
+	smoke_check(!help.pending["1"] && help.pending["2"], "a slot reserved but never sent is freed, and one another object reads is left to it")
+	help.clear_slot(2)
+	smoke_check(help.request_size(list("q" = "\u4e2d")) == length("{\"q\":\"\"}") + 6, "request sizes count escaped characters as the bridge does")
 
 	// Discord links.
 	var/datum/discord_link/smoke/dl = new
@@ -1178,6 +1228,7 @@ var/global/smoke_failed = FALSE
 	smoke_check(!dl.verify("Guest-1", "ABCDEFGH")["ok"] && !dl.verify("carol", "nope")["ok"] && isnull(dl.last_body), "guests and malformed codes never reach the bot")
 	var/list/linked = dl.verify("Carol", "abcd efgh")
 	smoke_check(linked["ok"] && linked["message"] == "Linked." && json_decode(dl.last_body)["ckey"] == "carol", "a good code is checked with the bot for the signed-in account")
+	smoke_check(!dl.verify("dave", "ABCDEFGH")["ok"] && !("dave" in dl.busy), "a failing HTTP client reads as no answer and does not leave the account stuck")
 	smoke_check(!dl.verify("carol", "ABCDEFGJ")["ok"] && findtext(dl.verify("carol", "ABCDEFGJ")["message"], "Wait"), "an account waits between codes")
 	dl.set_links(list("Carol" = "123456789"))
 	smoke_check(dl.linked_id("carol") == "123456789" && findtext(dl.verify("carol", "ABCDEFGH")["message"], "already linked") && !dl.parse_answer("garbage")["ok"], "the link list answers who is linked, and a bad reply never reads as success")
@@ -1192,6 +1243,10 @@ var/global/smoke_failed = FALSE
 	smoke_check(br.sent == 1 && sent_params["key"] == "k&y" && sent_params["method"] == "oocmessage", "a request carries the key and method")
 	var/list/sent_data = json_decode(sent_params["data"] || "{}")
 	smoke_check(sent_data["message"] == "a & b" && sent_data["region"] == "smoke", "a request carries its data and the game's context")
+	br.send("broken", list())
+	br.send("oocmessage", list("ckey" = "bob", "message" = "after"))
+	sleep(1)
+	smoke_check(!br.running && br.failed == 1 && br.sent == 2, "a request that breaks the HTTP client is lost without holding up the ones behind it")
 	br.record_dir = "bridge_records/"
 	br.on_record("smoke", br, TYPE_PROC_REF(/datum/discord_bridge/smoke, took_record), 3)
 	text2file("Mod:::alice:::resolved\nbroken line\nAdmin:::bob:::closed:::extra[ascii2text(13)]\n", "bridge_records/discord2smoke.txt")
@@ -1225,6 +1280,14 @@ var/global/smoke_failed = FALSE
 	smoke_check(vc.key_from_topic("civ13_voice=[voice_key]") == voice_key && isnull(vc.key_from_topic("civ13_voice=short")) && isnull(vc.key_from_topic("civ13_voice=[voice_key]!!")), "only well-formed voice keys are taken from a join link")
 	smoke_check(vc.volume_at(1) == 100 && vc.volume_at(4) == 75 && vc.volume_at(10) == 30 && vc.volume_at(11) == 0, "voices get quieter with distance and stop at the range")
 	smoke_check(vc.take_ids(json_encode(list("ids" = list("alice" = "123456789012345678", "Bad Key" = "1", "bob" = "x")))) && vc.ids.len == 1 && !vc.take_ids("nope") && vc.ids.len == 1, "the bot's ids are taken only when valid")
+	var/datum/smoke_reader/voiced = new
+	vc.attach(voiced, voice_key)
+	vc.attach(voiced, "[voice_key]new")
+	smoke_check(vc.key_of(voiced) == "[voice_key]new" && vc.clients_by_key.len == 1 && !vc.eligible(null), "a client that joins again with a new voice key keeps the new one")
+	vc.detach(voiced)
+	smoke_check(!vc.clients_by_key && !vc.keys_by_client && !vc.poll_ids, "leaving voice forgets the client")
+	deltimer(vc.roster_timer)
+	vc.roster_timer = null
 	smoke_check(vc.handle_topic(list("civ13_voice_state" = "zz")) == "" && findtext(vc.handle_topic(list("civ13_voice_state" = vc.poll_id(voice_key))), "\"ready\":-1"), "a malformed poll gets nothing and an unknown key is told it is not attached")
 	vc.roster_tick()
 	sleep(1)
@@ -1251,6 +1314,7 @@ var/global/smoke_failed = FALSE
 	var/datum/chat_translator/smoke/tr = new
 	var/datum/smoke_reader/reader = new
 	smoke_check(chat_translate_mark("hi", TRUE) == "<span class='chat-tr'>hi</span>" && findtext(chat_translate_mark("hi", FALSE), "chat-notr"), "player words are marked for translation unless the reader did not understand them")
+	smoke_check(chat_translate_mark("hi", TRUE, "ooc_a", TRUE) == "<span class='message chat-tr' data-chat-translate-sender='ooc_a'>hi</span>" && isnull(tr.parse_reply("{\"error\":\"failed\"}", "en", "hola")), "out-of-character words keep their style, and an error answer is not a translation")
 	tr.handle_topic(reader, list("chat_translate" = "1", "lang" = "en", "text" = "hola amigos"))
 	smoke_check(!tr.enabled() && tr.answers.len == 1 && tr.answers[1][3] == "" && !tr.posts, "a world without a translator answers every request with no translation")
 	smoke_check(tr.configure("http://127.0.0.1:5000/") && tr.url == "http://127.0.0.1:5000", "a translator service URL turns translation on")
