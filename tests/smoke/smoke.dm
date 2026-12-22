@@ -108,6 +108,10 @@
 	SIGNAL_HANDLER
 	saw_delete = TRUE
 
+/datum/smoke_ear/proc/on_ring_badly(datum/source)
+	SIGNAL_HANDLER
+	CRASH("smoke bad handler")
+
 /datum/component/smoke_heat
 	var/heat = 0
 
@@ -613,6 +617,13 @@ var/global/smoke_failed = FALSE
 	ear2.RegisterSignal(bell, "smoke_ring", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
 	ear2.RegisterSignal(bell, "smoke_ring", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
 	smoke_check(SEND_SIGNAL(bell, "smoke_ring", 3) == 2 && ear1.heard == 3 && ear2.heard == 3, "every listener's handler runs once with the signal's arguments")
+	var/datum/smoke_ear/bad_ear = new
+	bad_ear.RegisterSignal(bell, "smoke_crack", TYPE_PROC_REF(/datum/smoke_ear, on_ring_badly))
+	smoke_check(SEND_SIGNAL(bell, "smoke_crack") == 0, "a handler that fails doesn't stop the sender")
+	ear2.RegisterSignal(bell, "smoke_crack", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	smoke_check(SEND_SIGNAL(bell, "smoke_crack", 0) == 2, "a handler that fails doesn't stop the other handlers")
+	qdel(bad_ear)
+	ear2.UnregisterSignal(bell, "smoke_crack")
 	ear1.UnregisterSignal(bell, "smoke_ring")
 	SEND_SIGNAL(bell, "smoke_ring", 3)
 	smoke_check(ear1.heard == 3 && ear2.heard == 6 && !ear1.is_registered(bell, "smoke_ring"), "an unregistered listener hears nothing more")

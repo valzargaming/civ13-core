@@ -87,6 +87,14 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/log_core(message)
 	world.log << message
 
+/// An error the core caught, so one failing timer, signal handler or subsystem doesn't stop the rest; where
+/// says which. A game with its own error handler passes E on to it: world.Error(E).
+/datum/core_hooks/proc/caught_error(exception/E, where)
+	if (istype(E))
+		log_core("[where] failed: [E.name] ([E.file]:[E.line])[E.desc ? "\n[E.desc]" : ""]")
+	else
+		log_core("[where] failed: [E]")
+
 /// Finishes qdel(): the base drops the datum from the map so BYOND can free it.
 /datum/core_hooks/proc/qdel_finish(datum/D)
 	if (istype(D, /atom/movable))

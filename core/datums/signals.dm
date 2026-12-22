@@ -5,7 +5,8 @@
 //   UnregisterSignal(target, COMSIG_X)
 //
 // A listener has one handler per target and signal. Results from all handlers are OR'd, so a
-// handler can return flags that change what the sender does. Handlers never sleep. Both sides
+// handler can return flags that change what the sender does. Handlers never sleep. One that fails is
+// logged, and the sender and the other handlers go on. Both sides
 // forget each other when either is destroyed (qdel()).
 
 /datum
@@ -76,17 +77,19 @@
 /// Calls every handler of sigtype with arguments (src first). Use SEND_SIGNAL, which skips this when nobody listens.
 /datum/proc/_send_signal(sigtype, list/arguments)
 	var/current = _signal_listeners[sigtype]
-	if (!islist(current))
-		var/datum/listener = current
-		return call(listener, listener._signal_procs[src][sigtype])(arglist(arguments))
 	. = 0
 	// A handler may unregister others; work from a copy and skip those that left.
 	var/list/listeners = current
-	for (var/datum/listener in listeners.Copy())
+	listeners = islist(current) ? listeners.Copy() : list(current)
+	for (var/datum/listener in listeners)
 		var/list/procs = listener._signal_procs ? listener._signal_procs[src] : null
 		var/proctype = procs ? procs[sigtype] : null
-		if (proctype)
+		if (!proctype)
+			continue
+		try
 			. |= call(listener, proctype)(arglist(arguments))
+		catch (var/exception/E)
+			core_hooks().caught_error(E, "Signal [sigtype] from [type] to [listener.type]")
 
 /// Drops every registration to and from src. qdel() calls it.
 /datum/proc/_clear_signals()
