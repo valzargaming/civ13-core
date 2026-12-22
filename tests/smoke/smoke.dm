@@ -294,6 +294,8 @@ var/global/list/smoke_timer_hits = null
 	return a + b
 
 /datum/smoke_reader
+	var/ckey = null
+	var/mob/mob = null
 	var/list/choice = list("auto", "es", "all")
 
 /datum/chat_translator/smoke
@@ -1627,6 +1629,11 @@ var/global/smoke_failed = FALSE
 	// Discord links.
 	var/datum/discord_link/smoke/dl = new
 	smoke_check(!dl.configure("http://example.org:5000", "key") && !dl.configure("https://bot.example.org/hook/", "") && dl.configure("http://127.0.0.1:55555/webhook/", "key") && dl.endpoint == "http://127.0.0.1:55555/webhook/discord_verify", "only https or loopback addresses with a key are used")
+	var/unsafe = null
+	for (var/lookalike in list("http://127.0.0.1.evil.example/webhook", "http://localhost@evil.example/x", "https://user@evil.example/x", "http://192.168.0.5:55555/webhook/x", "ftp://127.0.0.1/x", "http://127.0.0.1:55555/webhook?key=x", ""))
+		if (dl.endpoint_for(lookalike))
+			unsafe = lookalike
+	smoke_check(isnull(unsafe) && isnull(dl.endpoint_for(null)) && dl.endpoint_for("https://bot.example.org/hook/", "voice_roster") == "https://bot.example.org/hook/voice_roster", "an address that only looks like loopback, or carries a login or a query, is refused")
 	smoke_check(dl.clean_code("abcd-efgh") == "ABCDEFGH" && isnull(dl.clean_code("ABCD-EFG0")) && isnull(dl.clean_code("short")), "codes are cleaned and checked against the bot's alphabet")
 	smoke_check(!dl.verify("Guest-1", "ABCDEFGH")["ok"] && !dl.verify("carol", "nope")["ok"] && isnull(dl.last_body), "guests and malformed codes never reach the bot")
 	var/list/linked = dl.verify("Carol", "abcd efgh")
@@ -1687,8 +1694,12 @@ var/global/smoke_failed = FALSE
 	vc.attach(voiced, voice_key)
 	vc.attach(voiced, "[voice_key]new")
 	smoke_check(vc.key_of(voiced) == "[voice_key]new" && vc.clients_by_key.len == 1 && !vc.eligible(null), "a client that joins again with a new voice key keeps the new one")
+	voiced.ckey = "alice"
+	smoke_check(length(vc.roster()) == 1 && isnull(vc.roster()[1]["age"]), "a player whose join link confirms no age is listed without one")
+	vc.attach(voiced, voice_key, vc.age_from_topic("civ13_voice=[voice_key]&civ13_age=1"))
+	smoke_check(vc.roster()[1]["age"] == 1 && !vc.age_from_topic("civ13_age=true") && !vc.age_from_topic(null), "only civ13_age=1 confirms Discord's minimum age, and the roster passes it on")
 	vc.detach(voiced)
-	smoke_check(!vc.clients_by_key && !vc.keys_by_client && !vc.poll_ids, "leaving voice forgets the client")
+	smoke_check(!vc.clients_by_key && !vc.keys_by_client && !vc.poll_ids && !vc.of_age, "leaving voice forgets the client")
 	deltimer(vc.roster_timer)
 	vc.roster_timer = null
 	smoke_check(vc.handle_topic(list("civ13_voice_state" = "zz")) == "" && findtext(vc.handle_topic(list("civ13_voice_state" = vc.poll_id(voice_key))), "\"ready\":-1"), "a malformed poll gets nothing and an unknown key is told it is not attached")
