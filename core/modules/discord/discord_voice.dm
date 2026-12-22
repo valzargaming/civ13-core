@@ -10,6 +10,9 @@
 //   closer. The launcher polls with the civ13_voice_state topic (sha1 of a label and its key, so the
 //   key never crosses the network again) and sets each participant's volume.
 // - In the team call everyone on the same team hears the speaker's team key.
+// - Discord's social features only go to players who meet its minimum age. The launcher asks the player and,
+//   only when they confirm, adds civ13_age=1 to the join link. The roster then sends "age": 1 for them and
+//   leaves the field out for everyone else; the bot refuses a member without it.
 // Volume is presentation, not confidentiality: a modified client can still play the whole call.
 //
 // Game-neutral: the game says who can speak, hear and which team they are on, and whether a client
@@ -46,6 +49,7 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/tmp/token_url = null
 	var/tmp/list/clients_by_key = null // voice key -> client
 	var/tmp/list/keys_by_client = null // REF(client) -> voice key
+	var/tmp/list/of_age = null // voice key -> TRUE when its join link confirmed Discord's minimum age
 	var/tmp/list/poll_ids = null // poll id -> voice key
 	var/tmp/list/answers = null // voice key -> list("at", "gen", "hear")
 	var/tmp/list/poll_next = null // voice key -> world.time of the next answered poll
@@ -77,14 +81,17 @@ var/global/datum/discord_voice/discord_voice_instance = null
 /datum/discord_voice/proc/holding(client/C, action)
 	return FALSE
 
+/// Sends a roster to the bot and returns its reply text, or null. Sleeps.
+/datum/discord_voice/proc/post(body)
+	return core_hooks().http_post(roster_url, body, list("Content-Type" = "application/json", "X-Webhook-Key" = roster_key))
+
 // ---------------------------------------------------------------------------
 // Set-up
 
 /// Points voice at the bot: rosters go to <address>/voice_roster (https or loopback only, it carries
 /// the webhook key) and launchers fetch their token from token_address. TRUE when rosters can be sent.
 /datum/discord_voice/proc/configure(address, webhook_key, token_address = null)
-	var/verify = discord_link().endpoint_for(address)
-	roster_url = verify ? copytext(verify, 1, length(verify) - length("/discord_verify") + 1) + "/voice_roster" : null
+	roster_url = discord_link().endpoint_for(address, "voice_roster")
 	roster_key = istext(webhook_key) && length(webhook_key) ? webhook_key : null
 	token_url = valid_token_url(token_address)
 	return roster_url && roster_key ? TRUE : FALSE
@@ -106,6 +113,13 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/static/regex/urlsafe = regex(@"^[A-Za-z0-9_-]+$")
 	return urlsafe.Find(key) ? key : null
 
+/// TRUE when a join link's topic text confirms Discord's minimum age. Only the exact value "1" counts.
+/datum/discord_voice/proc/age_from_topic(topic)
+	if (!istext(topic) || !length(topic) || length(topic) > 2048)
+		return FALSE
+	var/age = params2list(topic)["civ13_age"]
+	return istext(age) && age == "1" ? TRUE : FALSE
+
 /// The id a launcher polls with for key.
 /datum/discord_voice/proc/poll_id(key)
 	return sha1("civ13-voice-state:[key]")
@@ -114,7 +128,7 @@ var/global/datum/discord_voice/discord_voice_instance = null
 /datum/discord_voice/proc/is_discord_id(id)
 	if (!istext(id))
 		return FALSE
-	var/static/regex/snowflake = regex(@"^[0-9]{15,21}$")
+	var/static/regex/snowflake = regex(@"^[1-9][0-9]{16,19}$")
 	return snowflake.Find(id) ? TRUE : FALSE
 
 /// 0-100: how loud a speaker this many tiles away sounds.
@@ -132,8 +146,9 @@ var/global/datum/discord_voice/discord_voice_instance = null
 // ---------------------------------------------------------------------------
 // Clients
 
-/// Links voice key to C unless another client already holds it. TRUE when linked.
-/datum/discord_voice/proc/attach(client/C, key)
+/// Links voice key to C unless another client already holds it. age_confirmed is age_from_topic() of the
+/// same join link. TRUE when linked.
+/datum/discord_voice/proc/attach(client/C, key, age_confirmed = FALSE)
 	if (!C || !key)
 		return FALSE
 	if (clients_by_key && clients_by_key[key] && clients_by_key[key] != C)
@@ -146,6 +161,10 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		forget(old)
 	LAZYSET(keys_by_client, REF(C), key)
 	LAZYSET(poll_ids, poll_id(key), key)
+	if (age_confirmed)
+		LAZYSET(of_age, key, TRUE)
+	else
+		LAZYREMOVE(of_age, key)
 	if (!roster_timer)
 		roster_timer = addtimer(CALLBACK(src, PROC_REF(roster_tick)), roster_interval, TIMER_LOOP)
 	return TRUE
@@ -166,6 +185,7 @@ var/global/datum/discord_voice/discord_voice_instance = null
 			LAZYREMOVE(keys_by_client, ref)
 			break
 	LAZYREMOVE(poll_ids, poll_id(key))
+	LAZYREMOVE(of_age, key)
 	LAZYREMOVE(answers, key)
 	LAZYREMOVE(generations, key)
 	LAZYREMOVE(poll_next, key)
@@ -279,7 +299,8 @@ var/global/datum/discord_voice/discord_voice_instance = null
 // ---------------------------------------------------------------------------
 // Roster
 
-/// Every eligible voice player: ckey, voice key (so the bot can hand that launcher its token) and team.
+/// Every eligible voice player: ckey, voice key (so the bot can hand that launcher its token), team, and
+/// "age" = 1 only when their join link confirmed it.
 /datum/discord_voice/proc/roster()
 	. = list()
 	for (var/key in clients_by_key)
@@ -287,7 +308,10 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		if (!eligible(C))
 			continue
 		var/team = can_hear(C.mob) ? team_of(C.mob) : null
-		. += list(list("ckey" = C.ckey, "key" = key, "team" = team ? team : ""))
+		var/list/member = list("ckey" = C.ckey, "key" = key, "team" = team ? team : "")
+		if (of_age && of_age[key])
+			member["age"] = 1
+		. += list(member)
 
 /// TRUE when the roster changed or the keep-alive time has passed.
 /datum/discord_voice/proc/roster_due(body, now)
@@ -322,7 +346,7 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/reply = null
 	// A failing HTTP client is an unanswered roster: it must not hold every later one back.
 	try
-		reply = core_hooks().http_post(roster_url, body, list("Content-Type" = "application/json", "X-Webhook-Key" = roster_key))
+		reply = post(body)
 	catch (var/e)
 		core_hooks().log_core("Discord voice: the roster request failed: [e].")
 	roster_busy = FALSE

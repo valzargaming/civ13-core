@@ -49,15 +49,15 @@ var/global/datum/discord_link/discord_link_instance = null
 /datum/discord_link/proc/enabled()
 	return endpoint && key ? TRUE : FALSE
 
-/// <address>/discord_verify when the address is https or loopback http, otherwise null.
-/datum/discord_link/proc/endpoint_for(address)
+/// <address>/<path> when the address is https or loopback http, otherwise null.
+/datum/discord_link/proc/endpoint_for(address, path = "discord_verify")
 	if (!istext(address) || length(address) > 2048)
 		return null
 	var/regex/safe = regex(@"^(https:/{2}[^\s/?#@]+|http:/{2}(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?)(/[^\s?#]*)?$", "i")
 	if (!safe.Find(address))
 		return null
 	var/regex/trailing = regex(@"/+$")
-	return trailing.Replace(address, "") + "/discord_verify"
+	return "[trailing.Replace(address, "")]/[path]"
 
 /// "abcd efgh" or "ABCD-EFGH" as "ABCDEFGH", or null when it cannot be a code (the bot's alphabet has no 0, O, 1 or I).
 /datum/discord_link/proc/clean_code(code)
