@@ -81,6 +81,8 @@
 	var/waist_y = -4
 	var/hip_y = -5
 	var/hand_y = -7
+	/// The middle of the closed hand, where things are held.
+	var/fist_y = -4
 	var/knee_y = -10
 	var/foot_y = -16
 	/// The middle of the body seen from the front, and how far to each side the joints are.
@@ -107,8 +109,10 @@ var/global/datum/limb_joints/limb_joints_shared = null
 
 /// Returns the transform of every joint for a pose, as joint name = matrix. facing is the way the body
 /// faces; holds has "r" and "l" = list(x, y) of where a held thing is taken hold of; grip is how far it turns
-/// with the forearm, or less than 0 to leave it with the trunk; upright lists the hands whose thing never turns.
-/datum/limb_joints/proc/matrices(list/P, facing, list/holds, grip = 1, list/upright)
+/// with the forearm, or less than 0 to leave it with the trunk; strapped lists the arms with a shield on the
+/// forearm, which never turns; wrist is how far a held thing turns back as an arm is raised to the side, seen from
+/// the front or back, so that a blade stays off the face. null turns it by grip there too.
+/datum/limb_joints/proc/matrices(list/P, facing, list/holds, grip = 1, list/strapped, wrist = null)
 	var/side = facing & (EAST | WEST)
 	var/mirror = (facing == NORTH || facing == WEST) ? -1 : 1
 	var/mid = side ? 0 : middle
@@ -172,11 +176,18 @@ var/global/datum/limb_joints/limb_joints_shared = null
 		if (grip < 0)
 			out["[s]_held"] = out["torso"]
 		else
-			var/list/hold = (holds ? holds[s] : null) || list(elbow_x, hand_y)
+			var/list/hold = (holds ? holds[s] : null) || list(elbow_x, fist_y)
 			// At rest it hangs where the standing icon has it, and is in the hand once the arm has moved a little.
 			var/apart = max(0, 1 - (abs(P["[s]_arm"]) + abs(P["[s]_elbow"])) / 40)
-			var/list/at = list(hand[1] + (hold[1] - elbow_x) * apart, hand[2] + (hold[2] - hand_y) * apart)
-			out["[s]_held"] = limb_joint_matrix(hold[1], hold[2], at, (s in upright) ? 0 : fore * grip)
+			if (s in strapped)
+				var/list/strap = limb_turned((hold[1] - elbow_x) * apart, (fist_y - elbow_y) * (1 - apart) + (hold[2] - elbow_y) * apart, fore)
+				out["[s]_held"] = limb_joint_matrix(hold[1], hold[2], list(elbow[1] + strap[1], elbow[2] + strap[2]), 0)
+			else
+				var/turn = fore * grip
+				if (!side && !isnull(wrist))
+					turn = -wrist * sign[s] * max(0, sign[s] * fore)
+				var/list/fist = limb_turned(0, (fist_y - elbow_y) * length, fore)
+				out["[s]_held"] = limb_joint_matrix(hold[1], hold[2], list(elbow[1] + fist[1] + (hold[1] - elbow_x) * apart, elbow[2] + fist[2] + (hold[2] - fist_y) * apart), turn)
 		ends += list(shoulder, hand)
 	// The whole body: turned about the waist, then set down so that whatever is lowest touches the ground.
 	var/spin = P["spin"]

@@ -42,6 +42,7 @@ R.rest()
 ```
 
 - `limbs()` returns null for a mob without limbs, so always check it.
+- List an arm with a shield on it in the state's `strapped`. Give a dance `wrist = 0.3` so that a raised blade stays off the face.
 - Call `limbs_dress()` whenever clothes or held things change.
 - The gaits are `walk`, `jog`, `sprint`, `sneak`, `crawl` and `scramble`. The pace of the legs follows the speed of the move.
 - Give several people the same routine datum, beat and `start_at` and they move together.

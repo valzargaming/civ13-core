@@ -103,7 +103,7 @@ var/global/list/limb_gait_tracks = null
 	for (var/s in holds)
 		var/list/hold = holds[s]
 		if (hold)
-			key += "-[s][hold[1]],[hold[2]],[s in upright]"
+			key += "-[s][hold[1]],[hold[2]],[s in strapped]"
 	LAZYINITLIST(limb_gait_tracks)
 	if (!limb_gait_tracks[key])
 		var/list/tracks = list()

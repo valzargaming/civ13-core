@@ -25,8 +25,8 @@
 	/// Images of what each hand holds. The first one decides where it is taken hold of.
 	var/list/r_held = null
 	var/list/l_held = null
-	/// The hands ("r", "l") whose thing never turns, such as a shield.
-	var/list/upright = null
+	/// The arms ("r", "l") with a shield strapped to them: it goes with the forearm by its middle and never turns.
+	var/list/strapped = null
 	/// Those images of worn that may be a skirt, a robe or a long coat. The core reads the hem from their pixels.
 	var/list/skirts = null
 	/// The layer the body is drawn on.
@@ -94,10 +94,12 @@
 	var/tmp/run = 0
 	/// How far a held thing turns with the forearm, 0 to 1. Less than 0 leaves it with the trunk, as a wheel in front of a driver.
 	var/tmp/grip = 1
+	/// How far it turns back as an arm is raised to the side, seen from the front or back; null to go by grip there too.
+	var/tmp/wrist = null
 	/// "r" and "l" = list(x, y) of where a held thing is taken hold of, for the way the body faces.
 	var/tmp/list/holds = null
 	var/tmp/list/held_images = null
-	var/tmp/list/upright = null
+	var/tmp/list/strapped = null
 	/// The routine going on, its beat in tenths of a second and when its round began.
 	var/tmp/datum/limb_routine/routine = null
 	var/tmp/beat = 4
@@ -214,7 +216,7 @@
 	set_overlays("r_held", state.r_held)
 	set_overlays("l_held", state.l_held)
 	held_images = list("r" = length(state.r_held) ? state.r_held[1] : null, "l" = length(state.l_held) ? state.l_held[1] : null)
-	upright = state.upright
+	strapped = state.strapped
 	find_holds()
 	var/new_hem = joints.hem_of(state.skirts)
 	var/list/over_hands = joints.over_hands(state.skirts)
@@ -236,7 +238,7 @@
 	for (var/s in held_images)
 		var/image/I = held_images[s]
 		if (istype(I))
-			holds[s] = limb_hold(I, facing, joints.hand_x(s, facing), joints.hand_y, joints.icon_size)
+			holds[s] = (s in strapped) ? limb_hold_middle(I, facing, joints.icon_size) : limb_hold(I, facing, joints.hand_x(s, facing), joints.fist_y, joints.icon_size)
 
 /// Hides or shows what the hands hold, for a movement that needs them free.
 /obj/effect/limb_rig/proc/show_held(shown)
@@ -297,7 +299,7 @@
 
 /// Returns every joint's transform for a pose of this body.
 /obj/effect/limb_rig/proc/matrices(list/P)
-	return joints.matrices(P, facing, holds, grip, upright)
+	return joints.matrices(P, facing, holds, grip, strapped, wrist)
 
 /// Moves every piece from the last pose to a new one over time (tenths of a second). A null target holds the pose.
 /obj/effect/limb_rig/proc/strike(list/target, time, kind)
@@ -362,12 +364,13 @@
 	return TRUE
 
 /// Starts something new: ends what went on before and returns the run number, which stays the rig's while this goes on.
-/obj/effect/limb_rig/proc/start(new_mode, hold = 1)
+/obj/effect/limb_rig/proc/start(new_mode, hold = 1, new_wrist = null)
 	. = ++run
 	end_routine()
 	show_held(TRUE)
 	mode = new_mode
 	grip = hold
+	wrist = new_wrist
 
 /// Brings the limbs to rest and drops the rig a little later, unless something moves them first.
 /obj/effect/limb_rig/proc/rest(time = 1.5)
@@ -384,9 +387,9 @@
 		qdel(src)
 
 /// Plays one movement, a list of list(time, easing, pose), then rests.
-/obj/effect/limb_rig/proc/once(list/moves, hold = 1)
+/obj/effect/limb_rig/proc/once(list/moves, hold = 1, new_wrist = null)
 	set waitfor = FALSE
-	var/me = start(LIMBS_ONCE, hold)
+	var/me = start(LIMBS_ONCE, hold, new_wrist)
 	follow_facing()
 	for (var/list/move in moves)
 		strike(move[3], move[1], move[2])
@@ -400,6 +403,8 @@
 /datum/limb_routine
 	/// How far held things turn with the forearm, and whether they are put out of sight.
 	var/hold = 1
+	/// How far they turn back as an arm is raised to the side, seen from the front or back (0.3 suits a dance); null to go by hold.
+	var/wrist = null
 	var/hands_free = FALSE
 
 /// Returns one round for this rig, as a list of list(beats, easing, way to face or 0, pose or null to hold still, cue or nothing).
@@ -428,7 +433,7 @@
 /// whole number of ticks. Everybody given the same start_at (a world.time) moves together.
 /obj/effect/limb_rig/proc/perform(datum/limb_routine/what, new_beat = 4, start_at = 0)
 	set waitfor = FALSE
-	var/me = start(LIMBS_ROUTINE, what.hold)
+	var/me = start(LIMBS_ROUTINE, what.hold, what.wrist)
 	routine = what
 	beat = max(0.1, new_beat)
 	show_held(!what.hands_free)
@@ -479,8 +484,8 @@
 /// "kind-icon-state" = what was read from it.
 var/global/list/limb_icon_facts = null
 
-/// Returns list(x, y), from the middle of the icon, of the spot in a held thing's picture nearest to the hand at
-/// hand_x, hand_y, or null. Side on, the far hand's thing is drawn some way from that hand, so it has to turn about
+/// Returns list(x, y), from the middle of the icon, of where a held thing is held: the hand at hand_x, hand_y if its
+/// picture reaches that, else its nearest spot, or null. Side on, the far hand's thing is drawn some way from that hand, so it has to turn about
 /// its own handle.
 /proc/limb_hold(image/I, facing, hand_x, hand_y, size = 32)
 	if (!I.icon)
@@ -503,7 +508,32 @@ var/global/list/limb_icon_facts = null
 					if (far < best && at_x + dx > 0 && at_y + dy > 0 && held.GetPixel(at_x + dx, at_y + dy))
 						best = far
 						found = list(at_x + dx - middle + I.pixel_x, at_y + dy - middle + I.pixel_y)
+		// Pictures leave out the part of the handle inside the fist, so one this near is held right where the hand is.
+		if (best <= 12)
+			found = list(hand_x, hand_y)
 		limb_icon_facts[key] = found
+	var/list/found = limb_icon_facts[key]
+	return found.len ? found : null
+
+/// Returns list(x, y), from the middle of the icon, of the middle of a held thing's picture, or null.
+/proc/limb_hold_middle(image/I, facing, size = 32)
+	if (!I.icon)
+		return null
+	LAZYINITLIST(limb_icon_facts)
+	var/key = "middle-\ref[I.icon]-[I.icon_state]-[facing]-[I.pixel_x]-[I.pixel_y]"
+	if (isnull(limb_icon_facts[key]))
+		var/icon/held = icon(I.icon, I.icon_state, facing, 1)
+		var/middle = (size + 1) / 2
+		var/sum_x = 0
+		var/sum_y = 0
+		var/many = 0
+		for (var/px = 1 to size)
+			for (var/py = 1 to size)
+				if (held.GetPixel(px, py))
+					sum_x += px
+					sum_y += py
+					many++
+		limb_icon_facts[key] = many ? list(round(sum_x / many, 0.5) - middle + I.pixel_x, round(sum_y / many, 0.5) - middle + I.pixel_y) : list()
 	var/list/found = limb_icon_facts[key]
 	return found.len ? found : null
 
