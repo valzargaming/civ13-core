@@ -4,14 +4,15 @@
 // its handler by a keyword in its parameters (?status, ?ping&format=json, ?shard_region&peers=1).
 // Handlers are /datum/world_topic subtypes with a keyword; a game adds its own by subtyping.
 //
-// Callers not on the trusted list are flood-guarded: an over-long request or a second request
-// inside min_interval bans that address from Topic calls until the world restarts. Private
-// handlers (those that carry credentials) are never written to the log, and answer before any other
-// keyword in the same request.
+// Callers that aren't trusted are flood-guarded: an over-long request gets no answer, and neither
+// does an address that has already asked max_requests times in the current window. Nobody is banned,
+// since several launchers can share one address. Private handlers (those that carry credentials) are
+// never written to the log, and answer before any other keyword in the same request.
 //
-// Core handlers: ping, status (the launcher's status poll: players, map_name,
-// round_duration_in_ticks, plus game fields), shard_region (the region directory, also as
-// region_directory) and agent_control (the agent API).
+// Core handlers here: ping and status (the launcher's status poll: players and map_name, plus game
+// fields). Other modules bring their own beside their code: shard_region (region_directory.dm),
+// agent_control (agent_api.dm), host_lifecycle and remote_lookup. So this file needs only
+// core_base.dme.
 // Ported from Civ13's /world/Topic and world_topic.dm.
 
 var/global/world_topic_router_type = /datum/world_topic_router
@@ -38,15 +39,21 @@ var/global/datum/world_topic_router/world_topic_router_instance = null
 	// Hosts that skip the flood guard (the launcher, host tools).
 	var/list/trusted = list("127.0.0.1")
 	var/max_length = 1024
-	// Deciseconds an untrusted address must wait between requests.
-	var/min_interval = 20
+	// Requests an untrusted address may make in one window, and the window's length in deciseconds.
+	var/max_requests = 20
+	var/window = 100
 	var/tmp/list/handlers = null
-	var/tmp/list/banned = null
-	var/tmp/list/next_allowed = null
+	// Untrusted address -> requests in this window; made anew for each window.
+	var/tmp/list/asked = null
+	var/tmp/window_ends = 0
 
 /// The game's extra status fields (map, round, mode) for the status handler.
 /datum/world_topic_router/proc/status_extra(list/out)
 	return
+
+/// Whether a host (an address without its port) skips the flood guard. A game may ask its settings instead.
+/datum/world_topic_router/proc/trusts(host)
+	return host in trusted
 
 /// keyword -> handler type, made on first use.
 /datum/world_topic_router/proc/handler_types()
@@ -69,8 +76,6 @@ var/global/datum/world_topic_router/world_topic_router_instance = null
 	if (!istext(T))
 		return null
 	var/host = istext(addr) ? splittext(addr, ":")[1] : ""
-	if (banned && banned[host])
-		return null
 	var/list/input = params2list(T)
 	var/datum/world_topic/handler_type = null
 	var/list/types = handler_types()
@@ -86,15 +91,8 @@ var/global/datum/world_topic_router/world_topic_router_instance = null
 			handler_type = found
 	var/is_private = handler_type && initial(handler_type.private)
 	// Private handlers have their own limits (the agent API locks out failed logins).
-	if (!(host in trusted) && !is_private)
-		if (length(T) >= max_length)
-			ban(host, "too long a request")
-			return null
-		LAZYINITLIST(next_allowed)
-		if (next_allowed[host] && world.time < next_allowed[host])
-			ban(host, "too frequent requests")
-			return null
-		next_allowed[host] = world.time + min_interval
+	if (!is_private && !trusts(host) && flooding(host, length(T)))
+		return null
 	if (!handler_type)
 		return null
 	if (initial(handler_type.log) && !is_private)
@@ -105,9 +103,17 @@ var/global/datum/world_topic_router/world_topic_router_instance = null
 	if (islist(.))
 		. = input["format"] == "json" ? json_encode(.) : list2params(.)
 
-/datum/world_topic_router/proc/ban(host, why)
-	LAZYSET(banned, host, TRUE)
-	core_hooks().log_core("TOPIC: [host] is banned from Topic calls until restart: [why].")
+/// Counts a request from an untrusted host. Returns TRUE when it must not be answered.
+/datum/world_topic_router/proc/flooding(host, size)
+	if (size >= max_length)
+		return TRUE
+	if (!asked || world.time >= window_ends)
+		asked = list()
+		window_ends = world.time + window
+	asked[host] += 1
+	if (asked[host] == max_requests + 1)
+		core_hooks().log_core("TOPIC: [host] asks too often and gets no answer for up to [window / 10] seconds.")
+	return asked[host] > max_requests
 
 // ---------------------------------------------------------------------------
 // Core handlers
@@ -128,20 +134,3 @@ var/global/datum/world_topic_router/world_topic_router_instance = null
 	var/list/out = list("players" = players, "host" = world.host || null, "hub" = world.visibility ? 1 : 0, "map_name" = world.name)
 	world_topic_router().status_extra(out)
 	return out
-
-/datum/world_topic/shard_region
-	keyword = "shard_region"
-
-/datum/world_topic/shard_region/Run(list/input, addr)
-	return region_directory_topic(input)
-
-// What core worlds from before 2026-12-22 ask their peers.
-/datum/world_topic/shard_region/old_name
-	keyword = "region_directory"
-
-/datum/world_topic/agent_control
-	keyword = "agent_control"
-	private = TRUE
-
-/datum/world_topic/agent_control/Run(list/input, addr)
-	return agent_api().handle(input, addr)

@@ -359,7 +359,7 @@ var/global/datum/region_directory/region_directory_instance = null
 		return "127.0.0.1:[region_address_port(target)]"
 	return target
 
-/// The answer to a peer's "shard_region" topic, as JSON (world_topic.dm).
+/// The answer to a peer's "shard_region" topic, as JSON.
 /// With input["peers"] it also lists the state this world sees for each peer.
 /proc/region_directory_topic(list/input)
 	var/datum/region_directory/D = region_directory()
@@ -373,6 +373,16 @@ var/global/datum/region_directory/region_directory_instance = null
 			seen[id] = peer["state"]
 		answer["peers"] = seen
 	return json_encode(answer)
+
+/datum/world_topic/shard_region
+	keyword = "shard_region"
+
+/datum/world_topic/shard_region/Run(list/input, addr)
+	return region_directory_topic(input)
+
+// What core worlds from before 2026-12-22 ask their peers.
+/datum/world_topic/shard_region/old_name
+	keyword = "region_directory"
 
 // ---------------------------------------------------------------------------
 // Polling
@@ -390,7 +400,7 @@ var/global/datum/region_directory/region_directory_instance = null
 			by_port["[entry["port"]]"] = entry
 	return by_port
 
-/// What a direct poll asks the world at address. The shard_region Topic handler (world_topic.dm) answers it.
+/// What a direct poll asks the world at address. The shard_region Topic handler above answers it.
 /datum/region_directory/proc/poll_url(address)
 	return "byond://[address]?shard_region=1&format=json"
 

@@ -1698,15 +1698,18 @@ var/global/smoke_failed = FALSE
 	smoke_check(json_decode(router.route(splittext(D.poll_url("h:1"), "?")[2], "127.0.0.1:5000"))["group"] == "earth", "the region directory answers what peers ask it")
 	smoke_check(findtext(router.route("smoke_logged=1&host_lifecycle=1&token=x&action=status", "127.0.0.1:5000"), "unauthorized_or_disabled"), "a request carrying credentials never goes to another handler")
 	host_lifecycle_instance = null
-	smoke_check(router.route("ping", "192.0.2.5:1") == "pong" && isnull(router.route("ping", "192.0.2.5:1")) && router.banned["192.0.2.5"] && isnull(router.route("ping", "192.0.2.5:2")), "an untrusted address asking too often is banned")
+	router.max_requests = 2
+	smoke_check(router.route("ping", "192.0.2.5:1") == "pong" && router.route("ping", "192.0.2.5:2") == "pong" && isnull(router.route("ping", "192.0.2.5:3")) && router.route("ping", "192.0.2.8:1") == "pong", "an untrusted address asking too often gets no answer, whatever port it asks from, and others still do")
+	router.window_ends = world.time
+	smoke_check(router.route("ping", "192.0.2.5:4") == "pong" && router.asked.len == 1, "it is answered again in the next window, which forgets the last one's addresses")
 	var/long_request = "ping&pad="
 	for (var/i in 1 to 110)
 		long_request += "xxxxxxxxxx"
-	smoke_check(isnull(router.route(long_request, "192.0.2.6:1")) && router.banned["192.0.2.6"], "an over-long request from an untrusted address is banned")
+	smoke_check(isnull(router.route(long_request, "192.0.2.6:1")) && router.route(long_request, "127.0.0.1:1") == "pong", "only a trusted address may send an over-long request")
 	agent_api_instance = api
 	var/first_agent = router.route("agent_control=1&agent=bot&token=x&action=status", "192.0.2.7:1")
 	var/second_agent = router.route("agent_control=1&agent=bot&token=x&action=status", "192.0.2.7:1")
-	smoke_check(findtext(first_agent, "address_not_allowed") && findtext(second_agent, "address_not_allowed") && !(router.banned && router.banned["192.0.2.7"]), "agent requests skip the flood guard and the agent API answers them")
+	smoke_check(findtext(first_agent, "address_not_allowed") && findtext(second_agent, "address_not_allowed") && !router.asked["192.0.2.7"], "agent requests skip the flood guard and the agent API answers them")
 
 	// Chat translation.
 	var/datum/chat_translator/smoke/tr = new
