@@ -1,0 +1,341 @@
+// Cutting an outfit into limbs once (limb_rig.dm).
+//
+// The masks of a rig's pieces are alpha filters on one hidden picture of the whole body. That shows whatever is
+// worn from the first moment, but the player's computer then cuts every piece out again in every frame: 40 dancers
+// brought a test client down to 3 frames a second.
+//
+// So the server also draws everything worn into one picture and cuts that along the same masks, once for everybody
+// who looks the same. The rig changes over to those pieces when they are done, and nobody should see a difference.
+// An outfit that can't be drawn into one picture (something on it moves by itself, say) stays on the masks, and so
+// does one that is worn for a moment only.
+
+/// Most outfits whose pieces are kept; past that the older half is forgotten.
+#define LIMB_OUTFITS_KEPT 300
+/// Most outfits cut in one round. The server never frees a picture it has made, and each is about 5 kB.
+#define LIMB_OUTFITS_MOST 5000
+/// Tenths of a second an outfit is worn on moving limbs before it is cut.
+#define LIMB_OUTFIT_WORN 20
+/// Tenths of a second new pieces are sent to the players before they are shown, so that no limb is missing meanwhile.
+#define LIMB_OUTFIT_SENT 15
+/// How full a tick, in percent, may be before the cutting goes on in the next one.
+#define LIMB_OUTFIT_BUSY 60
+
+/// Look of a dressed body = its /datum/limb_outfit.
+var/global/list/limb_outfits = null
+/// Outfits still to be cut, and when the cutting last did something, or 0 when there is nothing to cut.
+var/global/list/limb_outfits_due = null
+var/global/limb_cutting = 0
+var/global/limb_outfits_cut = 0
+
+/// A body and what is worn on it, drawn into one picture and cut into pieces.
+/datum/limb_outfit
+	/// The body and what is worn on it, with what goes with the head under it. This is the key of the outfit too.
+	var/look = null
+	/// The same without what covers the hands, or null.
+	var/bare = null
+	/// The masks, the joints and the hem of the rig it was first seen on.
+	var/mask_icon = null
+	var/datum/limb_joints/joints = null
+	var/hem = 0
+	/// When somebody first moved in it, and whether it is waiting to be cut.
+	var/worn_since = 0
+	var/due = FALSE
+	/// The pieces, each a state of its own name, and when every player has had time to fetch them.
+	var/icon = null
+	var/ready = 0
+	/// Whether what goes with the head is among them.
+	var/headgear = FALSE
+	/// Set when this can only be shown through the masks.
+	var/whole = FALSE
+
+/// Returns the outfit of a body that looks like state, of which those in over_hands cover the hands, or null for a body that is more than an icon.
+/obj/effect/limb_rig/proc/outfit_of(datum/limb_state/state, list/over_hands)
+	if (!isicon(state.body) && !isfile(state.body))
+		return null
+	var/static/mutable_appearance/mould = null
+	if (!mould)
+		mould = new
+	// Equal appearances are one and the same to the server, so the look can be its own key.
+	mould.name = "\ref[mask_icon] [joints.type] [hem] [wide]"
+	mould.icon = state.body
+	mould.overlays = state.worn
+	mould.underlays = state.head
+	var/look = mould.appearance
+	LAZYINITLIST(limb_outfits)
+	var/datum/limb_outfit/O = limb_outfits[look]
+	if (O)
+		return O
+	O = new
+	O.look = look
+	O.mask_icon = mask_icon
+	O.joints = joints
+	O.hem = hem
+	O.worn_since = world.time
+	if (wide)
+		mould.overlays = state.worn - over_hands
+		O.bare = mould.appearance
+	if (limb_outfits.len >= LIMB_OUTFITS_KEPT)
+		limb_outfits.Cut(1, LIMB_OUTFITS_KEPT / 2)
+	limb_outfits[look] = O
+	return O
+
+/// TRUE when the pieces can be shown.
+/datum/limb_outfit/proc/is_ready()
+	return icon && world.time >= ready
+
+/// Has this outfit cut if it has been worn for long enough.
+/datum/limb_outfit/proc/want()
+	if (icon || whole || world.time < worn_since + LIMB_OUTFIT_WORN)
+		return
+	if (!due)
+		due = TRUE
+		LAZYADD(limb_outfits_due, src)
+	limb_cut_due()
+
+/// Cuts the outfits that are due one after the other, a little in each tick.
+/proc/limb_cut_due()
+	set waitfor = FALSE
+	// Left over from a run that broke off: begin another.
+	if (limb_cutting && world.time < limb_cutting + 50)
+		return
+	limb_cutting = world.time || 1
+	sleep(world.tick_lag)
+	while (length(limb_outfits_due))
+		var/datum/limb_outfit/O = limb_outfits_due[1]
+		limb_outfits_due -= O
+		O.whole = !O.cut()
+		O.due = FALSE
+	limb_cutting = 0
+
+/// Waits for the next tick when this one is well used.
+/proc/limb_cut_pause()
+	if (limb_cutting)
+		limb_cutting = world.time
+	if (world.tick_usage > LIMB_OUTFIT_BUSY)
+		sleep(world.tick_lag)
+
+/// Draws this outfit into one picture and cuts it along every mask. Returns TRUE when that is done.
+/datum/limb_outfit/proc/cut()
+	if (limb_outfits_cut >= LIMB_OUTFITS_MOST)
+		return FALSE
+	var/mutable_appearance/all = look
+	var/mutable_appearance/no_skirt = bare
+	var/icon/flat = limb_drawn_flat(all.icon, all.overlays, joints.icon_size)
+	var/icon/arms = no_skirt ? limb_drawn_flat(no_skirt.icon, no_skirt.overlays, joints.icon_size) : flat
+	if (!flat || !arms)
+		return FALSE
+	var/list/parts = list()
+	for (var/part in list("fill", "torso", "head", "r_upper", "r_fore", "l_upper", "l_fore", "r_thigh", "r_shin", "l_thigh", "l_shin", "l_skirt", "r_skirt"))
+		if (!hem && (part == "l_skirt" || part == "r_skirt"))
+			continue
+		var/icon/piece = icon((part == "r_fore" || part == "l_fore") ? arms : flat)
+		if (part == "fill")
+			// Side on it is taken from the clothes just in front of it.
+			for (var/way in list(EAST, WEST))
+				var/icon/one = icon(flat, "", way)
+				one.Shift(way == EAST ? WEST : EAST, joints.fill_shift)
+				piece.Insert(one, "", dir = way)
+		piece.Blend(mask(part), ICON_MULTIPLY)
+		parts[part] = piece
+		limb_cut_pause()
+	var/icon/on_head = limb_drawn_flat(null, all.underlays, joints.icon_size)
+	if (on_head)
+		parts["gear"] = on_head
+	// Put together in one go: other work on icons in between can leave a half filled one broken ("bad icon operation").
+	var/icon/made = new
+	for (var/part in parts)
+		made.Insert(parts[part], part)
+	limb_outfits_cut++
+	if (length(icon_states(made)) != parts.len)
+		return FALSE
+	icon = fcopy_rsc(made)
+	headgear = !!on_head
+	ready = world.time + LIMB_OUTFIT_SENT
+	return TRUE
+
+/// Masks, joints, piece and skirt = the mask of that piece.
+var/global/list/limb_masks_kept = null
+
+/// Returns the mask of a piece without the parts a skirt covers: what the filters of cuts_for() leave.
+/datum/limb_outfit/proc/mask(part)
+	LAZYINITLIST(limb_masks_kept)
+	var/key = "\ref[mask_icon] [joints.type] [part] [hem] [bare ? 1 : 0]"
+	if (limb_masks_kept[key])
+		return limb_masks_kept[key]
+	var/size = joints.icon_size
+	var/skirt = part == "l_skirt" || part == "r_skirt"
+	var/icon/M = icon(mask_icon, skirt ? (bare ? "lower_wide" : "lower") : part)
+	if (skirt)
+		if (hem < size)
+			M.DrawBox(null, 1, 1, size, size - hem)
+	else if (hem && (part == "r_thigh" || part == "l_thigh" || part == "r_shin" || part == "l_shin"))
+		M.DrawBox(null, 1, size + 1 - hem, size, size)
+	else if (part == "torso" && bare)
+		M.DrawBox(null, 1, 1, size, size - joints.wide_row)
+	limb_masks_kept[key] = M
+	return M
+
+/// Draws body and the pictures worn on it into one icon for all four ways. Returns null when there is nothing to draw
+/// or it would not look the same. Without a body the pictures have to be size pixels wide and high.
+/proc/limb_drawn_flat(body, list/pictures, size)
+	var/icon/flat = body ? limb_four_ways(body, "") : null
+	if (body && !flat)
+		return null
+	// From the lowest layer up, as the players' computers would.
+	var/list/order = list()
+	var/list/heights = list()
+	for (var/mutable_appearance/A as anything in pictures)
+		if (!limb_plain(A) || length(A.underlays))
+			return null
+		var/list/over = list(A)
+		for (var/mutable_appearance/N as anything in A.overlays)
+			// What is pinned on a garment goes where the garment does, and takes its colour.
+			if (!limb_plain(N) || length(N.overlays) || length(N.underlays) || A.color || A.alpha != 255 || A.pixel_x || A.pixel_y || A.pixel_w || A.pixel_z)
+				return null
+			over += N
+		for (var/mutable_appearance/N as anything in over)
+			// Nothing shows for a state that is missing from an icon without a nameless one.
+			if (!N.icon || (!limb_has_state(N.icon, N.icon_state) && !limb_has_state(N.icon, "")))
+				continue
+			var/height = max(0, N.layer < 0 ? A.layer : N.layer)
+			var/at = heights.len + 1
+			while (at > 1 && heights[at - 1] > height)
+				at--
+			heights.Insert(at, height)
+			order.Insert(at, N)
+	for (var/mutable_appearance/A as anything in order)
+		// icon() takes the first state there is when the one asked for is missing.
+		var/icon/I = limb_four_ways(A.icon, limb_has_state(A.icon, A.icon_state) ? A.icon_state : "")
+		if (!I)
+			return null
+		var/x = A.pixel_x + A.pixel_w
+		var/y = A.pixel_y + A.pixel_z
+		if (!body && (x || y || I.Width() != size || I.Height() != size))
+			return null
+		if (A.color)
+			I.Blend(A.color, ICON_MULTIPLY)
+		if (A.alpha != 255)
+			I.Blend(rgb(255, 255, 255, A.alpha), ICON_MULTIPLY)
+		if (flat)
+			flat.Blend(I, ICON_OVERLAY, 1 + x, 1 + y)
+		else
+			flat = I
+		limb_cut_pause()
+	return flat
+
+/// Returns TRUE for a picture that can be drawn into another: no filters, no turn, no way of its own.
+/proc/limb_plain(mutable_appearance/A)
+	if (length(A.filters) || A.render_source || A.render_target || A.blend_mode > BLEND_OVERLAY || A.plane != FLOAT_PLANE || (A.appearance_flags & KEEP_APART))
+		return FALSE
+	// Without an icon it borrows that of what it lies on. A list of colours is more than a tint.
+	if ((!A.icon && A.icon_state) || A.dir != SOUTH || A.maptext || islist(A.color))
+		return FALSE
+	var/matrix/M = A.transform
+	return M.a == 1 && !M.b && !M.c && !M.d && M.e == 1 && !M.f
+
+/// Icon file = its states.
+var/global/list/limb_states_kept = null
+
+/// Returns whether an icon has a state. One made while the server runs has no name to keep its states by, and always counts as having it.
+/proc/limb_has_state(file, state)
+	var/key = "[file]"
+	if (!key)
+		return TRUE
+	LAZYINITLIST(limb_states_kept)
+	if (!limb_states_kept[key])
+		limb_states_kept[key] = icon_states(file)
+	return "[state]" in limb_states_kept[key]
+
+/// Returns this picture with one for each way, also when it has the same for all of them, or null when it moves.
+/proc/limb_four_ways(from, state)
+	var/icon/I = icon(from, state)
+	var/icon/test = icon(I)
+	test.DrawBox("#ffffff", 1, 1, 1, 1)
+	if (test.GetPixel(1, 1, "", SOUTH, 2))
+		return null
+	if (test.GetPixel(1, 1, "", NORTH))
+		return I
+	var/icon/four = new
+	for (var/way in list(SOUTH, NORTH, EAST, WEST))
+		four.Insert(I, "", dir = way)
+	return four
+
+// ---- Showing them ----
+
+/obj/effect/limb_rig
+	/// What the body wears, and whether the pieces show it cut up instead of through their masks.
+	var/tmp/datum/limb_outfit/outfit = null
+	var/tmp/cut_up = FALSE
+
+/// Shows outfit O on the pieces: cut up if that is done, and through their masks until then or without one.
+/obj/effect/limb_rig/proc/wear(datum/limb_outfit/O)
+	var/other = O != outfit
+	outfit = O
+	if (O && O.is_ready())
+		show_cuts()
+		return
+	show_masks()
+	if (other && O && !O.whole)
+		wait_for_cuts(O)
+
+/// Changes over to the pieces of outfit O when they are made and every player near has had time to fetch them.
+/obj/effect/limb_rig/proc/wait_for_cuts(datum/limb_outfit/O)
+	set waitfor = FALSE
+	var/mob/wearer = owner
+	var/obj/effect/limb_source/sent = null
+	while (owner && outfit == O && !O.whole && !O.is_ready())
+		if (watched())
+			O.want()
+		if (O.icon && !sent)
+			// Drawn to a hidden picture that nothing uses.
+			sent = new(null)
+			sent.render_target = "*limbs-sent-\ref[src]"
+			sent.icon = O.icon
+			sent.icon_state = "torso"
+			wearer.vis_contents += sent
+		sleep(3)
+	if (sent)
+		if (wearer)
+			wearer.vis_contents -= sent
+		qdel(sent)
+	if (owner && outfit == O && O.icon)
+		show_cuts()
+
+/// Gives the pieces their own pictures, so that nothing has to be cut out while they move.
+/obj/effect/limb_rig/proc/show_cuts()
+	cut_up = TRUE
+	owner.vis_contents -= list(source, bare_source)
+	for (var/part in pieces)
+		var/obj/effect/limb_piece/P = pieces[part]
+		if (!P.mask && !(part == "gear" && outfit.headgear))
+			continue
+		P.render_source = null
+		P.filters = null
+		P.overlays = null
+		P.pixel_w = 0
+		P.appearance_flags &= ~KEEP_TOGETHER
+		P.icon = !hem && (part == "l_skirt" || part == "r_skirt") ? null : outfit.icon
+		P.icon_state = part
+
+/// Shows the pieces through their masks. put_on() has put back what goes with the head.
+/obj/effect/limb_rig/proc/show_masks()
+	if (!cut_up)
+		return
+	cut_up = FALSE
+	owner.vis_contents |= list(source, bare_source)
+	for (var/part in pieces)
+		var/obj/effect/limb_piece/P = pieces[part]
+		if (!P.mask && part != "gear")
+			continue
+		P.icon = null
+		P.icon_state = null
+		P.appearance_flags |= KEEP_TOGETHER
+		if (P.mask)
+			P.render_source = source.render_target
+	cut()
+
+#undef LIMB_OUTFITS_KEPT
+#undef LIMB_OUTFITS_MOST
+#undef LIMB_OUTFIT_WORN
+#undef LIMB_OUTFIT_SENT
+#undef LIMB_OUTFIT_BUSY

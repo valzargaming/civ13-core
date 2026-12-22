@@ -3,6 +3,7 @@
 // Somebody is drawn once, dressed as they are, onto a hidden picture (a render target) and shown through
 // masks as separate pieces. Only the pieces' transforms are animated, so clothes, hair and held things
 // move without one new icon frame. Hats and hair go with the head, held things with the hand.
+// An outfit that is worn for a while gets its pieces cut once, for good (limb_cuts.dm).
 //
 // The pieces hang on the mob (vis_contents), so steps, slides and the game's own animations of the mob
 // carry them along. Meanwhile the mob's own picture is see-through (alpha 0).
@@ -237,6 +238,7 @@
 		qdel(pieces[part])
 	pieces = null
 	held_images = null
+	outfit = null
 	qdel(body)
 	qdel(shadow)
 	qdel(source)
@@ -348,6 +350,34 @@
 
 /// Draws this rig's pictures. Those in over_hands cover the hands.
 /obj/effect/limb_rig/proc/put_on(datum/limb_state/state, list/over_hands, new_hem)
+	var/new_wide = length(over_hands) > 0
+	var/other = new_hem != hem || new_wide != wide
+	hem = new_hem
+	wide = new_wide
+	var/datum/limb_outfit/O = outfit_of(state, over_hands)
+	var/obj/effect/limb_piece/P
+	if (!O || !O.is_ready())
+		draw_source(state, over_hands)
+	if (!O || !O.is_ready() || !O.headgear)
+		P = pieces["gear"]
+		P.overlays = state.head
+	P = pieces["r_held"]
+	P.overlays = state.r_held
+	P = pieces["l_held"]
+	P.overlays = state.l_held
+	held_images = list("r" = length(state.r_held) ? state.r_held[1] : null, "l" = length(state.l_held) ? state.l_held[1] : null)
+	strapped = state.strapped
+	note_holds()
+	wear(O)
+	if (other)
+		cut()
+		if (hem)
+			var/list/at = pose_matrices(pose)
+			for (var/part in list("r_skirt", "l_skirt"))
+				place_piece(pieces[part], part, at[part])
+
+/// Draws the hidden pictures the masks cut from.
+/obj/effect/limb_rig/proc/draw_source(datum/limb_state/state, list/over_hands)
 	if (isicon(state.body) || istext(state.body) || isfile(state.body))
 		source.icon = state.body
 	else
@@ -357,26 +387,8 @@
 		source.render_target = "*limbs-\ref[src]"
 		source.dir = turn(facing, -by)
 	source.overlays = state.worn
-	var/obj/effect/limb_piece/P = pieces["gear"]
-	P.overlays = state.head
-	P = pieces["r_held"]
-	P.overlays = state.r_held
-	P = pieces["l_held"]
-	P.overlays = state.l_held
-	held_images = list("r" = length(state.r_held) ? state.r_held[1] : null, "l" = length(state.l_held) ? state.l_held[1] : null)
-	strapped = state.strapped
-	note_holds()
-	var/new_wide = length(over_hands) > 0
-	bare_source.icon = new_wide ? source.icon : null
-	bare_source.overlays = new_wide ? state.worn - over_hands : null
-	if (new_hem != hem || new_wide != wide)
-		hem = new_hem
-		wide = new_wide
-		cut()
-		if (hem)
-			var/list/at = pose_matrices(pose)
-			for (var/part in list("r_skirt", "l_skirt"))
-				place_piece(pieces[part], part, at[part])
+	bare_source.icon = wide ? source.icon : null
+	bare_source.overlays = wide ? state.worn - over_hands : null
 
 /// Notes afresh what is in the hands, for every side the body is seen from.
 /obj/effect/limb_rig/proc/find_holds()
@@ -457,6 +469,8 @@ var/global/list/limb_cuts_kept = null
 
 /// Sets every piece's masks for the way the body faces.
 /obj/effect/limb_rig/proc/cut()
+	if (cut_up)
+		return // the pieces have pictures of their own (limb_cuts.dm)
 	for (var/part in pieces)
 		var/obj/effect/limb_piece/P = pieces[part]
 		if (!P.mask)
