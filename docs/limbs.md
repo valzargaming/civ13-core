@@ -1,10 +1,10 @@
 # Moving limbs
 
-`core/modules/limbs` lets a mob's arms, legs, trunk and head move apart from each other, in whatever it wears. It needs no new character frames. Civ13 uses the same design for walking, work, vehicles and dances.
+`core/modules/limbs` lets a mob's arms, legs, trunk and head move apart from each other, in whatever it wears. It needs no new character frames. Civ13 uses it for walking, work, vehicles, music, fights and dances.
 
 ## How it draws
 
-The game says what somebody looks like. The core draws that once onto a hidden picture (a render target) and shows it through masks as fifteen pieces. Only the pieces' transforms are animated, on the players' own machines. Hats and hair are drawn with the head, held things with the hand.
+The game says what somebody looks like. The core draws that once onto a hidden picture (a render target) and shows it through masks as separate pieces. Only the pieces' transforms are animated, on the players' own machines. Hats and hair are drawn with the head, held things with the hand.
 
 The pieces hang on the mob in `vis_contents`, so its steps, slides and other animations carry them along. While they are there, the mob's own `alpha` is 0. The rig puts it back when it goes.
 
@@ -17,6 +17,8 @@ Subtype `/datum/core_hooks`:
 | `limb_mask_icon(M)` | The mask icon for M, or null when M has no limbs. The default is null, so nothing runs until a game overrides it |
 | `limb_state(M)` | A new `/datum/limb_state` with the body, the clothes, what goes with the head and what each hand holds; null when the limbs can't be drawn now |
 | `limb_joints(M)` | Where the joints are. The default suits a 32 by 32 SS13 human |
+| `limb_rig_type(M)` | The kind of rig M gets. Return a subtype of `/obj/effect/limb_rig` to change how it behaves (below) |
+| `limb_gaits()` | The ways of moving, by name. Copy the default and add to it |
 
 The mask icon has one four-way state per piece, white where the piece shows: `torso`, `lower`, `lower_wide`, `head`, `r_upper`, `r_fore`, `l_upper`, `l_fore`, `r_thigh`, `r_shin`, `l_thigh`, `l_shin` and `fill` (the trunk behind the near arm, side on). It also has a full tile, `solid`, and a dark oval, `shadow`. The art stays with the game. Civ13 builds its masks from its own limb icons with `tests/sprites/create_dance_masks.py`.
 
@@ -49,6 +51,28 @@ R.rest()
 - Easing is `in` (speeds up), `out` (slows down), `line` (even) or `ease`.
 - The numbers of a pose are listed at the top of `limb_poses.dm`.
 - A game's own rig modes start at 10. Call `start(mode)` first; it ends whatever went on before and returns the run number to compare with `run` after each sleep.
+
+## A game's own rig
+
+`limb_rig_type(M)` can name a subtype of `/obj/effect/limb_rig`. These procs are there to be overridden:
+
+| Proc | What it decides |
+| --- | --- |
+| `take_over()`, `give_back()` | What else happens as the pieces replace the mob's own picture, and as it comes back |
+| `can_show()`, `watched()` | Whether the mob can be drawn with limbs now, and whether anyone is near enough to see it |
+| `arms_busy()`, `gait_over()`, `turned_away()` | Whether something else moves the arms while the legs walk, and what follows a gait or a turn |
+| `gait_pose(which, angle)` | The pose of a step, for example with one hand kept still around a cup |
+| `hides_held()`, `level_hand()` | Whether held things are put away, and which hand keeps its thing upright |
+| `held_look(s)`, `held_over(s)`, `held_turn(...)`, `held_pointed(...)` | How a held thing is drawn, turned over, turned in the hand and pointed |
+| `more_joints(...)`, `place_more()` | Pieces of the game's own that move with the hands |
+| `pose_depth(P)`, `body_layer()` | How high it is drawn among other things |
+| `pose_holder_key(...)` | What else a pose's transforms depend on. Transforms are worked out once for each key, so name everything the overrides above look at. Null keeps nothing |
+
+Use `strike(pose, time, easing, only)` with `only` set to `"upper"` or `"lower"` to move only the arms and trunk or only the legs.
+
+## Turned views
+
+A player whose map is turned sees another side of everybody. `rig.seen_from(degrees)` returns the rig for that side, made when it is first asked for. Loop over `rigs()` and give each rig the pose for its own `facing`; `strike_all()` does this for a pose that is the same from every side. `to_picture(name)` draws the pieces to a render target, for a game that shows its mobs through one.
 
 ## Limits
 

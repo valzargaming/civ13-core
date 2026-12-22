@@ -9,7 +9,7 @@
 
 /// Gait = list(degrees a leg swings, pixels of ground one round covers, shortest round in tenths of a second).
 var/global/list/limb_gait_sizes = null
-/// Body, gait and facing = its keys, each a list of joint = transform.
+/// Gait and all that shapes the poses = its keys, each a list of joint = transform.
 var/global/list/limb_gait_tracks = null
 
 /obj/effect/limb_rig
@@ -19,7 +19,7 @@ var/global/list/limb_gait_tracks = null
 	var/tmp/gait_start = 0
 	var/tmp/gait_until = 0
 
-/// Returns a gait's sizes, or null for a gait there is none of. A game adds its own to limb_gait_sizes after a first call.
+/// Returns a gait's sizes, or null for a gait there is none of. A game adds its own with core_hooks().limb_gaits().
 /proc/limb_gait_size(gait)
 	if (!limb_gait_sizes)
 		limb_gait_sizes = list(
@@ -29,6 +29,9 @@ var/global/list/limb_gait_tracks = null
 			"sneak" = list(20, 18, 8),
 			"crawl" = list(30, 18, 7),
 			"scramble" = list(26, 16, 8))
+		var/list/more = core_hooks().limb_gaits()
+		for (var/name in more)
+			limb_gait_sizes[name] = more[name]
 	return limb_gait_sizes[gait]
 
 /// Swings the limbs for a move of dx, dy pixels drawn over time (tenths of a second), in one of the gaits above.
@@ -55,31 +58,46 @@ var/global/list/limb_gait_tracks = null
 		return
 	var/phase = 0
 	if (mode == LIMBS_GAIT)
-		phase = round(((world.time - gait_start) / gait_round) * LIMB_KEYS) % LIMB_KEYS
+		phase = gait_phase()
 	else
 		walk_on(start(LIMBS_GAIT))
 	if (facing != way)
-		face(way)
+		face_all(way, FALSE)
+		turned_away()
 	gait = new_gait
 	gait_round = length
 	gait_start = world.time - phase * length / LIMB_KEYS
-	loop(gait_track(new_gait), length, phase)
+	for (var/obj/effect/limb_rig/R in rigs())
+		R.gait_loop(phase, length, arms_busy())
+
+/// Runs the limbs round this gait from the key phase, or only the legs while the arms are busy. length is the time one round takes.
+/obj/effect/limb_rig/proc/gait_loop(phase, length, busy)
+	loop_all(gait_track(gait), phase, length / LIMB_KEYS, busy ? "lower" : null)
 	animate(shadow, alpha = 0, time = 1)
 	animate(src, pixel_w = 0, pixel_z = 0, time = 1)
-	pose = limb_gait_pose(new_gait, 0, facing)
+	var/list/arms = pose
+	pose = gait_pose(gait, 0)
+	if (busy)
+		pose = half_pose(arms, "upper")
 
-/// Runs every piece round LIMB_KEYS keys, each from matrices(), in length tenths of a second for as long as it lasts, from the key phase.
-/obj/effect/limb_rig/proc/loop(list/tracks, length, phase = 0)
+/// Returns the key of its round the gait is at.
+/obj/effect/limb_rig/proc/gait_phase()
+	return round(((world.time - gait_start) / gait_round) * LIMB_KEYS) % LIMB_KEYS
+
+/// Runs every piece round LIMB_KEYS keys, each from pose_matrices(), for as long as it lasts from the key phase, or only the "upper" or "lower" half of the body. time is that between two keys.
+/obj/effect/limb_rig/proc/loop_all(list/tracks, phase, time, only = null)
 	for (var/part in pieces)
 		var/obj/effect/limb_piece/P = pieces[part]
-		limb_loop(P, tracks, P.joint, phase, length / LIMB_KEYS)
-	limb_loop(body, tracks, "body", phase, length / LIMB_KEYS)
+		if (!only || limb_upper(P.joint) == (only == "upper"))
+			loop_piece(P, part, tracks, P.joint, phase, time)
+	if (only != "upper")
+		loop_piece(body, "body", tracks, "body", phase, time)
 
-/// Runs one piece round its keys, time tenths of a second each.
-/proc/limb_loop(atom/movable/P, list/tracks, joint, phase, time)
+/// Runs one piece round its keys for as long as it lasts, from the key phase.
+/obj/effect/limb_rig/proc/loop_piece(atom/movable/P, part, list/tracks, joint, phase, time)
 	var/list/at = tracks[phase + 1]
-	animate(P)
-	P.transform = at[joint]
+	place_piece(P, part, at[joint])
+	struck[part] = null // never where it was last sent
 	for (var/i = 1 to tracks.len)
 		at = tracks[(phase + i) % tracks.len + 1]
 		if (i == 1)
@@ -87,30 +105,30 @@ var/global/list/limb_gait_tracks = null
 		else
 			animate(transform = at[joint], time = time)
 
-/// Waits for the last step, then brings the limbs to rest.
+/// Waits for the last step, then ends the walk.
 /obj/effect/limb_rig/proc/walk_on(me)
 	set waitfor = FALSE
 	while (run == me)
 		if (world.time >= gait_until)
-			rest(2)
+			gait_over()
+			return
+		if (!can_show())
+			qdel(src)
 			return
 		sleep(max(world.tick_lag, gait_until - world.time))
 
-/// Returns the keys of a gait for the way this rig faces, worked out once for each.
+/// Returns the keys of a gait for the way this rig faces, worked out once for everybody who looks the same.
 /obj/effect/limb_rig/proc/gait_track(which)
-	// A held thing hangs from its own handle, so whoever holds something else has other keys.
-	var/key = "[joints.type]-[which]-[facing]"
-	for (var/s in holds)
-		var/list/hold = holds[s]
-		if (hold)
-			key += "-[s][hold[1]],[hold[2]],[s in strapped]"
+	var/holder = pose_holder_key(null)
+	var/key = "[which] [holder]"
 	LAZYINITLIST(limb_gait_tracks)
-	if (!limb_gait_tracks[key])
-		var/list/tracks = list()
-		for (var/i = 0 to LIMB_KEYS - 1)
-			tracks += list(matrices(limb_gait_pose(which, i * 360 / LIMB_KEYS, facing)))
-		limb_gait_tracks[key] = tracks
-	return limb_gait_tracks[key]
+	if (holder && limb_gait_tracks[key])
+		return limb_gait_tracks[key]
+	. = list()
+	for (var/i = 0 to LIMB_KEYS - 1)
+		. += list(work_out_pose(gait_pose(which, i * 360 / LIMB_KEYS)))
+	if (holder)
+		limb_gait_tracks[key] = .
 
 /// Returns the pose of a gait at an angle of its round. The right leg is forward at 90 and lifted at 0.
 /proc/limb_gait_pose(which, angle, facing)
@@ -162,7 +180,7 @@ var/global/list/limb_gait_tracks = null
 	var/arms = which == "walk" ? 1 : 1.8
 	P["r_ashort"] = arms * (1 + near * s) * 0.8
 	P["l_ashort"] = arms * (1 - near * s) * 0.8
-	P["swish"] = 2 * s
+	P["swish"] = (which == "walk" || which == "sneak" ? 6 : 9) * sin(angle - 40) // the hem swings after the step
 	if (which != "sneak")
 		P["steady"] = 1
 	return P
