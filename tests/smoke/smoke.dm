@@ -1268,6 +1268,14 @@ var/global/smoke_failed = FALSE
 	smoke_check(QDELETED(mfd1) && !frame.display_of(pilot, 1) && ("mfd1" in frame.closed), "a display the viewer can no longer use closes on its next reading")
 	frame.close_all(pilot)
 	smoke_check(!frame.display_of(pilot, 2) && !length(frame.open), "closing all of a player's displays empties the frame")
+	panel.usable = TRUE
+	var/datum/mfd/follower = new
+	SET_WEAK_ON(follower, source, panel)
+	frame.show_display(pilot, follower, frame.slots + 1)
+	smoke_check(frame.display_of(pilot, frame.slots + 1) == follower && follower.reading()["page"] == "DRIVE" && !frame.open_display(pilot, panel) && frame.display_of(pilot, 1), "a display a game shows in its own slot leaves the ordinary slots free")
+	qdel(follower)
+	frame.close_all(pilot)
+	smoke_check(!length(frame.open), "a display in its own slot leaves the frame when it ends")
 
 	// Places across storeys and z-levels.
 	core_hooks_instance = new /datum/core_hooks/smoke
