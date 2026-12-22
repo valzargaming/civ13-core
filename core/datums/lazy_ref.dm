@@ -285,7 +285,7 @@ var/global/list/lazy_ref_settle_calls = null
 	bound_field = null
 	var/atom/movable/A = lazy_ref_live_object(target_id)
 	if (A)
-		UnregisterSignal(A, COMSIG_QDELETING)
+		UnregisterSignal(A, COMSIG_QDELETED)
 	if (lazy_ref_waiting && target_id)
 		var/list/waiting = lazy_ref_waiting[target_id]
 		if (waiting)

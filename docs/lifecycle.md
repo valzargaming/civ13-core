@@ -6,10 +6,12 @@
 
 1. marks D as being destroyed (`QDELETED(D)` and `QDESTROYING(D)` are TRUE from here, so two things that destroy each
    other don't loop and a weak reference to D stops resolving);
-2. sends `COMSIG_QDELETING`, which clears weak and lazy fields that point at D;
-3. calls `D.Destroy(force)`, where a type lets go of what it holds;
-4. drops D's components, signals and `tag` (BYOND never frees a datum with a tag);
-5. hands D to `core_hooks().qdel_finish(D, hint)`, which by default takes it off the map so BYOND can free it, and
+2. sends `COMSIG_QDELETING`;
+3. calls `D.Destroy(force)`, where a type lets go of what it holds. Weak and lazy fields that point at D still do, so
+   it can free whoever uses it (`if (user.seat == src)`);
+4. sends `COMSIG_QDELETED`, which clears those fields (not when D asked to live);
+5. drops D's components, signals and `tag` (BYOND never frees a datum with a tag);
+6. hands D to `core_hooks().qdel_finish(D, hint)`, which by default takes it off the map so BYOND can free it, and
   deletes natively what never goes away by itself (a turf, an image, anything that asked for it).
 
 `/atom/movable/Destroy()` destroys what the thing still holds, because BYOND never frees a container that has contents. A

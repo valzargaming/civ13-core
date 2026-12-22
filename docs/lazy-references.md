@@ -28,7 +28,8 @@ deleted object alive. Lazy references do all of it.
 - `LAZY_VAR` declares the field as `tmp` and a saved `<name>_ref` beside it, so reading code never changes.
 - After a load, `lazy_ref_note_restored(D)` binds every lazy field of `D`: at once when the target is loaded, or the
   moment it arrives later in the load.
-- When the target is destroyed, lazy and weak fields are cleared, so they never keep a deleted object alive.
+- When the target is destroyed, lazy and weak fields are cleared, so they never keep a deleted object alive. That
+  happens right after the target's `Destroy()`, which can still use them ("if (user.seat == src) free the user").
 
 ## Converting a field a game already saves
 

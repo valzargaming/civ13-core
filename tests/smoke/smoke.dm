@@ -719,6 +719,23 @@ var/global/list/smoke_remote_peers = null
 	var/tmp/obj/smoke_item/user = null
 	var/obj/smoke_item/raw = null
 
+/obj/smoke_seated
+	LAZY_VAR(/obj/smoke_seat, seat)
+	var/tmp/obj/smoke_seat/warm_seat = null
+	var/freed = 0
+
+/obj/smoke_seat
+	var/obj/smoke_seated/sitter = null
+	var/stays = FALSE
+
+/obj/smoke_seat/Destroy(force)
+	if (stays)
+		return QDEL_HINT_LETMELIVE
+	if (sitter)
+		sitter.freed = (sitter.seat == src) + (sitter.warm_seat == src)
+		sitter = null
+	return ..()
+
 /obj/smoke_floor_linker
 	LAZY_VAR(/obj/smoke_thing, spot)
 
@@ -938,6 +955,18 @@ var/global/smoke_failed = FALSE
 	smoke_check(restored.partner == far, "a restored datum binds its lazy fields again")
 	qdel(far)
 	smoke_check(isnull(linker.partner) && isnull(restored.partner), "a lazy field clears when its target is destroyed")
+	var/obj/smoke_seated/sitting = new(locate(4, 4, 1))
+	var/obj/smoke_seat/seat = new(locate(4, 4, 1))
+	SET_LAZY_ON(sitting, seat, seat)
+	SET_WEAK_ON(sitting, warm_seat, seat)
+	seat.sitter = sitting
+	seat.stays = TRUE
+	qdel(seat)
+	smoke_check(sitting.seat == seat && sitting.warm_seat == seat, "a target that asks to live keeps the fields that point at it")
+	seat.stays = FALSE
+	qdel(seat)
+	smoke_check(sitting.freed == 2 && isnull(sitting.seat) && isnull(sitting.warm_seat), "a target's Destroy() still finds the fields that point at it, and they clear after it")
+	qdel(sitting)
 	core_hooks_instance = new /datum/core_hooks/smoke_loading
 	var/obj/smoke_linker/waiter = new(locate(1, 1, 1))
 	var/datum/lazy_ref/late_ref = new
