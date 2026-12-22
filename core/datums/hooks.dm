@@ -74,7 +74,7 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/remote_field_allowed(field, atom/movable/A)
 	return FALSE
 
-/// TRUE when the save guard should leave a raw pointer from owner.vars[field] to value as it is
+/// TRUE when the save guard should leave the raw pointer to value in owner's variable field as it is
 /// (for example a game's own link records). The guard already keeps carried things.
 /datum/core_hooks/proc/lazy_guard_skip(datum/owner, field, atom/movable/value)
 	return FALSE
@@ -95,9 +95,17 @@ var/global/datum/core_hooks/core_hooks_instance = null
 	else
 		log_core("[where] failed: [E]")
 
-/// Finishes qdel(): the base drops the datum from the map so BYOND can free it. hint is what Destroy() returned
-/// (QDEL_HINT_*), for a game with its own collector.
+/// Runs D's Destroy() for qdel() and returns its hint. A game that measures clean-up times it here.
+/datum/core_hooks/proc/qdel_destroy(datum/D, force)
+	return D.Destroy(force)
+
+/// Finishes qdel(): the base drops the datum from the map so BYOND can free it, and deletes natively what never
+/// goes away by itself: a turf stays on the map and an image on its viewers' screens. hint is what Destroy()
+/// returned (QDEL_HINT_*). A game with its own collector overrides it and does the same for those.
 /datum/core_hooks/proc/qdel_finish(datum/D, hint)
+	if (hint == QDEL_HINT_HARDDEL_NOW || (!hint && (isturf(D) || istype(D, /image))))
+		del(D)
+		return
 	if (istype(D, /atom/movable))
 		var/atom/movable/A = D
 		A.loc = null
@@ -120,18 +128,3 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /// Tells the game's staff something they must act on.
 /datum/core_hooks/proc/alert_staff(message)
 	log_core(message)
-
-/// The icon with the masks that cut M into moving limbs (docs/limbs.md lists its states), or null when M has none.
-/datum/core_hooks/proc/limb_mask_icon(mob/M)
-	return null
-
-/// Where M's joints are. A game with other bodies returns one shared copy of its own subtype for each kind.
-/datum/core_hooks/proc/limb_joints(mob/M)
-	if (!limb_joints_shared)
-		limb_joints_shared = new
-	return limb_joints_shared
-
-/// What M wears and holds now, as a new /datum/limb_state, or null when its limbs can't be drawn (dead, hidden,
-/// in a locker).
-/datum/core_hooks/proc/limb_state(mob/M)
-	return null

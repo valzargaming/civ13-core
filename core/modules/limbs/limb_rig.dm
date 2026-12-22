@@ -12,7 +12,7 @@
 
 /mob
 	/// The pieces this mob is drawn with while its limbs move, or null.
-	var/tmp/obj/effect/limb_rig/limb_rig = null
+	var/tmp/obj/effect/limb_rig/limb_rig = null // owned
 
 /// What somebody looks like now, from core_hooks().limb_state(). Overlay lists hold images or appearances.
 /datum/limb_state
@@ -68,15 +68,15 @@
 	density = FALSE
 	vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE
 	appearance_flags = KEEP_TOGETHER | RESET_ALPHA | PIXEL_SCALE
-	var/tmp/mob/owner = null
+	var/tmp/mob/owner = null // holder
 	var/tmp/datum/limb_joints/joints = null
 	/// The game's masks: one state per piece.
 	var/tmp/mask_icon = null
-	var/tmp/obj/effect/limb_source/source = null
+	var/tmp/obj/effect/limb_source/source = null // owned
 	/// A second picture without the skirt, for the forearms of somebody whose skirt covers their hands.
-	var/tmp/obj/effect/limb_source/bare_source = null
-	var/tmp/obj/effect/limb_body/body = null
-	var/tmp/obj/effect/limb_shadow/shadow = null
+	var/tmp/obj/effect/limb_source/bare_source = null // owned
+	var/tmp/obj/effect/limb_body/body = null // owned
+	var/tmp/obj/effect/limb_shadow/shadow = null // owned
 	/// Piece name = /obj/effect/limb_piece
 	var/tmp/list/pieces = null
 	var/tmp/facing = SOUTH

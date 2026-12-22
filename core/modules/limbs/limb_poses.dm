@@ -212,3 +212,18 @@ var/global/datum/limb_joints/limb_joints_shared = null
 	if (facing & (EAST | WEST))
 		return -shoulder_back * mirror
 	return middle + (s == "r" ? -elbow_out : elbow_out) * mirror
+
+/// The icon with the masks that cut M into moving limbs (docs/limbs.md lists its states), or null when M has none.
+/datum/core_hooks/proc/limb_mask_icon(mob/M)
+	return null
+
+/// Where M's joints are. A game with other bodies returns one shared copy of its own subtype for each kind.
+/datum/core_hooks/proc/limb_joints(mob/M)
+	if (!limb_joints_shared)
+		limb_joints_shared = new
+	return limb_joints_shared
+
+/// What M wears and holds now, as a new /datum/limb_state, or null when its limbs can't be drawn (dead, hidden,
+/// in a locker).
+/datum/core_hooks/proc/limb_state(mob/M)
+	return null

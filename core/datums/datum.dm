@@ -36,7 +36,7 @@
 	// Marked before anyone is told, so two things that destroy each other don't loop.
 	D.gc_destroyed = GC_CURRENTLY_BEING_QDELETED
 	SEND_SIGNAL(D, COMSIG_QDELETING, force)
-	var/hint = D.Destroy(force)
+	var/hint = core_hooks().qdel_destroy(D, force)
 	if (!D) // Destroy() deleted it natively
 		return
 	if (hint == QDEL_HINT_LETMELIVE && !force)
@@ -47,8 +47,4 @@
 	D.tag = null // BYOND never frees a datum with a tag
 	// world.time is 0 at start-up, so a datum destroyed then still reads as destroyed.
 	D.gc_destroyed = max(1, world.time)
-	// A turf stays on the map and an image on its viewers' screens until they are deleted natively.
-	if (hint == QDEL_HINT_HARDDEL_NOW || (!hint && (isturf(D) || istype(D, /image))))
-		del(D)
-		return
 	core_hooks().qdel_finish(D, hint)

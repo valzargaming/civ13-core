@@ -22,6 +22,8 @@ def main():
     root = Path(__file__).resolve().parents[2]
     work = Path(tempfile.mkdtemp(prefix='core-smoke-'))
     shutil.copy2(root / 'core.dme', work / 'smoke.dme')
+    for name in ('core_timers.dme', 'core_base.dme'):
+        shutil.copy2(root / name, work)
     shutil.copytree(root / 'core', work / 'core')
     shutil.copytree(root / 'tests', work / 'tests')
     with open(work / 'smoke.dme', 'a', encoding='utf-8') as dme:
