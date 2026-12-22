@@ -919,9 +919,22 @@ var/global/smoke_failed = FALSE
 	loaded.raw = lazy_ref(bound_later)
 	lazy_ref_guard_restore_fields(loaded, list("raw", "partner_ref", "no_such_field"))
 	smoke_check(loaded.raw == bound_later, "the loader binds every guarded field it set")
+	// A field converted since the save: the loader set it straight, its reference comes when the load ends.
+	core_hooks_instance = new /datum/core_hooks/smoke_loading
+	var/obj/smoke_linker/converted = new(locate(1, 1, 1))
+	smoke_check(lazy_field_saved_raw(converted, "partner", list("partner")) && !lazy_field_saved_raw(converted, "partner", list("partner", "partner_ref")) && !lazy_field_saved_raw(converted, "raw", list("raw")), "a save from before a field was converted is told apart")
+	converted.set_link_field("raw", bound_later)
+	converted.partner = bound_later
+	lazy_fields_adopt(converted, list("partner"))
+	smoke_check(converted.raw == bound_later && isnull(converted.partner_ref), "a converted field waits for the load to end")
+	bound_later.persistent_id = "w-converted-1"
+	lazy_ref_settle_waiting()
+	smoke_check(converted.partner == bound_later && converted.partner_ref?.target_id == "w-converted-1", "a converted field gets its lazy reference when the load ends")
+	converted.set_link_field("partner", null)
+	smoke_check(isnull(converted.partner) && isnull(converted.partner_ref), "a field set by name goes through its lazy reference")
+	qdel(converted)
 	qdel(bound_later)
 	qdel(loaded)
-	core_hooks_instance = new /datum/core_hooks/smoke_loading
 	var/obj/smoke_item/unnamed = new(locate(3, 3, 1))
 	var/obj/smoke_item/twin_a = new(locate(4, 3, 1))
 	var/obj/smoke_item/twin_b = new(locate(4, 3, 1))
