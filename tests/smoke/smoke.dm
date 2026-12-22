@@ -424,6 +424,10 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 
 /obj/smoke_thing/stairs
 
+/obj/smoke_thing/hatch
+
+var/global/smoke_flat_world = FALSE
+
 var/global/list/smoke_floors = list("2,2,1,0")
 var/global/list/smoke_holes = list()
 
@@ -439,8 +443,13 @@ var/global/list/smoke_holes = list()
 /datum/core_hooks/smoke/storey_floor_between(turf/T, storey)
 	return "[T.x],[T.y],[T.z],[storey]" in smoke_floors
 
-/datum/core_hooks/smoke/storey_connector(atom/A)
+/datum/core_hooks/smoke/storey_connector(atom/A, atom/other)
+	if (istype(A, /obj/smoke_thing/hatch))
+		return other && other.loc == A.loc
 	return istype(A, /obj/smoke_thing/stairs)
+
+/datum/core_hooks/smoke/storeys_in_use()
+	return !smoke_flat_world
 
 /datum/core_hooks/smoke/level_above(z)
 	return z == 1 ? 2 : null
@@ -1043,7 +1052,26 @@ var/global/smoke_failed = FALSE
 		on_loft += S
 	smoke_check(storey_locate(/obj/smoke_thing, col_a, loft) == loft && storey_locate(/obj/smoke_thing, col_a, ground) == ground && on_loft.len == 1 && on_loft[1] == loft, "tile lookups see only the asker's storey")
 	var/turf/flat = locate(2, 2, 2)
-	smoke_check(storey_contents(flat, loft) == flat && isnull(storey_locate_at(/obj/smoke_thing, flat, 1)), "a turf with one storey is looked up as it is")
+	var/obj/smoke_thing/on_flat = new(flat, 0)
+	var/obj/smoke_thing/flying = new(flat, 3)
+	smoke_check(storey_locate(/obj/smoke_thing, flat, ground) == on_flat && isnull(storey_locate(/obj/smoke_thing, flat, loft)) && !length(storey_contents(flat, loft)) && !(flying in storey_contents(flat, ground)), "from a loft the open ground beside it is empty, and what flies over it isn't on the ground")
+	smoke_flat_world = TRUE
+	smoke_check(storey_contents(flat, loft) == flat && storey_locate(/obj/smoke_thing, flat, loft) == on_flat && same_storey(ground, loft) && !same_storey(ground, on_flat) && !turf_has_storeys(col_a), "while no storeys are in use a tile is looked up as it is")
+	smoke_flat_world = FALSE
+	// The level above has one storey per tile, so only the open air beside a floor joins the two.
+	var/turf/beside = locate(1, 2, 2)
+	var/obj/smoke_thing/on_ground = new(beside, 0)
+	var/obj/smoke_thing/on_floor = new(flat, 1)
+	smoke_floors += "2,2,2,0"
+	smoke_check(places_connected(on_ground, on_floor) && !places_connected(on_flat, on_floor), "open air beside a floor joins the two even where neither tile has storeys of its own")
+	smoke_floors -= "2,2,2,0"
+	var/obj/smoke_thing/hatch/hatch = new(col_a, 1)
+	smoke_check(!storey_out_of_reach(ground, hatch) && !storey_out_of_reach(steps, loft) && storey_out_of_reach(hatch, on_ground), "a connector can answer for one asker and not another")
+	qdel(on_flat)
+	qdel(flying)
+	qdel(on_ground)
+	qdel(on_floor)
+	qdel(hatch)
 	var/datum/place/up = place_above(col_b, 1)
 	smoke_check(up && up.turf == locate(3, 2, 2) && up.storey == 0 && turf_below(up.turf) == col_b && !place_open_above(col_b, 1), "above the top storey is the lowest storey of the level above, closed without a hole")
 	smoke_holes += "3,2"

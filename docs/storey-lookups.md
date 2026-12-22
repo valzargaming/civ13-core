@@ -13,8 +13,10 @@ acting as walls, water or fire passing through floors.
 | `for (var/x in T)` | `for (var/x in storey_contents(T, who))` |
 | a known storey number | `storey_locate_at(type, T, storey)`, `storey_contents_at(T, storey)` |
 
-`who` is whoever is asking (usually `src`; a held item counts as being on its holder's storey). A turf with only
-the ground storey (`storey_range()` of `list(0, 0)`) is looked up as it is, so maps without storeys pay nothing.
+`who` is whoever is asking (usually `src`; a held item counts as being on its holder's storey). While the
+game's `storeys_in_use()` hook is FALSE the tile is looked up as it is, so a world without storeys pays nothing. Once
+storeys are in use every tile is sorted by storey, also one with only the ground storey: someone in a loft never finds
+what is on the open ground beside it, nor someone on the ground what flies overhead.
 
 A lookup that must see every storey (an explosion that breaks every floor, clearing a tile, map generation) says so
 with `// any storey` on its line.

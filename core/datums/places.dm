@@ -64,40 +64,61 @@
 /proc/same_storey(atom/A, atom/B)
 	var/turf/TA = turf_of(A)
 	var/turf/TB = turf_of(B)
-	return TA && TB && TA.z == TB.z && storey_of(A) == storey_of(B)
+	if (!TA || !TB || TA.z != TB.z)
+		return FALSE
+	return !storeys_in_use() || storey_of(A) == storey_of(B)
 
 // Tile lookups on one storey. locate() and for-in over a turf see every storey on it, so a bed in
 // the loft above or a body in the cellar below would answer for the tile beside someone. These ask
-// about one storey; tools/storeys/check_storey_lookups.py flags lookups that don't. A turf whose
-// storey_range() is only the ground storey costs the same as the plain lookup.
+// about one storey; tools/storeys/check_storey_lookups.py flags lookups that don't. While
+// storeys_in_use() is FALSE they cost the same as the plain lookup.
+
+/// TRUE while anything may be off the ground storey. A game whose world can be flat for a whole
+/// round overrides it with a cheap test (it has made no storey pieces yet), so lookups stay free.
+/datum/core_hooks/proc/storeys_in_use()
+	return TRUE
+
+/// TRUE while anything in this world may be off the ground storey.
+/proc/storeys_in_use()
+	return core_hooks().storeys_in_use()
 
 /// TRUE when T has more than the ground storey.
 /proc/turf_has_storeys(turf/T)
-	var/list/range = T ? core_hooks().storey_range(T) : null
+	if (!T || !storeys_in_use())
+		return FALSE
+	var/list/range = core_hooks().storey_range(T)
 	return length(range) == 2 && (range[1] || range[2])
 
 /// The first thing of type on T on who's storey (storey_of(who)), or null.
 /proc/storey_locate(type, turf/T, atom/who)
+	if (!T)
+		return null
+	if (!storeys_in_use())
+		return locate(type) in T
 	return storey_locate_at(type, T, storey_of(who))
 
 /// The first thing of type on T on storey (0: the ground storey), or null.
 /proc/storey_locate_at(type, turf/T, storey = 0)
-	if (!isturf(T))
-		return T ? locate(type) in T : null
-	if (!turf_has_storeys(T))
+	if (!T)
+		return null
+	if (!isturf(T) || !storeys_in_use())
 		return locate(type) in T
 	for (var/atom/movable/A in T)
 		if (istype(A, type) && !QDELETED(A) && core_hooks().storey_of(A) == storey)
 			return A
 	return null
 
-/// What stands on T on who's storey, for a for-in loop over a tile (T itself when T has one storey).
+/// What stands on T on who's storey, for a for-in loop over a tile (T itself while no storeys are in use).
 /proc/storey_contents(turf/T, atom/who)
+	if (!T || !storeys_in_use())
+		return T
 	return storey_contents_at(T, storey_of(who))
 
-/// What stands on T on storey (0: the ground storey); T itself when T has one storey.
+/// What stands on T on storey (0: the ground storey), T itself while no storeys are in use. T's own
+/// storey_range() doesn't matter: from a loft the open ground beside it is empty, and what flies
+/// over a one-storey tile isn't on its ground.
 /proc/storey_contents_at(turf/T, storey = 0)
-	if (!isturf(T) || !turf_has_storeys(T))
+	if (!isturf(T) || !storeys_in_use())
 		return T
 	. = list()
 	for (var/atom/movable/A in T)
@@ -193,14 +214,18 @@
 // ---------------------------------------------------------------------------
 // Reach and effects between floors
 
+/// TRUE when A or B belongs to the floors on both of its ends as far as the other is concerned. The
+/// game's storey_connector() is also given the other thing, for one that only someone in the right
+/// place reaches from its far side (a trapdoor, from the stairs under it).
+/proc/joins_storeys(atom/A, atom/B)
+	return core_hooks().storey_connector(A, B) || core_hooks().storey_connector(B, A)
+
 /// TRUE when A and B are on different floors (storeys or z-levels) and neither belongs to both, so
 /// neither can reach the other. Turfs are the ground of every storey.
 /proc/storey_out_of_reach(atom/A, atom/B)
 	if (A == B || !istype(A, /atom) || !istype(B, /atom) || isturf(A) || isturf(B) || isarea(A) || isarea(B))
 		return FALSE
-	if (core_hooks().storey_connector(A) || core_hooks().storey_connector(B))
-		return FALSE
-	return !same_storey(A, B)
+	return !same_storey(A, B) && !joins_storeys(A, B)
 
 /// TRUE when A can reach B: within one tile on the same z-level and on a floor it can reach.
 /proc/in_reach(atom/A, atom/B)
@@ -216,7 +241,7 @@
 /proc/places_connected(atom/A, atom/B)
 	if (A == B || !istype(A, /atom) || !istype(B, /atom) || isarea(A) || isarea(B) || isturf(A) || isturf(B))
 		return TRUE
-	if (core_hooks().storey_connector(A) || core_hooks().storey_connector(B))
+	if (joins_storeys(A, B))
 		return TRUE
 	var/datum/place/PA = place_of(A)
 	var/datum/place/PB = place_of(B)
@@ -224,6 +249,13 @@
 		return FALSE
 	if (PA.same_level(PB))
 		return TRUE
+	// On one z-level only the floors between the two storeys matter, whether or not either tile has
+	// storeys of its own: open air beside a loft joins the ground there to the loft.
+	if (PA.turf.z == PB.turf.z)
+		var/low = min(PA.storey, PB.storey)
+		var/high = max(PA.storey, PB.storey)
+		if (storey_column_open(PA.turf, low, high) || storey_column_open(PB.turf, low, high))
+			return TRUE
 	return column_reaches(PA, PB) || column_reaches(PB, PA)
 
 /// TRUE when a floor stands between A and B with no connector: the inverse of places_connected().
