@@ -86,6 +86,10 @@ var/global/list/limb_gait_tracks = null
 
 /// Runs every piece round LIMB_KEYS keys, each from pose_matrices(), for as long as it lasts from the key phase, or only the "upper" or "lower" half of the body. time is that between two keys.
 /obj/effect/limb_rig/proc/loop_all(list/tracks, phase, time, only = null)
+	// Before the loop's animates (limb_cuts.dm); half a body only when the other half stands still.
+	if (!only || (!loop_running && world.time >= moving_until))
+		show_due_cuts()
+	loop_running = TRUE
 	for (var/part in pieces)
 		var/obj/effect/limb_piece/P = pieces[part]
 		if (!only || limb_upper(P.joint) == (only == "upper"))
