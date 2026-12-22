@@ -522,6 +522,9 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 	..()
 	src.storey = storey
 
+/obj/smoke_thing/deck/turn_swing_turns()
+	return TRUE
+
 /obj/smoke_thing/stairs
 
 /obj/smoke_thing/hatch
@@ -1432,6 +1435,38 @@ var/global/smoke_failed = FALSE
 	smoke_check(rig.mode == LIMBS_ONCE && !dancer.limbs_moved("walk", 0, 32, 5), "a step does not break off a movement")
 	qdel(dancer)
 	smoke_check(QDELETED(rig) && isnull(rig.owner), "limbs go with their mob")
+
+	// Turning swings: a raft of three decks and a rider comes round a quarter turn about (2, 2).
+	var/obj/smoke_thing/deck/aft = new(locate(1, 2, 1))
+	var/obj/smoke_thing/deck/mid = new(locate(2, 2, 1))
+	var/obj/smoke_thing/deck/fore = new(locate(3, 2, 1))
+	var/obj/smoke_thing/left_behind = new(locate(1, 1, 1))
+	var/mob/smoke_dancer/rower = new(locate(1, 2, 1))
+	var/list/raft_was = list()
+	var/list/raft_dirs = list()
+	for (var/atom/movable/aboard in list(aft, mid, fore, left_behind, rower))
+		aboard.dir = EAST
+		raft_was[aboard] = aboard.loc
+		raft_dirs[aboard] = aboard.dir
+	aft.loc = locate(2, 1, 1)
+	fore.loc = locate(2, 3, 1)
+	rower.loc = aft.loc
+	left_behind.loc = locate(4, 1, 1)
+	for (var/atom/movable/aboard in list(aft, mid, fore, rower))
+		aboard.dir = NORTH
+	turn_swing_starts = list()
+	var/list/not_swung = turn_swing_all(raft_was, raft_dirs, null, turn_swing_span(raft_was))
+	var/list/aft_start = turn_swing_starts[aft]
+	var/list/rower_start = turn_swing_starts[rower]
+	turn_swing_starts = null
+	smoke_check(turn_swing_last[1] == 2 && turn_swing_last[2] == 2 && turn_swing_last[3] == 90 && turn_swing_last[4] == 4 && turn_swing_last[5] == 3 && not_swung.len == 1 && not_swung[1] == left_behind, "a quarter turn is found, and what did not come along is left out ([json_encode(turn_swing_last)])")
+	smoke_check(aft_start[1] == 32 && aft_start[2] == 64 && round(aft_start[3], 1) == 90 && rower_start[1] == 32 && rower_start[2] == 64 && !rower_start[3], "decks start where they stood, turned back, and a rider upright ([json_encode(aft_start)], [json_encode(rower_start)])")
+	smoke_check(rower.turn_swing_arc && rower.own_step_animate_flags() == ANIMATION_PARALLEL && isnull(rower.turn_swing_walked()), "a rider who stands still keeps their arc")
+	rower.loc = locate(2, 2, 1)
+	rower.turn_swing_walked()
+	smoke_check(abs(rower.turn_swing_arc[6]) < 0.01 && abs(rower.turn_swing_arc[7]) < 0.01, "and one who steps goes on from where they stand now")
+	for (var/atom/movable/aboard in list(aft, mid, fore, left_behind, rower))
+		qdel(aboard)
 
 	side_camera.watching = FALSE
 	side_camera.tick()

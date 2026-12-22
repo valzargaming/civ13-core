@@ -5,6 +5,7 @@
 // BEGIN_INCLUDE
 #include "core\__defines\host.dm"
 #include "core\__defines\limbs.dm"
+#include "core\__defines\vehicles.dm"
 #include "core\__defines\rounds.dm"
 #include "core\__defines\side_view.dm"
 #include "core\__defines\tech.dm"
@@ -31,4 +32,5 @@
 #include "core\modules\regions\remote_lookup.dm"
 #include "core\modules\rounds\rulesets.dm"
 #include "core\modules\tech\tech_levels.dm"
+#include "core\modules\vehicles\turn_swing.dm"
 // END_INCLUDE
