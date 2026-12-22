@@ -980,6 +980,9 @@ var/global/smoke_failed = FALSE
 	walker.name = "Bea"
 	walker.key = "walker"
 	smoke_check(istext(V.depart(walker, "moon")) && !QDELETED(walker), "a trip to a region the agent does not serve is refused and the body stays")
+	V.leaving = list("walker")
+	smoke_check(V.depart(walker, "south") == "You are already setting off." && !QDELETED(walker), "a second departure while the first is recorded is refused")
+	V.leaving = null
 	smoke_check(isnull(V.depart(walker, "south")) && QDELETED(walker) && findtext(T.escrowed, "Bea"), "a recorded trip removes the body after the agent holds its payload")
 	smoke_check(V.poll() == 1 && V.waiting && V.waiting["arriver"] && V.waiting["arriver"].name == "Ada", "an arriving character is built and waits for its player")
 	var/mob/smoke_traveller/ghost = new(locate(3, 3, 1))
@@ -988,7 +991,14 @@ var/global/smoke_failed = FALSE
 	smoke_check(QDELETED(ghost), "a replayed departure removes the body again")
 	V.replay(list("kind" = "return", "payloads" = list(json_encode(list("owner" = "back", "name" = "Cal")))))
 	smoke_check(V.waiting["back"] && V.waiting["back"].name == "Cal", "a replayed return builds the body again")
+	var/mob/back = V.waiting["back"]
+	V.replay(list("kind" = "remove", "payloads" = list(json_encode(list("owner" = "back")))))
+	smoke_check(QDELETED(back) && !V.waiting["back"], "a replayed departure of someone nobody claimed yet removes the waiting body")
 	smoke_check(V.destination("someone")["home"] == "south" && V.player_link(null, "south") == "byond://play.example.org:2005", "the gateway finds a character's home region and its link")
+
+	smoke_check(V.guest_key("Guest-123") && !V.guest_key("Guest-Star") && !V.guest_key("Val") && V.destination("guest123", TRUE)["home"] == "north", "a guest starts in the start region")
+	T.verdict = "HOME"
+	smoke_check(isnull(V.destination("someone")["home"]) && V.destination("someone")["wait"], "an account whose home is the gateway itself is not sent round in a circle")
 
 	// Agent API.
 	var/datum/agent_api/api = new

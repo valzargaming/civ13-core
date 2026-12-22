@@ -41,18 +41,46 @@ var/global/datum/region_travel/region_travel_instance = null
 	var/list/waiting = null
 	// Accounts the gateway is sending on now.
 	var/list/forwarding = null
+	// Accounts whose departure is being recorded now.
+	var/list/leaving = null
 
 // ---------------------------------------------------------------------------
 // Game hooks
 
 /// Packs a body for travel. Returns the payload (a list holding at least "owner", the account), or
-/// text saying why it cannot travel (something it carries cannot be rebuilt, say).
+/// text saying why it cannot travel (something it carries cannot be rebuilt, say). json_encode() keeps only
+/// six significant digits, so a number that needs more (a world.realtime deadline) goes in as text.
 /datum/region_travel/proc/pack(mob/M)
 	return "This world has no way to pack a traveller."
 
 /// Builds a body from a payload, for an arrival (incoming) or a refused trip coming back. Never sleeps.
 /// Returns the body, or null when the payload cannot be built here.
 /datum/region_travel/proc/build(list/payload, incoming)
+	return null
+
+/// TRUE when a payload is one this game's build() takes. Asked before a trip is recorded and again on
+/// arrival, so what the destination would drop never leaves. Every region runs the same rules.
+/datum/region_travel/proc/payload_valid(list/payload)
+	return TRUE
+
+/// Why M may not set off for region id now (too far from the gate, hurt), or null. Asked again after
+/// each wait, since M can move while a sleeping region is woken.
+/datum/region_travel/proc/departure_refusal(mob/M, id)
+	return null
+
+/// TRUE for a BYOND guest key ("Guest-" and digits, with a W before them in the web client).
+/datum/region_travel/proc/guest_key(key)
+	if (!istext(key) || findtext(key, "Guest-") != 1)
+		return FALSE
+	for (var/i in (copytext(key, 7, 8) == "W" ? 8 : 7) to length(key))
+		var/c = text2ascii(key, i)
+		if (c < 48 || c > 57)
+			return FALSE
+	return TRUE
+
+/// Finds a body that arrived in an earlier boot and still waits for account: the waiting list is not
+/// saved, so a game whose saves hold such bodies marks them and finds them here. Returns the body or null.
+/datum/region_travel/proc/saved_arrival(account)
 	return null
 
 /// Takes a body that left (or whose departure was replayed) out of the world. Never sleeps.
@@ -105,36 +133,67 @@ var/global/datum/region_travel/region_travel_instance = null
 		payload = json_decode(text)
 	catch
 		return null
-	if (!islist(payload) || !istext(payload["owner"]) || !length(payload["owner"]))
+	if (!islist(payload) || !istext(payload["owner"]) || !length(payload["owner"]) || !payload_valid(payload))
 		return null
 	return payload
 
-/// TRUE when region id can take travellers from here.
+/// TRUE when region id can take travellers from here. One that sleeps is open: depart() wakes it.
 /datum/region_travel/proc/peer_open(id)
 	var/datum/transfer_agent/A = transfer_agent()
 	var/datum/region_directory/D = region_directory()
-	return A.ready() && (id in A.peers) && D.peers && D.peers[id] && id != D.region
+	return A.ready() && (id in A.peers) && D.peers[id] && id != D.region && !D.peer_closed(id) && !D.peer_transfers_held(id)
 
 /// Sends body M to region id. Returns null when it left, or text saying why it did not. Sleeps while
-/// the agent records the trip: the game keeps the body still meanwhile (in a gate, say), so what was
-/// packed is what leaves.
+/// a sleeping region is woken and while the agent records the trip: the game keeps the body still
+/// meanwhile (in a gate, say), so what was packed is what leaves.
 /datum/region_travel/proc/depart(mob/M, id)
 	if (!M || QDELETED(M) || !M.ckey)
 		return "Only a player's character can travel."
+	// A guest key passes to someone else later, who would be handed the body.
+	if (guest_key(M.key))
+		return "Only players with a BYOND account can travel."
+	var/account = M.ckey
+	// A second request while the first is being recorded would send the same body twice.
+	if (account in leaving)
+		return "You are already setting off."
+	LAZYADD(leaving, account)
+	try
+		. = depart_now(M, id, account)
+	catch (var/exception/E)
+		core_hooks().alert_staff("Region travel: [account]'s departure to [id] failed: [E].")
+		. = "Something went wrong with the trip. Ask an admin."
+	LAZYREMOVE(leaving, account)
+
+/// Why M can't set off for region id now, or null.
+/datum/region_travel/proc/refusal(mob/M, id, account)
+	if (!M || QDELETED(M) || M.ckey != account)
+		return "Only a player's character can travel."
 	if (!peer_open(id))
 		return "The way to that land is closed right now."
+	return departure_refusal(M, id)
+
+/datum/region_travel/proc/depart_now(mob/M, id, account)
+	. = refusal(M, id, account)
+	if (.)
+		return
+	// The player is sent there at once, so the region must answer first.
+	. = region_directory().ready_peer(id, M.client) || transfer_agent().travel_problem(id) || refusal(M, id, account)
+	if (.)
+		return
 	var/list/payload = pack(M)
 	if (istext(payload))
 		return payload
 	var/text = encode(payload)
-	if (!text || payload["owner"] != M.ckey)
+	// The destination decodes with the same rules: never record what it would drop.
+	if (!text || payload["owner"] != account || !decode(text))
 		return "This character cannot be packed for the trip."
 	var/client/C = M.client
 	var/list/result = transfer_agent().begin_effect("/escrow", list("peer" = id, "payloads" = list(text), "fast" = 1))
 	if (!result)
 		return "The trip could not be recorded. Nothing left; try again in a minute."
 	// The escrow is recorded: the body leaves now, without sleeping.
-	remove_traveller(M)
+	if (M && !QDELETED(M))
+		remove_traveller(M)
 	if (C)
 		send_player(C, id)
 	return null
@@ -183,7 +242,12 @@ var/global/datum/region_travel/region_travel_instance = null
 		return
 	for (var/text in payloads)
 		var/list/payload = decode(text)
-		var/mob/M = payload ? build(payload, incoming) : null
+		var/mob/M = null
+		// One character that fails to build must not cost the rest of the party theirs.
+		try
+			M = payload ? build(payload, incoming) : null
+		catch (var/exception/E)
+			core_hooks().log_core("Region travel: building [payload["owner"]]'s character failed: [E].")
 		if (!M)
 			core_hooks().alert_staff("Region travel: [payload ? payload["owner"] : "an unreadable"] character could not be built here and was dropped.")
 			continue
@@ -200,15 +264,16 @@ var/global/datum/region_travel/region_travel_instance = null
 
 /// Gives client C the body waiting for them. TRUE when they now play it.
 /datum/region_travel/proc/claim(client/C)
-	if (!C || !waiting)
+	if (!C || guest_key(C.key))
 		return FALSE
-	var/mob/M = waiting[C.ckey]
+	var/account = C.ckey
+	var/mob/M = waiting ? waiting[account] : null
 	if (!M || QDELETED(M))
-		LAZYREMOVE(waiting, C.ckey)
+		LAZYREMOVE(waiting, account)
+		M = saved_arrival(account)
+	if (!M || QDELETED(M) || !hand_over(C, M))
 		return FALSE
-	if (!hand_over(C, M))
-		return FALSE
-	LAZYREMOVE(waiting, C.ckey)
+	LAZYREMOVE(waiting, account)
 	return TRUE
 
 /// Replays one confirmed effect a reloaded save does not hold yet (from the transfer agent).
@@ -219,7 +284,14 @@ var/global/datum/region_travel/region_travel_instance = null
 	if (kind == "remove")
 		for (var/text in entry["payloads"])
 			var/list/payload = decode(text)
-			var/mob/M = payload ? find_traveller(payload) : null
+			if (!payload)
+				core_hooks().alert_staff("Region travel: an unreadable departure could not be replayed.")
+				continue
+			// Someone who arrived and left again since the save is still a body waiting for its player.
+			var/mob/M = waiting ? waiting[payload["owner"]] : null
+			if (!M || QDELETED(M))
+				M = find_traveller(payload)
+			LAZYREMOVE(waiting, payload["owner"])
 			if (M)
 				var/client/C = M.client
 				remove_traveller(M)
@@ -232,10 +304,12 @@ var/global/datum/region_travel/region_travel_instance = null
 // Gateway
 
 /// Where the gateway sends account next: list("home" = region id), or list("wait" = what to tell them). Sleeps.
-/datum/region_travel/proc/destination(account)
+/// guest is TRUE for a guest key.
+/datum/region_travel/proc/destination(account, guest = FALSE)
 	var/datum/region_directory/D = region_directory()
 	var/datum/transfer_agent/A = transfer_agent()
-	if (!A.enabled())
+	// Guests own no character: they start where new players do, and no home is claimed for them.
+	if (guest || !A.enabled())
 		return list("home" = D.start_region)
 	var/list/answer = A.request("/account", list("ckey" = account, "op" = "claim"))
 	var/list/result = answer && answer["ok"] && islist(answer["result"]) ? answer["result"] : null
@@ -244,7 +318,7 @@ var/global/datum/region_travel/region_travel_instance = null
 	switch (result["verdict"])
 		if ("ELSEWHERE")
 			var/home = result["home"]
-			if (istext(home) && D.peers && D.peers[home] && home != D.region)
+			if (istext(home) && D.peers[home])
 				return list("home" = home)
 			core_hooks().log_core("Gateway: [account]'s home [home] is not a region of this group.")
 			return list("wait" = "Your land is not known here. Ask an admin.")
@@ -252,8 +326,12 @@ var/global/datum/region_travel/region_travel_instance = null
 			return list("wait" = "Your account is being settled. Waiting for the world directory...")
 		if ("TRAVELLING")
 			return list("wait" = "Your character is still on its way between lands. You are sent on once it arrives.")
-		if ("HOME", "NEW")
+		if ("NEW")
 			return list("home" = D.start_region)
+		if ("HOME")
+			// Nobody can live in the gateway. The start region would refuse the player and send them back.
+			core_hooks().alert_staff("[account]'s home is recorded as the gateway [D.region], where nobody can play. Send them to another region.")
+			return list("wait" = "Your home land could not be worked out. An admin has been told.")
 	return list("wait" = "The world directory gave no answer yet. Waiting...")
 
 /// Sends client C on from the gateway, trying for a while. TRUE when linked.
@@ -263,20 +341,33 @@ var/global/datum/region_travel/region_travel_instance = null
 		return FALSE
 	var/account = C.ckey
 	LAZYADD(forwarding, account)
+	var/datum/region_directory/D = region_directory()
 	var/deadline = world.time + REGION_TRAVEL_GATEWAY_WAIT
 	var/last_said = null
 	. = FALSE
-	while (C && world.time < deadline)
-		var/list/route = destination(account)
+	while (C)
+		var/list/route = destination(account, guest_key(C.key))
 		if (!C)
 			break
-		if (route["home"] && send_player(C, route["home"]))
+		var/home = route["home"]
+		var/said = route["wait"]
+		var/list/peer = home ? D.peers[home] : null
+		if (peer && peer["state"] != "UP")
+			said = D.ready_peer(home, C)
+			if (!said)
+				continue // waking it can take minutes: ask again where they live before sending them
+		else if (home && send_player(C, home))
 			. = TRUE
 			break
-		var/said = route["wait"] || "The way on is not open yet. Waiting..."
+		if (!C)
+			break
+		if (!said)
+			said = "The way on is not open yet. Waiting..."
 		if (said != last_said)
 			tell(C, said)
 			last_said = said
+		if (world.time >= deadline)
+			break
 		sleep(REGION_TRAVEL_GATEWAY_RETRY)
 	if (!. && C)
 		tell(C, "You could not be sent on yet. Reconnect to try again.")
