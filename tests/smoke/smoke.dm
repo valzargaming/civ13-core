@@ -771,7 +771,9 @@ var/global/list/smoke_remote_peers = null
 	return !hidden
 
 /datum/core_hooks/smoke/limb_rig_type(mob/M)
-	return /obj/effect/limb_rig/smoke
+	return istype(M, /mob/smoke_dancer/worker) ? /obj/effect/limb_rig/person : /obj/effect/limb_rig/smoke
+
+/mob/smoke_dancer/worker
 
 /datum/limb_routine/smoke
 	hands_free = TRUE
@@ -1465,6 +1467,33 @@ var/global/smoke_failed = FALSE
 	rig = dancer.limbs()
 	rig.once(list(list(5, "ease", limb_pose(ra = 120))))
 	smoke_check(rig.mode == LIMBS_ONCE && !dancer.limbs_moved("walk", 0, 32, 5), "a step does not break off a movement")
+	// People: every kind of work has a pose for each stroke, from every side, and a tool angle for each of them.
+	var/list/odd_work = list()
+	for (var/kind in list("chop", "mine", "dig", "hammer", "chisel", "saw", "wrench", "pry", "weld", "crank", "grind", "churn", "haul", "climb", "scrub", "sweep", "till", "reap", "scoop", "sew", "treat", "gather", "milk", "search", "butcher", "press", "load", "drink", "eat", "pour", "read", "write", "kindle", "fish", "pray", "lift", "push", "struggle", "weave", "spin thread"))
+		for (var/way in list(NORTH, SOUTH, EAST, WEST))
+			var/list/strokes = limb_kept_strokes(kind, way)
+			var/list/angles = limb_tool_angles(kind, way)
+			if (!length(strokes) || (angles && angles.len != strokes.len))
+				odd_work |= kind
+			for (var/list/stroke in strokes)
+				if (!islist(stroke[3]) || !(stroke[1] > 0))
+					odd_work |= kind
+	smoke_check(!odd_work.len, "each kind of work has its strokes and tool angles ([odd_work.Join(", ")])")
+	smoke_check(limb_act_moves("slash", EAST, FALSE) == limb_act_moves("slash", EAST, FALSE) && limb_act_moves("slash", WEST, FALSE) != limb_act_moves("slash", EAST, FALSE) && isnull(limb_act_moves("no such act", EAST, FALSE)), "an act is worked out once for each facing")
+	var/mob/smoke_dancer/worker/worker = new(locate(2, 2, 1))
+	var/obj/effect/limb_rig/person/hands = worker.limbs()
+	var/shift = hands.work("mine", locate(3, 2, 1))
+	smoke_check(shift && hands.mode == LIMBS_WORKING && !hands.act("slash") && !hands.work("dig"), "work moves the limbs, and nothing breaks into it")
+	hands.work_ended(shift - 1)
+	smoke_check(!hands.work_over, "only its own timed action ends the work")
+	hands.work_ended(shift)
+	smoke_check(hands.work_over && hands.act("slash") && hands.acting && hands.mode == LIMBS_ONCE, "a blow follows work that is over")
+	smoke_check(hands.take_stance("level", FALSE, 0) && hands.stance == "level" && worker.limbs_moved("walk", 32, 0, 5) == FALSE, "a stance is taken up")
+	hands.drop_stance("grip")
+	smoke_check(hands.stance == "level", "only the stance named is let go")
+	hands.drop_stance()
+	qdel(worker)
+	smoke_check(QDELETED(hands), "a worker's limbs go with them")
 	// Outfits cut once: two tiles in one picture, the higher layer on top wherever it is in the list.
 	var/image/over_all = image('smoke_tile.dmi', layer = 5)
 	over_all.color = "#ff0000"

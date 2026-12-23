@@ -5,6 +5,15 @@
 #define LIMBS_GAIT 1 // walking and the like
 #define LIMBS_ONCE 2 // a single movement
 #define LIMBS_ROUTINE 3 // a /datum/limb_routine
+#define LIMBS_WORKING 4 // timed work, in rounds (/obj/effect/limb_rig/person)
+#define LIMBS_SITTING 5 // sitting (/obj/effect/limb_rig/person)
+
+// What /obj/effect/limb_rig/person/held_shape() says of the thing in a hand.
+#define LIMB_HELD_GUN 1 // it has a barrel and a stock
+#define LIMB_HELD_HAFT 2 // its head sits across its handle: an axe, a pick, a hammer
+#define LIMB_HELD_BOW 4 // it is drawn upright, whole from the front only
+#define LIMB_HELD_EDGE 8 // one side of it cuts, so the wrist turns that side into the stroke
+#define LIMB_HELD_LONG 16 // a long gun, seen nearly end on when it points at the viewer
 
 /// Keys in one round of a looping movement.
 #define LIMB_KEYS 8
