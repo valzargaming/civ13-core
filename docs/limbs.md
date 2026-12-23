@@ -79,6 +79,31 @@ R.rest()
 
 Use `strike(pose, time, easing, only)` with `only` set to `"upper"` or `"lower"` to move only the arms and trunk or only the legs.
 
+## People at work, in fights and by day
+
+`/obj/effect/limb_rig/person` is a rig that does what people do. Return it, or your own subtype, from `limb_rig_type(M)`.
+
+| Call | What it does |
+| --- | --- |
+| `act(name, left)` | One movement from start to end: a blow, a wave, a hand on a lever. Walking, the legs go on and only the trunk and arms do it |
+| `take_stance(name, left, time)`, `drop_stance(name)` | A pose kept up for a time, or for as long as `stance_ok()` says |
+| `work(kind, target, left)`, `work_ended(number)` | Work in rounds, around a timed action. Give the number `work()` returned back to `work_ended()` |
+| `sit(pose_for)` | Sitting, in the pose a proc gives for each facing |
+| `ready()` | Whether the limbs are free for any of these |
+
+The movements are lists of poses, shared by every game and named in these files:
+
+| File | Movements |
+| --- | --- |
+| `limb_moves_fight.dm` | `slash`, `chop`, `thrust`, `stab`, `jab`, `kick`, `shove`, `shield bash`, `shield up`, `parry`, `hit front`, `hit back` and more. A name with ` both` uses both hands |
+| `limb_moves_shoot.dm` | `level`, `pistol`, `bow drawn`, `sling`, each with a ` shot`, and `bolt`, `cock`, `magazine`, `round` |
+| `limb_moves_everyday.dm` | Gestures, and handling things: `throw`, `pick up`, `eat`, `open door`, `pull lever` |
+| `limb_moves_furniture.dm` | Drawers, shelves, ovens, `weave`, `spin thread`, `pump handle` |
+| `limb_moves_work.dm` | Work: `chop`, `mine`, `dig`, `hammer`, `chisel`, `saw`, `till`, `reap`, `gather`, `grind`, `stir`, `sew`, `treat`, `haul`, `push` and more. Any act above can be work too |
+| `limb_ways.dm` | More gaits: `haul`, `tow`, `limp`, `wade`, `swim`, `stroll`, `panic run`. Return `limb_way_sizes()` from `limb_gaits()` to have them |
+
+A game adds movements of its own through the `limb_act_moves(act)` hook, which is asked first. Say what is in a hand with `held_shape(s)`, so that a sword points where it strikes and a pick swings by its handle.
+
 ## Turned views
 
 A player whose map is turned sees another side of everybody. `rig.seen_from(degrees)` returns the rig for that side, made when it is first asked for. Loop over `rigs()` and give each rig the pose for its own `facing`; `strike_all()` does this for a pose that is the same from every side. `to_picture(name)` draws the pieces to a render target, for a game that shows its mobs through one.

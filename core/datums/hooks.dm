@@ -48,10 +48,6 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/open_to_level_above(turf/T)
 	return FALSE
 
-/// Why ruleset can't start here with players (for example the map doesn't suit it), or null.
-/datum/core_hooks/proc/ruleset_refusal(datum/ruleset/ruleset, players)
-	return null
-
 /// The tech scope a thing belongs to (a land, faction or team key). Games with more than one
 /// scope override it; null means "world".
 /datum/core_hooks/proc/tech_scope_of(datum/thing)
