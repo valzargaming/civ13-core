@@ -7,6 +7,9 @@ var/global/datum/core_hooks/core_hooks_instance = null
 
 /// Returns the game's hooks, made on first use.
 /proc/core_hooks()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/core_hooks // checked by DreamChecker; nothing at compile time
+#endif
 	if (!core_hooks_instance)
 		core_hooks_instance = new core_hook_type
 	return core_hooks_instance
