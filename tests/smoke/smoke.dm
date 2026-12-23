@@ -1488,6 +1488,15 @@ var/global/smoke_failed = FALSE
 	smoke_check(!hands.work_over, "only its own timed action ends the work")
 	hands.work_ended(shift)
 	smoke_check(hands.work_over && hands.act("slash") && hands.acting && hands.mode == LIMBS_ONCE, "a blow follows work that is over")
+	for (var/kind in list("fiddle", "strings", "harp", "trumpet", "fife", "pipe", "drum", "frame drum", "horn"))
+		smoke_check(limb_act_moves("play [kind]", EAST, FALSE) && limb_act_moves("play [kind]", SOUTH, TRUE), "music: play [kind]")
+	for (var/dance in limb_dance_names())
+		var/beats = 0
+		for (var/list/move in limb_dance_steps(dance))
+			beats += move[1]
+			smoke_check(islist(move[4]), "every step of [dance] has a pose")
+		smoke_check(beats > 0 && round(beats) == beats, "a round of [dance] is whole beats")
+	smoke_check(limb_sit_pose(EAST) && limb_sit_pose(SOUTH), "sitting has a pose from the side and the front")
 	smoke_check(hands.take_stance("level", FALSE, 0) && hands.stance == "level" && worker.limbs_moved("walk", 32, 0, 5) == FALSE, "a stance is taken up")
 	hands.drop_stance("grip")
 	smoke_check(hands.stance == "level", "only the stance named is let go")

@@ -19,7 +19,7 @@ var/global/list/limb_act_cache = null
 	var/key = "[act]-[way]-[!!left]"
 	LAZYINITLIST(limb_act_cache)
 	if (isnull(limb_act_cache[key]))
-		var/list/written = core_hooks().limb_act_moves(act) || limb_fight_moves(act) || limb_shoot_moves(act) || limb_gesture_moves(act) || limb_handling_moves(act) || limb_furniture_moves(act)
+		var/list/written = core_hooks().limb_act_moves(act) || limb_fight_moves(act) || limb_shoot_moves(act) || limb_gesture_moves(act) || limb_handling_moves(act) || limb_furniture_moves(act) || limb_music_moves(act)
 		var/list/moves = list()
 		for (var/list/move in written)
 			moves += list(list(move[1], move[2], limb_faced(move[3], move[4], move.len > 4 ? move[5] : null, way, left)))
