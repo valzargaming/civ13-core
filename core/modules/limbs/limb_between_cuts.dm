@@ -34,7 +34,7 @@
 /// Makes the pictures for so many degrees past a quarter.
 /datum/limb_outfit/proc/cut_between(degrees)
 	var/list/parts = icon_states(icon)
-	var/icon/made = new
+	var/list/finished = list()
 	pixels = list()
 	for (var/way in list(SOUTH, EAST, NORTH, WEST))
 		var/next = turn(way, 90)
@@ -43,7 +43,7 @@
 			if (part == "gear")
 				continue // on the head
 			var/icon/piece = between_picture(part, way, next, degrees)
-			made.Insert(piece, "[part]-[way]")
+			finished["[part]-[way]"] = piece
 			pictures[part] = piece
 			limb_cut_pause()
 		// The whole body too, for somebody who stands still.
@@ -56,13 +56,18 @@
 				continue
 			var/shade = limb_between_shade(part, i)
 			if (shade)
+				piece = icon(piece)
 				piece.Blend(shade, ICON_MULTIPLY)
 			if (body)
 				body.Blend(piece, ICON_OVERLAY)
 			else
-				body = piece
-		made.Insert(body, "whole-[way]")
+				body = icon(piece)
+		finished["whole-[way]"] = body
 		limb_cut_pause()
+	// Put together in one go, as in cut().
+	var/icon/made = new
+	for (var/state in finished)
+		made.Insert(finished[state], state)
 	pixels = null
 	limb_outfits_cut++
 	LAZYSET(between, "[degrees]", list(fcopy_rsc(made), world.time + LIMB_BETWEEN_SENT))
