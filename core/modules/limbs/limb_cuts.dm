@@ -33,6 +33,8 @@ var/global/limb_outfits_cut = 0
 	var/look = null
 	/// The same without what covers the hands, or null.
 	var/bare = null
+	/// The same without what hangs on the clothes, or null.
+	var/plain = null
 	/// The masks, the joints and the hem of the rig it was first seen on.
 	var/mask_icon = null
 	var/datum/limb_joints/joints = null
@@ -79,6 +81,9 @@ var/global/limb_outfits_cut = 0
 	if (wide)
 		mould.overlays = state.worn - over_hands
 		O.bare = mould.appearance
+	if (length(state.hanging))
+		mould.overlays = state.worn - state.hanging
+		O.plain = mould.appearance
 	if (limb_outfits.len >= LIMB_OUTFITS_KEPT)
 		limb_outfits.Cut(1, LIMB_OUTFITS_KEPT / 2)
 	limb_outfits[look] = O
@@ -133,13 +138,15 @@ var/global/limb_outfits_cut = 0
 	var/mutable_appearance/no_skirt = bare
 	var/icon/flat = limb_drawn_flat(all.icon, all.overlays, joints.icon_size)
 	var/icon/arms = no_skirt ? limb_drawn_flat(no_skirt.icon, no_skirt.overlays, joints.icon_size) : flat
-	if (!flat || !arms)
+	var/mutable_appearance/no_hanging = plain
+	var/icon/clothes = no_hanging ? limb_drawn_flat(no_hanging.icon, no_hanging.overlays, joints.icon_size) : flat
+	if (!flat || !arms || !clothes)
 		return FALSE
 	var/list/parts = list()
 	for (var/part in list("fill", "torso", "head", "r_upper", "r_fore", "l_upper", "l_fore", "r_thigh", "r_shin", "l_thigh", "l_shin", "l_skirt", "r_skirt"))
 		if (!hem && (part == "l_skirt" || part == "r_skirt"))
 			continue
-		var/icon/piece = part == "fill" ? fill(flat) : icon((part == "r_fore" || part == "l_fore") ? arms : flat)
+		var/icon/piece = part == "fill" ? fill(flat, clothes) : icon((part == "r_fore" || part == "l_fore") ? arms : flat)
 		if (part != "fill")
 			piece.Blend(mask(part), ICON_MULTIPLY)
 		parts[part] = piece
@@ -161,14 +168,15 @@ var/global/limb_outfits_cut = 0
 
 /// Returns what shows of the trunk, side on, when the near arm leaves its place: the clothes just in front of it, and
 /// at the arm's own edge what hangs on the back there, a pack or a cloak, which would come away from the back otherwise.
-/datum/limb_outfit/proc/fill(icon/flat)
-	var/icon/piece = icon(flat)
+/// clothes is the body without what hangs at one spot, so that a lantern does not show twice.
+/datum/limb_outfit/proc/fill(icon/flat, icon/clothes = flat)
+	var/icon/piece = icon(clothes)
 	piece.Blend(mask("fill"), ICON_MULTIPLY)
 	var/icon/trunk = icon(flat)
 	trunk.Blend(mask("torso"), ICON_MULTIPLY)
 	for (var/way in list(EAST, WEST))
 		var/near = way == EAST ? "r" : "l"
-		var/icon/ahead = icon(flat, "", way)
+		var/icon/ahead = icon(clothes, "", way)
 		ahead.Shift(turn(way, 180), joints.fill_shift)
 		ahead.Blend(icon(mask("fill"), "", way), ICON_MULTIPLY)
 		var/icon/arm = icon(mask("[near]_upper"), "", way)
@@ -358,7 +366,7 @@ var/global/list/limb_states_kept = null
 /obj/effect/limb_rig/proc/show_cuts_now()
 	cuts_due = FALSE
 	cut_up = TRUE
-	owner.vis_contents -= list(source, bare_source)
+	owner.vis_contents -= hidden_pictures()
 	for (var/part in pieces)
 		var/obj/effect/limb_piece/P = pieces[part]
 		if (!P.mask && !(part == "gear" && outfit.headgear))
@@ -393,7 +401,7 @@ var/global/list/limb_states_kept = null
 		return
 	cut_up = FALSE
 	if (hung)
-		owner.vis_contents |= list(source, bare_source)
+		owner.vis_contents |= hidden_pictures()
 	for (var/part in pieces)
 		var/obj/effect/limb_piece/P = pieces[part]
 		if (!P.mask && part != "gear")
@@ -402,7 +410,7 @@ var/global/list/limb_states_kept = null
 		P.icon_state = null
 		P.appearance_flags |= KEEP_TOGETHER
 		if (P.mask)
-			P.render_source = source.render_target
+			P.render_source = part == "fill" && plain_source ? plain_source.render_target : source.render_target
 	cut()
 
 #undef LIMB_OUTFITS_KEPT

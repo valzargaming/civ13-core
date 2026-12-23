@@ -35,6 +35,7 @@
 #include "core\modules\limbs\limb_moves_work.dm"
 #include "core\modules\limbs\limb_ways.dm"
 #include "core\modules\limbs\limb_person.dm"
+#include "core\modules\limbs\limb_instruments.dm"
 #include "core\modules\mfd\mfd.dm"
 #include "core\modules\host\host_countdown.dm"
 #include "core\modules\host\host_lifecycle.dm"

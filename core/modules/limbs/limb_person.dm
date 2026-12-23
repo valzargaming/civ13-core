@@ -114,9 +114,17 @@
 		lowered = world.time + 3
 		for (var/obj/effect/limb_rig/person/R in rigs())
 			R.strike(R.seat_pose, 3, "out", "upper")
+		held_lowered()
 	else if (mode == LIMBS_ONCE)
 		lowered = world.time + 3
 		rest(3)
+
+/// Shows what a sitter holds the way it lies in a hand at rest again, once the arms are down.
+/obj/effect/limb_rig/person/proc/held_lowered()
+	set waitfor = FALSE
+	sleep(3)
+	if (owner && mode == LIMBS_SITTING && !arms_busy())
+		held_again()
 
 /// Lets the arms swing with the walk again after they did something else.
 /obj/effect/limb_rig/person/proc/arms_walk_on()
@@ -243,6 +251,7 @@
 		mode = LIMBS_SITTING
 		arms_free()
 	else
+		lowered = world.time + 2
 		rest(2)
 
 /obj/effect/limb_rig/person/proc/work_on(me, atom/target, left)
@@ -335,7 +344,7 @@
 
 /// Returns TRUE while something moves what is in a hand, until the arms are down again.
 /obj/effect/limb_rig/person/proc/held_moving(s)
-	return owner && (acting || stance || world.time < lowered) && !(s in strapped)
+	return owner && (acting || stance || world.time < lowered || (mode == LIMBS_WORKING && !work_over)) && !(s in strapped)
 
 // In-hand pictures are cut away where a standing body hides them: most of a sword seen from behind, the middle of a
 // rifle in the far hand. A thing on the move shows the picture from the other side instead, turned over left to right.
@@ -424,5 +433,9 @@
 			if (!istype(I) || !I.icon)
 				return null
 			. += "[held_shape(s)] \ref[I.icon] [I.icon_state] [I.pixel_x],[I.pixel_y] "
+	// The instrument's piece stays on the rig once it has been played.
+	if (pieces["tune"])
+		var/datum/limb_routine/tune/T = tune()
+		. += "tune[T?.kind][T?.lie] "
 
 #undef STANCE_LOOK

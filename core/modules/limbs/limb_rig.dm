@@ -44,6 +44,8 @@
 	var/list/strapped = null
 	/// Those images of worn that may be a skirt, a robe or a long coat. The core reads the hem from their pixels.
 	var/list/skirts = null
+	/// Those images of worn that hang at one spot, such as a lantern on the belt. Side on, the trunk behind the near arm is filled in with the clothes beside it, without these.
+	var/list/hanging = null
 	/// Filters for the whole figure, such as the line of the water somebody stands in, or null.
 	var/filters = null
 
@@ -90,6 +92,8 @@
 	var/tmp/obj/effect/limb_source/source = null // owned
 	/// A second picture without the skirt, for the forearms of somebody whose skirt covers their hands.
 	var/tmp/obj/effect/limb_source/bare_source = null // owned
+	/// A third without what hangs on the clothes, for the gap under the near arm. Only there when something does.
+	var/tmp/obj/effect/limb_source/plain_source = null // owned
 	var/tmp/obj/effect/limb_body/body = null // owned
 	var/tmp/obj/effect/limb_shadow/shadow = null // owned
 	/// Piece name = /obj/effect/limb_piece
@@ -237,7 +241,7 @@
 		qdel(V)
 	betweens = null
 	if (owner)
-		owner.vis_contents -= list(source, bare_source, src)
+		owner.vis_contents -= hidden_pictures() + src
 		if (owner.limb_rig == src)
 			give_back()
 		owner = null
@@ -252,10 +256,12 @@
 	qdel(shadow)
 	qdel(source)
 	qdel(bare_source)
+	qdel(plain_source)
 	body = null
 	shadow = null
 	source = null
 	bare_source = null
+	plain_source = null
 	return ..()
 
 // ---- What a game's own rig may answer ----
@@ -399,6 +405,27 @@
 	source.overlays = state.worn
 	bare_source.icon = wide ? source.icon : null
 	bare_source.overlays = wide ? state.worn - over_hands : null
+	if (!length(state.hanging))
+		if (plain_source)
+			owner.vis_contents -= plain_source
+			qdel(plain_source)
+			plain_source = null
+	else
+		if (!plain_source)
+			plain_source = new(null)
+			plain_source.render_target = "*limbs-plain-\ref[src]"
+			if (hung)
+				owner.vis_contents += plain_source
+		plain_source.icon = source.icon
+		plain_source.overlays = state.worn - state.hanging
+		plain_source.dir = source.dir
+	var/obj/effect/limb_piece/fill = pieces["fill"]
+	if (!cut_up)
+		fill.render_source = plain_source ? plain_source.render_target : source.render_target
+
+/// Returns the pictures the pieces are cut from, which nobody sees by themselves.
+/obj/effect/limb_rig/proc/hidden_pictures()
+	return plain_source ? list(source, bare_source, plain_source) : list(source, bare_source)
 
 /// Notes afresh what is in the hands, for every side the body is seen from.
 /obj/effect/limb_rig/proc/find_holds()
@@ -527,6 +554,8 @@ var/global/list/limb_cuts_kept = null
 	var/drawn = turn(new_dir, -by)
 	source.dir = drawn
 	bare_source.dir = drawn
+	if (plain_source)
+		plain_source.dir = drawn
 	note_holds()
 	for (var/part in pieces)
 		var/obj/effect/limb_piece/P = pieces[part]

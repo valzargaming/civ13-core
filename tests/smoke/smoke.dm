@@ -1501,6 +1501,17 @@ var/global/smoke_failed = FALSE
 	hands.drop_stance("grip")
 	smoke_check(hands.stance == "level", "only the stance named is let go")
 	hands.drop_stance()
+	// An instrument is drawn at the body instead of in the hand, and only while it is played.
+	var/obj/smoke_item/lute = new(worker)
+	lute.icon = 'smoke_tile.dmi'
+	hands.rest(0)
+	hands.perform(new /datum/limb_routine/tune("strings", lute, 45), 2)
+	var/obj/effect/limb_piece/played = hands.pieces["tune"]
+	var/obj/effect/limb_piece/set_down = hands.pieces["r_held"]
+	smoke_check(played?.alpha == 255 && !set_down.alpha && !smoke_same_matrix(played.transform, matrix()), "a lute is played before the body")
+	hands.rest(0)
+	smoke_check(!played.alpha && set_down.alpha == 255, "and is in the hand again after")
+	qdel(lute)
 	qdel(worker)
 	smoke_check(QDELETED(hands), "a worker's limbs go with them")
 	// Outfits cut once: two tiles in one picture, the higher layer on top wherever it is in the list.
@@ -1536,6 +1547,13 @@ var/global/smoke_failed = FALSE
 	for (var/column in 4 to 9)
 		under_colours += under_arm.GetPixel(column, 16, "", EAST) || "none"
 	smoke_check(under_colours.Join(" ") == "none #ff0000 #0000ff #0000ff #0000ff none", "a pack stays on the back when the arm in front of it moves away ([under_colours.Join(" ")])")
+	var/icon/with_lantern = icon(packed)
+	with_lantern.DrawBox("#ffff00", 9 + rig.joints.fill_shift - 3, 1, 9 + rig.joints.fill_shift - 1, 32)
+	under_arm = pack_outfit.fill(limb_four_ways(with_lantern, ""), limb_four_ways(packed, ""))
+	under_colours = list()
+	for (var/column in 4 to 9)
+		under_colours += under_arm.GetPixel(column, 16, "", EAST) || "none"
+	smoke_check(under_colours.Join(" ") == "none #ff0000 #0000ff #0000ff #0000ff none", "a lantern on the belt does not show a second time under the arm ([under_colours.Join(" ")])")
 	qdel(rig)
 	dancer.dyed = "#00ff00"
 	dancer.dir = EAST

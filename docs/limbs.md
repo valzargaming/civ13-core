@@ -23,7 +23,7 @@ Subtype `/datum/core_hooks`:
 | Hook | The game returns |
 | --- | --- |
 | `limb_mask_icon(M)` | The mask icon for M, or null when M has no limbs. The default is null, so nothing runs until a game overrides it |
-| `limb_state(M)` | A new `/datum/limb_state` with the body, the clothes, what goes with the head and what each hand holds; null when the limbs can't be drawn now |
+| `limb_state(M)` | A new `/datum/limb_state` with the body, the clothes, what goes with the head and what each hand holds, and in `hanging` what hangs at one spot of the clothes, such as a lantern on the belt; null when the limbs can't be drawn now |
 | `limb_joints(M)` | Where the joints are. The default suits a 32 by 32 SS13 human |
 | `limb_rig_type(M)` | The kind of rig M gets. Return a subtype of `/obj/effect/limb_rig` to change how it behaves (below) |
 | `limb_gaits()` | The ways of moving, by name. Copy the default and add to it |
@@ -99,6 +99,7 @@ The movements are lists of poses, shared by every game and named in these files:
 | `limb_moves_shoot.dm` | `level`, `pistol`, `bow drawn`, `sling`, each with a ` shot`, and `bolt`, `cock`, `magazine`, `round` |
 | `limb_moves_everyday.dm` | Gestures, and handling things: `throw`, `pick up`, `eat`, `open door`, `pull lever` |
 | `limb_moves_furniture.dm` | Drawers, shelves, ovens, `weave`, `spin thread`, `pump handle` |
+| `limb_instruments.dm` | An instrument drawn where it is played instead of in one hand: `perform(new /datum/limb_routine/tune("strings", instrument, lie), 2.5)` |
 | `limb_moves_music.dm` | `play strings`, `play fiddle`, `play pipe`, `play drum` and the like; the dances of `limb_dance_names()` for `perform(new /datum/limb_routine/dance("jig"), beat)`; `limb_sit_pose` for `sit()` |
 | `limb_moves_work.dm` | Work: `chop`, `mine`, `dig`, `hammer`, `chisel`, `saw`, `till`, `reap`, `gather`, `grind`, `stir`, `sew`, `treat`, `haul`, `push` and more. Any act above can be work too |
 | `limb_ways.dm` | More gaits: `haul`, `tow`, `limp`, `wade`, `swim`, `stroll`, `panic run`. Return `limb_way_sizes()` from `limb_gaits()` to have them |

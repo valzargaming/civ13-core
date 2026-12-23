@@ -60,11 +60,11 @@
 /// Has the players get this rig of a turned map or not.
 /obj/effect/limb_rig/proc/hang(on)
 	hung = on
-	var/list/all = cut_up ? list(src) : list(source, bare_source, src)
+	var/list/all = cut_up ? list(src) : hidden_pictures() + src
 	if (on)
 		owner.vis_contents |= all
 	else
-		owner.vis_contents -= list(source, bare_source, src)
+		owner.vis_contents -= hidden_pictures() + src
 
 /// Puts the pieces, which nobody had and so were not moved, where they are in what the first rig is in the middle of.
 /obj/effect/limb_rig/proc/resume(obj/effect/limb_rig/main)

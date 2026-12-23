@@ -230,9 +230,13 @@ var/global/list/limb_strokes_kept = null
 				list(3, "out", (side ? limb_pose(ra = 52, re = 40, la = 60, le = 52, lean = 4 * f, head = 8 * f) : limb_pose(ra = 34, re = -86, la = 34, le = -108, nod = 2))),
 				list(1, "in", (side ? limb_pose(ra = 56, re = 44, la = 64, le = 60, lean = 2 * f, head = 8 * f) : limb_pose(ra = 38, re = -92, la = 38, le = -120, nod = 2))))
 		if ("drink", "eat")
-			var/list/up = side ? limb_pose(ra = 58, re = 98, la = 6, lean = (kind == "drink" ? -5 : 2) * f, head = (kind == "drink" ? -12 : 0) * f) : limb_pose(ra = 34, re = -158, la = 6, nod = kind == "drink" ? -0.5 : 0.5)
-			var/list/down = side ? limb_pose(ra = 44, re = 66, la = 6) : limb_pose(ra = 34, re = -122, la = 6)
-			return list(list(3, "ease", up), list(kind == "drink" ? 7 : 3, "line", up), list(3, "ease", down), list(kind == "drink" ? 2 : 4, "line", down))
+			// Hand to the mouth, as in the acts "eat" and "sip"; a drinker leans back and takes longer over it.
+			var/drinks = kind == "drink"
+			var/list/up = side ? limb_pose(ra = 56, re = 116, la = 6, lean = (drinks ? -5 : 2) * f, head = (drinks ? -12 : 0) * f) : limb_pose(ra = -62, re = -116, la = 6, nod = drinks ? -0.6 : 0.6)
+			var/list/down = side ? limb_pose(ra = 34, re = 72, la = 6) : limb_pose(ra = 4, re = -110, la = 6)
+			if (drinks)
+				up["tip"] = 50
+			return list(list(3, "ease", up), list(drinks ? 7 : 3, "line", up), list(3, "ease", down), list(drinks ? 2 : 4, "line", down))
 		if ("feed", "dress")
 			return list(
 				list(4, "ease", side ? limb_pose(ra = 88, re = 10, la = 80, le = 6, lean = 6 * f) : limb_pose(ra = 40, re = -100, la = 40, le = -84)),
