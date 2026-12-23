@@ -301,9 +301,9 @@
 	appearance_flags = KEEP_TOGETHER | KEEP_APART | RESET_ALPHA | PIXEL_SCALE
 	var/tmp/obj/effect/limb_rig/main = null // holder
 	/// The rigs for the quarters before and after it, and which of them sees the body from the side.
-	var/tmp/obj/effect/limb_rig/first = null
-	var/tmp/obj/effect/limb_rig/second = null
-	var/tmp/obj/effect/limb_rig/side = null
+	var/tmp/obj/effect/limb_rig/first = null // holder: they go when main does
+	var/tmp/obj/effect/limb_rig/second = null // holder: they go when main does
+	var/tmp/obj/effect/limb_rig/side = null // holder: they go when main does
 	/// How far clockwise the map is turned for the players it is for, how far that is past the first quarter, and how far the client turns pictures itself.
 	var/tmp/by = 0
 	var/tmp/past = 0
