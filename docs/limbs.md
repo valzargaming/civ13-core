@@ -12,7 +12,7 @@ The pieces hang on the mob in `vis_contents`, so its steps, slides and other ani
 
 Cutting along the masks is work for the players' machines in every frame. So once an outfit has been worn on moving limbs for 2 seconds, the server draws it into one icon and cuts that along the same masks (`limb_cuts.dm`). Everybody who looks the same shares the result. The rigs change over about 1.5 seconds after it is made, when the players have had time to fetch it, and look the same as before.
 
-- `rig.cut_up` tells whether a rig shows such pieces. Change what somebody looks like only through `limbs_dress()`; do not draw on the pieces.
+- `rig.cut_up` tells whether a rig shows such pieces. Change what somebody looks like only through `limbs_dress()`; do not draw on the pieces. The pieces are new objects after the change, so look one up in `rig.pieces` each time instead of keeping it.
 - Something stays on the masks when it can't be one still icon: a body given as an appearance instead of an icon, or a picture with frames, filters, a turn, a colour matrix or a plane of its own.
 - One outfit takes the server about 50 ms, spread over several ticks, and about 5 kB that are not freed before the world ends. After 5000 outfits no more are cut.
 

@@ -1480,6 +1480,7 @@ var/global/smoke_failed = FALSE
 	smoke_check(isnull(limb_drawn_flat('smoke_tile.dmi', stack.overlays, 32)), "an outfit with a filter on it stays on the masks")
 	qdel(rig)
 	dancer.dyed = "#00ff00"
+	dancer.dir = EAST
 	rig = dancer.limbs()
 	var/obj/effect/limb_piece/trunk = rig.pieces["torso"]
 	var/masked = !rig.cut_up && trunk.render_source && length(trunk.filters)
@@ -1487,6 +1488,9 @@ var/global/smoke_failed = FALSE
 		if (rig.cut_up)
 			break
 		sleep(1)
+	var/obj/effect/limb_piece/masked_trunk = trunk
+	trunk = rig.pieces["torso"]
+	smoke_check(QDELETED(masked_trunk) && trunk.joint == "torso" && trunk.mask == "torso" && trunk.layer == masked_trunk.layer && trunk.dir == EAST && (trunk in rig.body.vis_contents) && rig.body.vis_contents.len == rig.pieces.len, "the pieces of an outfit that was cut are new ones, which no move is running on, and face the same way")
 	smoke_check(masked && rig.cut_up && !trunk.render_source && !length(trunk.filters) && trunk.icon == rig.outfit.icon && dancer.vis_contents.len == 1, "an outfit worn for a while gets pieces of its own ([length(icon_states(rig.outfit.icon))] of them)")
 	dancer.dyed = "#ffff00"
 	dancer.limbs_dress()

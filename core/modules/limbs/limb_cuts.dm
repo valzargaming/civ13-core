@@ -307,11 +307,11 @@ var/global/list/limb_states_kept = null
 	if (owner && outfit == O && O.icon)
 		show_cuts()
 
-// A piece swapped while an animate() runs keeps drawing the old look, a render
-// source that is gone, so trunk, arms, legs and head vanished until the move
-// ended (a fighter lost his body for a quarter second after a blow; swapped
-// before a move's animates, or at rest, it was clean). The swap waits for the
-// pieces to stop, or for the start of the next move, before its animates.
+// A piece whose look changes while an animate() still runs on the player's side keeps drawing the old look until its
+// next animate(): a hidden picture that is gone, so trunk, arms, legs and head vanished. The server can't tell when a
+// move is over there (a routine's next move may start half a tick early, and messages don't travel evenly), so the cut
+// pictures go on new pieces, which nothing ever moved. Those start where the last move ends, so the change waits for
+// the pieces to stop or for the start of the next move.
 /// Gives the pieces their own pictures, so that nothing has to be cut out while they move.
 /obj/effect/limb_rig/proc/show_cuts()
 	if (world.time < moving_until || loop_running)
@@ -327,7 +327,7 @@ var/global/list/limb_states_kept = null
 	if (owner && outfit && outfit.icon && outfit.is_ready())
 		show_cuts_now()
 
-/// Swaps the pieces to the cut pictures at once.
+/// Swaps the pieces for new ones with the cut pictures at once.
 /obj/effect/limb_rig/proc/show_cuts_now()
 	cuts_due = FALSE
 	cut_up = TRUE
@@ -336,6 +336,7 @@ var/global/list/limb_states_kept = null
 		var/obj/effect/limb_piece/P = pieces[part]
 		if (!P.mask && !(part == "gear" && outfit.headgear))
 			continue
+		P = fresh_piece(part)
 		P.render_source = null
 		P.filters = null
 		P.overlays = null
@@ -343,6 +344,20 @@ var/global/list/limb_states_kept = null
 		P.appearance_flags &= ~KEEP_TOGETHER
 		P.icon = !hem && (part == "l_skirt" || part == "r_skirt") ? null : outfit.icon
 		P.icon_state = part
+
+/// Puts a new piece in place of one, with its look and where its last move ends, and returns it.
+/obj/effect/limb_rig/proc/fresh_piece(part)
+	var/obj/effect/limb_piece/old = pieces[part]
+	var/obj/effect/limb_piece/P = new old.type(null)
+	P.appearance = old.appearance
+	P.dir = old.dir // the one part of a look that an appearance leaves out
+	P.joint = old.joint
+	P.mask = old.mask
+	pieces[part] = P
+	body.vis_contents += P
+	body.vis_contents -= old
+	qdel(old)
+	return P
 
 /// Shows the pieces through their masks. put_on() has put back what goes with the head.
 /obj/effect/limb_rig/proc/show_masks()
