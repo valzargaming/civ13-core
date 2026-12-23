@@ -99,6 +99,7 @@ The movements are lists of poses, shared by every game and named in these files:
 | `limb_moves_shoot.dm` | `level`, `pistol`, `bow drawn`, `sling`, each with a ` shot`, and `bolt`, `cock`, `magazine`, `round` |
 | `limb_moves_everyday.dm` | Gestures, and handling things: `throw`, `pick up`, `eat`, `open door`, `pull lever` |
 | `limb_moves_furniture.dm` | Drawers, shelves, ovens, `weave`, `spin thread`, `pump handle` |
+| `limb_moves_music.dm` | `play strings`, `play fiddle`, `play pipe`, `play drum` and the like; the dances of `limb_dance_names()` for `perform(new /datum/limb_routine/dance("jig"), beat)`; `limb_sit_pose` for `sit()` |
 | `limb_moves_work.dm` | Work: `chop`, `mine`, `dig`, `hammer`, `chisel`, `saw`, `till`, `reap`, `gather`, `grind`, `stir`, `sew`, `treat`, `haul`, `push` and more. Any act above can be work too |
 | `limb_ways.dm` | More gaits: `haul`, `tow`, `limp`, `wade`, `swim`, `stroll`, `panic run`. Return `limb_way_sizes()` from `limb_gaits()` to have them |
 
