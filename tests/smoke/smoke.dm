@@ -1552,6 +1552,50 @@ var/global/smoke_failed = FALSE
 	var/obj/smoke_thing/deck/mid = new(locate(2, 2, 1))
 	var/obj/smoke_thing/deck/fore = new(locate(3, 2, 1))
 	var/obj/smoke_thing/left_behind = new(locate(1, 1, 1))
+	// Seen from between two quarters: a picture of somebody who stands still, and pieces once they move.
+	var/mob/smoke_dancer/poser = new(locate(1, 3, 1))
+	smoke_check(isnull(poser.limbs_seen_between(90)) && isnull(poser.limbs_seen_between(30)), "no view between two quarters before its pictures are made")
+	var/seen_as = null
+	for (var/i = 1 to 100)
+		sleep(1)
+		seen_as = poser.limbs_seen_between(30)
+		if (seen_as)
+			break
+	var/obj/effect/limb_still/stood = length(poser.limb_stills) ? poser.limb_stills[1] : null
+	smoke_check(seen_as && stood && stood.render_target == seen_as && stood.icon_state == "whole-[SOUTH]" && poser.limb_stills.len == 1 && ("torso-[EAST]" in icon_states(stood.icon)), "somebody who stands still is shown from between two quarters ([seen_as])")
+	poser.dir = EAST
+	poser.limbs_turned()
+	smoke_check(stood.icon_state == "whole-[EAST]" && stood.dir == EAST, "that picture turns with them")
+	poser.limbs_moved("walk", 0, 32, 5)
+	seen_as = poser.limbs_seen_between(30)
+	var/obj/effect/limb_between/angled = length(poser.limb_rig.betweens) ? poser.limb_rig.betweens[1] : null
+	smoke_check(seen_as && angled && angled.render_target == seen_as && QDELETED(stood) && poser.limb_rig.rigs().len == 2, "and moves its limbs when they do")
+	var/list/rest_pose = angled.blend(angled.first.pose_matrices(list()), angled.second.pose_matrices(list()))
+	still = TRUE
+	for (var/joint in rest_pose)
+		if (joint != "r_held" && joint != "l_held" && !smoke_same_matrix(rest_pose[joint], matrix()))
+			still = FALSE
+	smoke_check(still, "at rest the limbs are where that picture has them")
+	poser.limb_rig.strike_all(limb_pose(ra = 90, rl = 30, rk = -60), 4, "ease")
+	var/matrix/arm_up = angled.struck["r_upper"]
+	var/matrix/arm_side = angled.first.pose_matrices(angled.first.pose)["r_upper"]
+	var/matrix/arm_front = angled.second.pose_matrices(angled.second.pose)["r_upper"]
+	smoke_check(!angled.heard_first.len && !angled.heard_second.len && smoke_same_matrix(arm_up, angled.pose_matrices()["r_upper"]) && !smoke_same_matrix(arm_up, arm_side) && !smoke_same_matrix(arm_up, arm_front), "a movement seen from between is between the two")
+	seen_as = poser.limbs_seen_between(30, 90, "one")
+	smoke_check(angled.top == 0 && poser.limb_rig.betweens.len == 2, "players whose clients turn pictures by other quarters get views of their own")
+	smoke_check(poser.limbs_seen_between(30, 0, "two") == angled.render_target && poser.limbs_seen_between(30, 90, "one") == seen_as && poser.limb_rig.betweens.len == 2, "and keep them")
+	var/obj/effect/limb_between/own = poser.limb_rig.betweens[2]
+	qdel(angled)
+	own.lookers = list("one" = world.time)
+	smoke_check(poser.limbs_seen_between(30, 0, "one") == seen_as && own.top == 0, "a view with one player follows their client's quarter")
+	angled = own
+	var/obj/effect/limb_rig/unseen_side = angled.second
+	smoke_check(!unseen_side.hung && !(unseen_side in poser.vis_contents), "nobody is sent the side a view between only goes by")
+	smoke_check(poser.limb_rig.seen_from(90) == unseen_side && unseen_side.hung && smoke_same_matrix(unseen_side.struck["r_upper"], unseen_side.pose_matrices(unseen_side.pose)["r_upper"]), "and it is where it should be for the first player who looks from there")
+	poser.dyed = "#ff0000"
+	poser.limbs_dress()
+	smoke_check(QDELETED(angled) && isnull(poser.limbs_seen_between(30)), "other clothes need pictures of their own")
+	qdel(poser)
 	var/mob/smoke_dancer/rower = new(locate(1, 2, 1))
 	var/list/raft_was = list()
 	var/list/raft_dirs = list()

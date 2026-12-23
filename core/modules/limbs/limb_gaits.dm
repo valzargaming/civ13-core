@@ -90,6 +90,10 @@ var/global/list/limb_gait_tracks = null
 	if (!only || (!loop_running && world.time >= moving_until))
 		show_due_cuts()
 	loop_running = TRUE
+	move_now = null
+	tell("loop", list(tracks, phase, time, only))
+	if (!hung)
+		return
 	for (var/part in pieces)
 		var/obj/effect/limb_piece/P = pieces[part]
 		if (!only || limb_upper(P.joint) == (only == "upper"))
@@ -99,9 +103,14 @@ var/global/list/limb_gait_tracks = null
 
 /// Runs one piece round its keys for as long as it lasts, from the key phase.
 /obj/effect/limb_rig/proc/loop_piece(atom/movable/P, part, list/tracks, joint, phase, time)
-	var/list/at = tracks[phase + 1]
-	place_piece(P, part, at[joint])
+	limb_loop(P, tracks, joint, phase, time)
 	struck[part] = null // never where it was last sent
+
+/// Runs a piece round the transforms of its joint for as long as it lasts, from the key phase.
+/proc/limb_loop(atom/movable/P, list/tracks, joint, phase, time)
+	var/list/at = tracks[phase + 1]
+	animate(P)
+	P.transform = at[joint]
 	for (var/i = 1 to tracks.len)
 		at = tracks[(phase + i) % tracks.len + 1]
 		if (i == 1)
