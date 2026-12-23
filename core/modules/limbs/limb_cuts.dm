@@ -50,8 +50,13 @@ var/global/limb_outfits_cut = 0
 
 /// Returns the outfit of a body that looks like state, of which those in over_hands cover the hands, or null for a body that is more than an icon.
 /obj/effect/limb_rig/proc/outfit_of(datum/limb_state/state, list/over_hands)
+	return limb_outfit_of(state, over_hands, mask_icon, joints, hem)
+
+/// Returns the outfit of any body that looks like state and is cut along the masks of mask_icon.
+/proc/limb_outfit_of(datum/limb_state/state, list/over_hands, mask_icon, datum/limb_joints/joints, hem)
 	if (!isicon(state.body) && !isfile(state.body))
 		return null
+	var/wide = length(over_hands) > 0
 	var/static/mutable_appearance/mould = null
 	if (!mould)
 		mould = new
@@ -103,7 +108,13 @@ var/global/limb_outfits_cut = 0
 	while (length(limb_outfits_due))
 		var/datum/limb_outfit/O = limb_outfits_due[1]
 		limb_outfits_due -= O
-		O.whole = !O.cut()
+		if (!O.icon)
+			O.whole = !O.cut()
+		while (length(O.between_due) && !O.whole)
+			var/degrees = O.between_due[1]
+			O.cut_between(degrees)
+			O.between_due -= degrees
+		O.between_due = null
 		O.due = FALSE
 	limb_cutting = 0
 
@@ -381,7 +392,8 @@ var/global/list/limb_states_kept = null
 	if (!cut_up)
 		return
 	cut_up = FALSE
-	owner.vis_contents |= list(source, bare_source)
+	if (hung)
+		owner.vis_contents |= list(source, bare_source)
 	for (var/part in pieces)
 		var/obj/effect/limb_piece/P = pieces[part]
 		if (!P.mask && part != "gear")

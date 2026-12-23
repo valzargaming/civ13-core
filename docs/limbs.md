@@ -83,8 +83,16 @@ Use `strike(pose, time, easing, only)` with `only` set to `"upper"` or `"lower"`
 
 A player whose map is turned sees another side of everybody. `rig.seen_from(degrees)` returns the rig for that side, made when it is first asked for. Loop over `rigs()` and give each rig the pose for its own `facing`; `strike_all()` does this for a pose that is the same from every side. `to_picture(name)` draws the pieces to a render target, for a game that shows its mobs through one.
 
+A view turned by anything else, say 30 degrees, is put together from the two quarters beside it. `M.limbs_seen_between(degrees, top, who)` returns the render target to show, for as many angles as a game likes (22.5 degrees apart look smooth), and null while there is only a quarter to show: until the outfit's pictures for that angle are made, and for clothes that can't be cut into limbs. `limbs_view_changed()` is called when it is worth asking again. Keep asking at least every two seconds; a view nobody asks for goes. `top` is the way the player's `client.dir` turns pictures, in degrees, and `who` a text for the player, such as their ckey.
+
+- The pictures come from the four ways the outfit has, so no clothes need new sprites: each row of a piece is taken for an ellipse and turned (`limb_between_cuts.dm`).
+- A mob with a rig is drawn as pieces (`/obj/effect/limb_between`). It listens to the rigs of the two quarters (`tell()`), so whatever moves the limbs need not know of it.
+- A mob without one is drawn as one picture and what it holds (`/obj/effect/limb_still`). Call `limbs_turned()` when it turns on the spot.
+- A game's own pieces and held things show as from the side, moved to where the hand is.
+
 ## Limits
 
 - Everything on the rig is `tmp`. A save made in the middle of a movement must store the mob's real `alpha`, which is `limb_rig.kept_alpha`.
 - Each moving person costs the players about 16 more pictures, with filters until their outfit is cut. With 40 people dancing, Dream Seeker 516.1693 on software drawing showed 3 frames a second through the masks and 25, the world's own rate, with cut pieces; 80 people came to about 15. A game should still move only people somebody can see.
+- One angle of one outfit takes the server 50 to 70 ms, spread over ticks. Two quarter rigs are kept for each angle, which no player is sent.
 - The smoke test has no client. Walking, jogging, sprinting, a routine, a movement and two kinds of skirt were also watched in Dream Seeker 516.1693 in a small test world with Civ13's icons.
