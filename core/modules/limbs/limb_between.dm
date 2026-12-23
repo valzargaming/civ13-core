@@ -43,7 +43,7 @@
 				S.face(TRUE)
 			S.look(who)
 			return S.render_target
-	if ((degrees %% 90 in limb_views_due) || world.time < limb_views_after)
+	if (((degrees %% 90) in limb_views_due) || world.time < limb_views_after)
 		return null
 	var/datum/core_hooks/hooks = core_hooks()
 	var/mask_icon = hooks.limb_mask_icon(src)
