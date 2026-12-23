@@ -14,14 +14,28 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Normally about 25 seconds, but it has taken 18 to 40 minutes a few times: a stalled download is
+      # stopped and tried again. Only the downloads are ever cut off, never the install.
       - name: Install BYOND
+        timeout-minutes: 12
         run: |
+          retry() {
+            local attempt
+            for attempt in 1 2 3; do
+              "$@" && return 0
+              echo "Attempt $attempt of 3 failed: $*"
+              sleep 5
+            done
+            return 1
+          }
+          packages=(unzip make libc6-i386 libstdc++6:i386 libgcc-s1:i386 libcurl4t64:i386 lib32z1)
           sudo dpkg --add-architecture i386
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq unzip make libc6-i386 libstdc++6:i386 libgcc-s1:i386 libcurl4t64:i386 lib32z1
+          retry sudo timeout 90 apt-get update -qq
+          retry sudo timeout 90 apt-get install -y -qq --download-only "${packages[@]}"
+          sudo apt-get install -y -qq "${packages[@]}"
           url=$(python3 -c 'import json;print(json.load(open("tools/byond/version.json"))["linux"]["communityMirrorUrl"])')
           sum=$(python3 -c 'import json;print(json.load(open("tools/byond/version.json"))["linux"]["sha256"])')
-          curl -fsSL "$url" -o byond.zip
+          retry curl -fsSL --connect-timeout 15 --max-time 60 "$url" -o byond.zip
           echo "$sum  byond.zip" | sha256sum -c -
           unzip -q byond.zip -d "$HOME"
           (cd "$HOME/byond" && make here >/dev/null)
@@ -51,12 +65,13 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install BYOND
+        timeout-minutes: 12
         shell: pwsh
         run: |
           $pin = Get-Content tools/byond/version.json | ConvertFrom-Json
           $major = $pin.version.Split('.')[0]
           $url = "https://byond-builds.dm-lang.org/$major/$($pin.version)_byond.zip"
-          Invoke-WebRequest $url -OutFile byond.zip
+          Invoke-WebRequest $url -OutFile byond.zip -TimeoutSec 60 -MaximumRetryCount 3 -RetryIntervalSec 5
           Expand-Archive byond.zip -DestinationPath $env:RUNNER_TEMP
           "BYOND_BIN=$env:RUNNER_TEMP\byond\bin" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Compile core.dme
