@@ -128,14 +128,9 @@ var/global/limb_outfits_cut = 0
 	for (var/part in list("fill", "torso", "head", "r_upper", "r_fore", "l_upper", "l_fore", "r_thigh", "r_shin", "l_thigh", "l_shin", "l_skirt", "r_skirt"))
 		if (!hem && (part == "l_skirt" || part == "r_skirt"))
 			continue
-		var/icon/piece = icon((part == "r_fore" || part == "l_fore") ? arms : flat)
-		if (part == "fill")
-			// Side on it is taken from the clothes just in front of it.
-			for (var/way in list(EAST, WEST))
-				var/icon/one = icon(flat, "", way)
-				one.Shift(way == EAST ? WEST : EAST, joints.fill_shift)
-				piece.Insert(one, "", dir = way)
-		piece.Blend(mask(part), ICON_MULTIPLY)
+		var/icon/piece = part == "fill" ? fill(flat) : icon((part == "r_fore" || part == "l_fore") ? arms : flat)
+		if (part != "fill")
+			piece.Blend(mask(part), ICON_MULTIPLY)
 		parts[part] = piece
 		limb_cut_pause()
 	var/icon/on_head = limb_drawn_flat(null, all.underlays, joints.icon_size)
@@ -152,6 +147,27 @@ var/global/limb_outfits_cut = 0
 	headgear = !!on_head
 	ready = world.time + LIMB_OUTFIT_SENT
 	return TRUE
+
+/// Returns what shows of the trunk, side on, when the near arm leaves its place: the clothes just in front of it, and
+/// at the arm's own edge what hangs on the back there, a pack or a cloak, which would come away from the back otherwise.
+/datum/limb_outfit/proc/fill(icon/flat)
+	var/icon/piece = icon(flat)
+	piece.Blend(mask("fill"), ICON_MULTIPLY)
+	var/icon/trunk = icon(flat)
+	trunk.Blend(mask("torso"), ICON_MULTIPLY)
+	for (var/way in list(EAST, WEST))
+		var/near = way == EAST ? "r" : "l"
+		var/icon/ahead = icon(flat, "", way)
+		ahead.Shift(turn(way, 180), joints.fill_shift)
+		ahead.Blend(icon(mask("fill"), "", way), ICON_MULTIPLY)
+		var/icon/arm = icon(mask("[near]_upper"), "", way)
+		arm.Blend(icon(mask("[near]_fore"), "", way), ICON_OVERLAY)
+		var/icon/behind = icon(trunk, "", way)
+		behind.Shift(way, 1)
+		behind.Blend(arm, ICON_MULTIPLY)
+		ahead.Blend(behind, ICON_UNDERLAY)
+		piece.Insert(ahead, "", dir = way)
+	return piece
 
 /// Masks, joints, piece and skirt = the mask of that piece.
 var/global/list/limb_masks_kept = null
