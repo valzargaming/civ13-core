@@ -42,6 +42,10 @@
 	// Deciseconds between check_finished() calls while running.
 	var/check_wait = 100
 
+/// Why ruleset can't start here with players (for example the map doesn't suit it), or null.
+/datum/core_hooks/proc/ruleset_refusal(datum/ruleset/ruleset, players)
+	return null
+
 /// Why this ruleset can't start with players (a count or a list), or null when it can.
 /datum/ruleset/proc/refusal(players)
 	var/count = islist(players) ? length(players) : (isnum(players) ? players : 0)

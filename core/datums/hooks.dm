@@ -7,6 +7,9 @@ var/global/datum/core_hooks/core_hooks_instance = null
 
 /// Returns the game's hooks, made on first use.
 /proc/core_hooks()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/core_hooks // checked by DreamChecker; nothing at compile time
+#endif
 	if (!core_hooks_instance)
 		core_hooks_instance = new core_hook_type
 	return core_hooks_instance
@@ -47,10 +50,6 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /// level above (open space, a hole, a shaft).
 /datum/core_hooks/proc/open_to_level_above(turf/T)
 	return FALSE
-
-/// Why ruleset can't start here with players (for example the map doesn't suit it), or null.
-/datum/core_hooks/proc/ruleset_refusal(datum/ruleset/ruleset, players)
-	return null
 
 /// The tech scope a thing belongs to (a land, faction or team key). Games with more than one
 /// scope override it; null means "world".
