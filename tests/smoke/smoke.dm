@@ -1478,6 +1478,26 @@ var/global/smoke_failed = FALSE
 	over_all.filters = filter(type = "blur", size = 1)
 	stack.overlays = list(over_all)
 	smoke_check(isnull(limb_drawn_flat('smoke_tile.dmi', stack.overlays, 32)), "an outfit with a filter on it stays on the masks")
+	// A pack on the back, columns 1 to 4, behind the near arm, columns 5 to 8, of somebody who faces east.
+	var/icon/packed = icon('smoke_tile.dmi')
+	packed.DrawBox("#ff0000", 1, 1, 4, 32)
+	packed.DrawBox("#00ff00", 5, 1, 8, 32)
+	packed.DrawBox("#0000ff", 9, 1, 32, 32)
+	var/icon/arm_masks = new
+	var/list/mask_columns = list("torso" = list(1, 4), "fill" = list(6, 8), "r_upper" = list(5, 8), "r_fore" = list(5, 8), "l_upper" = list(25, 28), "l_fore" = list(25, 28))
+	for (var/part in mask_columns)
+		var/icon/one_mask = icon('smoke_tile.dmi')
+		one_mask.DrawBox(null, 1, 1, 32, 32)
+		one_mask.DrawBox("#ffffff", mask_columns[part][1], 1, mask_columns[part][2], 32)
+		arm_masks.Insert(limb_four_ways(one_mask, ""), part)
+	var/datum/limb_outfit/pack_outfit = new
+	pack_outfit.mask_icon = fcopy_rsc(arm_masks)
+	pack_outfit.joints = rig.joints
+	var/icon/under_arm = pack_outfit.fill(limb_four_ways(packed, ""))
+	var/list/under_colours = list()
+	for (var/column in 4 to 9)
+		under_colours += under_arm.GetPixel(column, 16, "", EAST) || "none"
+	smoke_check(under_colours.Join(" ") == "none #ff0000 #0000ff #0000ff #0000ff none", "a pack stays on the back when the arm in front of it moves away ([under_colours.Join(" ")])")
 	qdel(rig)
 	dancer.dyed = "#00ff00"
 	dancer.dir = EAST
