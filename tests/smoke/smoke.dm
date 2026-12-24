@@ -68,6 +68,47 @@
 /datum/unloaded_store/smoke/has(id)
 	return id == kept_id
 
+/datum/smoke_http_store
+	var/expected_token = null
+	var/raw_get = FALSE
+	var/calls = 0
+	var/last_method = null
+	var/last_url = null
+	var/list/objects = list()
+
+/datum/smoke_http_store/proc/handle(method, url, body, list/headers)
+	calls++
+	last_method = method
+	last_url = url
+	if (!islist(headers) || headers["X-Storage-Token"] != expected_token)
+		return null
+	var/marker = findtext(url, "/objects/")
+	if (!marker)
+		return json_encode(list("ok" = FALSE, "error" = "bad_path"))
+	var/key = copytext(url, marker + 9)
+	switch (method)
+		if ("PUT")
+			objects[key] = body
+			return json_encode(list("ok" = TRUE))
+		if ("GET")
+			if (!(key in objects))
+				return json_encode(list("ok" = FALSE, "error" = "not_found"))
+			if (raw_get)
+				return objects[key]
+			return json_encode(list("ok" = TRUE, "payload_json" = objects[key]))
+		if ("DELETE")
+			if (!(key in objects))
+				return json_encode(list("ok" = FALSE, "error" = "not_found"))
+			objects -= key
+			return json_encode(list("ok" = TRUE))
+	return null
+
+/datum/core_hooks/smoke_http
+	var/datum/smoke_http_store/server = null
+
+/datum/core_hooks/smoke_http/http_request(method, url, body = "", list/headers = null)
+	return server ? server.handle(method, url, body, headers) : null
+
 /datum/core_hooks/smoke_regions
 	var/list/alerts = list()
 	var/saving = FALSE
@@ -706,9 +747,11 @@ var/global/list/smoke_remote_peers = null
 
 /datum/remote_lookup/smoke_home
 	var/asks = 0
+	var/last_address = null
 
 /datum/remote_lookup/smoke_home/export(address, query)
 	asks++
+	last_address = address
 	var/datum/remote_lookup/smoke_peer/P = smoke_remote_peers ? smoke_remote_peers[address] : null
 	if (!P)
 		return null
@@ -1212,6 +1255,43 @@ var/global/smoke_failed = FALSE
 		list("id" = "b", "name" = "B", "kind" = "SURFACE", "address" = "h:2", "internal_address" = "127.0.0.1:5000")))) && !bad_mh.enabled, "configure refuses duplicate internal_address")
 	D.peers["moon"]["host"] = null
 	smoke_check(D.record_sleeping("moon", list("state" = "asleep", "host" = "box9"), 21) && D.peers["moon"]["host"] == "box9", "record_sleeping records valid host id when unset")
+
+	// Mesh tunnel routing: loopback tunnel_address and mesh_peer_id validation.
+	smoke_check(region_loopback_address_valid("127.0.0.1:45200") && !region_loopback_address_valid("192.0.2.10:45200") && !region_loopback_address_valid("127.0.0.1:0") && !region_loopback_address_valid("127.0.0.1:65536") && !region_loopback_address_valid("127.0.0.1:080") && !region_loopback_address_valid("127.0.0.1:abc") && !region_loopback_address_valid("localhost:45200") && !region_loopback_address_valid("http://127.0.0.1:45200") && !region_loopback_address_valid("127.0.0.1:80:90"), "tunnel_address accepts only canonical 127.0.0.1:port loopback")
+	var/overlong_peer = ""
+	for (var/i in 1 to 65)
+		overlong_peer += "a"
+	smoke_check(region_mesh_peer_id_valid("node-01.mesh_a") && region_mesh_peer_id_valid("PeerA-1") && !region_mesh_peer_id_valid("") && !region_mesh_peer_id_valid("bad..peer") && !region_mesh_peer_id_valid("bad/peer") && !region_mesh_peer_id_valid("bad peer") && !region_mesh_peer_id_valid(overlong_peer), "mesh_peer_id validates allowed characters, length, and rejects dot-dot")
+	var/datum/region_directory/smoke/TM = new
+	var/list/tm_settings = list("group" = "earth", "region" = "north", "regions" = list(
+		list("id" = "north", "name" = "North", "kind" = "SURFACE", "address" = "play.example.org:2000", "host" = "box1", "tunnel_address" = "127.0.0.1:45100", "mesh_peer_id" = "node-1.mesh"),
+		list("id" = "south", "name" = "South", "kind" = "SURFACE", "address" = "play.example.org:2001", "host" = "box1", "mesh_peer_id" = "node-1.mesh"),
+		list("id" = "moon", "name" = "Moon", "kind" = "ORBIT", "address" = "far.example.org:3000", "host" = "box2", "internal_address" = "10.0.0.2:3000", "tunnel_address" = "127.0.0.1:45200", "mesh_peer_id" = "node-2.mesh"),
+		list("id" = "mars", "name" = "Mars", "kind" = "ORBIT", "address" = "mars.example.org:3001", "host" = "box2")))
+	smoke_check(TM.configure(tm_settings) && TM.mesh_peer_id == "node-1.mesh" && TM.describe()["mesh_peer_id"] == "node-1.mesh" && isnull(TM.describe()["tunnel_address"]), "mesh_peer_id is described without leaking local tunnel_address")
+	smoke_check(TM.effective_address() == "127.0.0.1:45100" && TM.effective_address(TM.peers["moon"]) == "127.0.0.1:45200" && TM.effective_address(TM.peers["mars"]) == "mars.example.org:3001", "effective_address prefers valid loopback tunnel_address and falls back to address")
+	smoke_check(TM.peer_address(TM.peers["moon"]) == "127.0.0.1:45200" && TM.peer_address(TM.peers["mars"]) == "mars.example.org:3001" && TM.peers["moon"]["address"] == "far.example.org:3000", "peer_address routes through tunnel_address over internal_address and address")
+	TM.peers["mars"]["tunnel_address"] = "192.0.2.10:45299"
+	smoke_check(TM.effective_address(TM.peers["mars"]) == "mars.example.org:3001" && TM.peer_address(TM.peers["mars"]) == "mars.example.org:3001", "mutated non-loopback tunnel_address is ignored")
+	TM.peers["mars"]["tunnel_address"] = null
+	smoke_check(TM.record("mars", list("group" = "earth", "region" = "mars", "mesh_peer_id" = "node-2.mesh"), 22) && TM.peers["mars"]["mesh_peer_id"] == "node-2.mesh", "record captures valid mesh_peer_id when unset")
+	smoke_check(TM.record("moon", list("group" = "earth", "region" = "moon"), 22) && TM.peers["moon"]["state"] == "UP", "tunneled peer records as up")
+	tm_settings["regions"][3]["tunnel_address"] = "127.0.0.1:45205"
+	smoke_check(TM.reload(tm_settings) == "reloaded" && TM.effective_address(TM.peers["moon"]) == "127.0.0.1:45205" && TM.peers["moon"]["state"] == "UNKNOWN", "reload updating tunnel_address updates route and resets peer state")
+	var/list/tm_bad_tunnel = list("group" = "earth", "region" = "north", "regions" = list(
+		list("id" = "north", "name" = "North", "kind" = "SURFACE", "address" = "play.example.org:2000", "tunnel_address" = "192.0.2.10:45200"),
+		list("id" = "moon", "name" = "Moon", "kind" = "ORBIT", "address" = "far.example.org:3000")))
+	smoke_check(TM.reload(tm_bad_tunnel) == "refused:bad_address" && TM.effective_address(TM.peers["moon"]) == "127.0.0.1:45205", "reload refuses non-loopback tunnel_address without touching peers")
+	var/list/tm_bad_peer = list("group" = "earth", "region" = "north", "regions" = list(
+		list("id" = "north", "name" = "North", "kind" = "SURFACE", "address" = "play.example.org:2000"),
+		list("id" = "moon", "name" = "Moon", "kind" = "ORBIT", "address" = "far.example.org:3000", "mesh_peer_id" = "bad..id")))
+	smoke_check(TM.reload(tm_bad_peer) == "refused:bad_region" && TM.peers["moon"]["mesh_peer_id"] == "node-2.mesh", "reload refuses invalid mesh_peer_id without touching peers")
+	var/datum/region_directory/bad_tm = new
+	smoke_check(!bad_tm.configure(tm_bad_tunnel) && !bad_tm.enabled, "configure refuses non-loopback tunnel_address")
+	smoke_check(!bad_tm.configure(tm_bad_peer) && !bad_tm.enabled, "configure refuses invalid mesh_peer_id")
+	smoke_check(!bad_tm.configure(list("group" = "earth", "region" = "a", "regions" = list(
+		list("id" = "a", "name" = "A", "kind" = "SURFACE", "address" = "h:1", "tunnel_address" = "127.0.0.1:45200"),
+		list("id" = "b", "name" = "B", "kind" = "SURFACE", "address" = "h:2", "tunnel_address" = "127.0.0.1:45200")))) && !bad_tm.enabled, "configure refuses duplicate tunnel_address")
 
 	// Transfer agent client.
 	var/token = "0123456789abcdef0123456789abcdef"
@@ -1834,8 +1914,68 @@ var/global/smoke_failed = FALSE
 	smoke_check(locked["error"] == "Locked out." && other_host["state"] == "gone", "five bad tokens lock out that host only")
 	smoke_check(home.clean_fields(list("name", "a b", "x;y", "name", 5)).len == 1, "field names are checked and deduplicated")
 	qdel(local_thing)
+	// Remote lookup routes through loopback tunnel_address when valid, keeping legacy address intact when unset.
+	group.peers["north"] = list("address" = "10.0.0.1:2001", "tunnel_address" = "127.0.0.1:45200", "mesh_peer_id" = "node-n.mesh")
+	smoke_remote_peers = list("127.0.0.1:45200" = north, "10.0.0.2:2002" = south)
+	smoke_check(home.peer_target("north") == "127.0.0.1:45200" && home.peer_target("south") == "10.0.0.2:2002", "remote_lookup targets tunnel_address when set and keeps legacy address otherwise")
+	north.held = list("north-tun-1" = list("name" = "Tunneled"))
+	found = home.read("north-tun-1", list("name"))
+	smoke_check(found && found["state"] == "loaded" && found["fields"]["name"] == "Tunneled" && home.last_address == "127.0.0.1:45200", "remote_lookup queries peer through loopback tunnel_address")
+	group.peers["north"]["tunnel_address"] = "192.0.2.10:45200"
+	smoke_check(home.peer_target("north") == "10.0.0.1:2001", "remote_lookup ignores invalid non-loopback tunnel_address")
 	smoke_remote_peers = null
 	region_directory_instance = old_directory
+	core_hooks_instance = new /datum/core_hooks
+
+	// Unloaded store HTTP client.
+	var/store_token = "fedcba9876543210fedcba9876543210"
+	var/datum/smoke_http_store/http_srv = new
+	http_srv.expected_token = store_token
+	var/datum/unloaded_store/http_store = new
+	http_store.http_transport = CALLBACK(http_srv, TYPE_PROC_REF(/datum/smoke_http_store, handle))
+	smoke_check(!http_store.is_ready() && !http_store.put_object("items/a.json", "{\"n\":1}") && isnull(http_store.get_object("items/a.json")) && !http_store.delete_object("items/a.json") && http_srv.calls == 0, "unconfigured unloaded_store fails closed without calling transport")
+	smoke_check(!http_store.configure(45300, "short") && http_store.last_error == "invalid_token" && !http_store.is_ready(), "unloaded_store refuses short tokens")
+	smoke_check(!http_store.configure(80, store_token) && http_store.last_error == "invalid_port", "unloaded_store refuses privileged port")
+	smoke_check(!http_store.configure(45300.5, store_token) && http_store.last_error == "invalid_port", "unloaded_store refuses non-integer port")
+	smoke_check(!http_store.configure(45300, store_token, 0) && http_store.last_error == "invalid_max_payload_bytes", "unloaded_store refuses zero payload cap")
+	smoke_check(!http_store.configure(45300, store_token, 5000000) && http_store.last_error == "invalid_max_payload_bytes", "unloaded_store refuses oversized payload cap")
+	http_store.host = "192.0.2.10"
+	smoke_check(!http_store.configure(45300, store_token) && http_store.last_error == "non_loopback_host", "unloaded_store refuses non-loopback host on configure")
+	http_store.host = "127.0.0.1"
+	smoke_check(unloaded_store_loopback_url_valid("http://127.0.0.1:45300/objects/a") && !unloaded_store_loopback_url_valid("http://192.0.2.10:45300/objects/a") && !unloaded_store_loopback_url_valid("http://127.0.0.1.evil.example:45300/objects/a") && !unloaded_store_loopback_url_valid("http://127.0.0.1:45300@evil.example/objects/a") && !unloaded_store_loopback_url_valid("https://127.0.0.1:45300/objects/a") && !unloaded_store_loopback_url_valid("http://127.0.0.1:0/objects/a"), "unloaded_store loopback URL validation blocks non-loopback and lookalikes")
+	smoke_check(http_store.configure(45300, "[store_token]\n", 64) && http_store.is_ready(), "unloaded_store configures with trimmed valid token and payload cap")
+	var/overlong_key = ""
+	for (var/i in 1 to 129)
+		overlong_key += "k"
+	var/bad_key_hit = FALSE
+	for (var/bad_key in list("", "../secret", "a/../b", "/leading", "dir\\file", "Upper", "with space", overlong_key))
+		if (http_store.put_object(bad_key, "{\"ok\":1}") || !isnull(http_store.get_object(bad_key)) || http_store.delete_object(bad_key))
+			bad_key_hit = TRUE
+	smoke_check(!bad_key_hit && http_srv.calls == 0 && http_store.last_error == "invalid_key", "unloaded_store rejects invalid and traversal keys without calling transport")
+	var/big_payload = "{\"pad\":\""
+	for (var/i in 1 to 64)
+		big_payload += "x"
+	big_payload += "\"}"
+	smoke_check(!http_store.put_object("items/big.json", big_payload) && http_store.last_error == "payload_too_large" && http_srv.calls == 0, "unloaded_store rejects oversized payloads without calling transport")
+	smoke_check(!http_store.put_object("items/bad.json", "not json") && http_store.last_error == "invalid_json" && !http_store.put_object("items/empty.json", "") && http_store.last_error == "invalid_payload" && http_srv.calls == 0, "unloaded_store rejects empty and invalid JSON payloads")
+	http_store.host = "192.0.2.10"
+	smoke_check(!http_store.is_ready() && !http_store.put_object("items/a.json", "{\"n\":1}") && http_srv.calls == 0 && http_store.last_error == "not_ready", "unloaded_store fails closed if host is changed to non-loopback after configure")
+	http_store.host = "127.0.0.1"
+	var/sample_payload = "{\"name\":\"crate\",\"qty\":3}"
+	smoke_check(http_store.put_object("items/crate_1-v2.json", sample_payload) && http_srv.last_method == "PUT" && findtext(http_srv.last_url, "http://127.0.0.1:45300/objects/") == 1, "unloaded_store PUT stores object over loopback HTTP")
+	smoke_check(http_store.get_object("items/crate_1-v2.json") == sample_payload && http_srv.last_method == "GET", "unloaded_store GET returns stored payload from envelope")
+	http_srv.raw_get = TRUE
+	smoke_check(http_store.get_object("items/crate_1-v2.json") == sample_payload, "unloaded_store GET accepts raw JSON body")
+	http_srv.raw_get = FALSE
+	smoke_check(isnull(http_store.get_object("items/missing.json")) && http_store.last_error == "request_refused", "unloaded_store GET returns null on missing key refusal")
+	smoke_check(http_store.delete_object("items/crate_1-v2.json") && http_srv.last_method == "DELETE" && isnull(http_store.get_object("items/crate_1-v2.json")), "unloaded_store DELETE removes stored object")
+	smoke_check(!http_store.delete_object("items/crate_1-v2.json") && !findtext(http_store.last_error, store_token) && !findtext(http_store.last_error, "crate"), "unloaded_store fails closed on missing delete without leaking token or payload")
+	// Also verify default core_hooks().http_request fallback when http_transport is unset.
+	var/datum/core_hooks/smoke_http/http_hooks = new
+	http_hooks.server = http_srv
+	core_hooks_instance = http_hooks
+	http_store.http_transport = null
+	smoke_check(http_store.put_object("items/hook.json", "{\"h\":1}") && http_store.get_object("items/hook.json") == "{\"h\":1}" && http_store.delete_object("items/hook.json"), "unloaded_store falls back to core_hooks().http_request when http_transport is unset")
 	core_hooks_instance = new /datum/core_hooks
 
 	// Markdown.

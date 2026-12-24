@@ -37,6 +37,7 @@
 #include "core\modules\limbs\limb_person.dm"
 #include "core\modules\limbs\limb_instruments.dm"
 #include "core\modules\mfd\mfd.dm"
+#include "core\modules\persistence\unloaded_store.dm"
 #include "core\modules\host\host_countdown.dm"
 #include "core\modules\host\host_lifecycle.dm"
 #include "core\modules\host\world_topic.dm"

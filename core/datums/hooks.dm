@@ -124,6 +124,16 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/http_get(url, list/headers)
 	return null
 
+/// One HTTP request (GET, POST, PUT, DELETE, etc.) to a host helper. Returns the response body as text,
+/// or null when it could not be sent, did not answer within a few seconds or answered with an error status
+/// (not 2xx). Sleeps. The base delegates GET and POST to http_get()/http_post() and has no other HTTP client.
+/datum/core_hooks/proc/http_request(method, url, body = "", list/headers = null)
+	if (method == "GET")
+		return http_get(url, headers)
+	if (method == "POST")
+		return http_post(url, body, headers)
+	return null
+
 /// Tells a player (a mob or a client) something in chat. A game with its own chat window overrides it.
 /datum/core_hooks/proc/tell(target, message)
 	target << message
