@@ -15,8 +15,11 @@
 // at most REMOTE_LOOKUP_HOPS regions.
 //
 // Worlds answer each other through the private "remote_lookup" Topic keyword, with the group's
-// shared token (configure()). A world answers only fields core_hooks().remote_field_allowed()
-// allows, and only text, numbers and null. Lookups sleep: never call them from a tick that can't.
+// shared token (configure()). Peer targets come from region_directory().peer_address(), so a
+// region with a valid loopback tunnel_address is queried through that tunnel while legacy address
+// routing stays unchanged when tunnel_address is absent. A world answers only fields
+// core_hooks().remote_field_allowed() allows, and only text, numbers and null. Lookups sleep:
+// never call them from a tick that can't.
 
 #define REMOTE_LOOKUP_HOPS 4
 #define REMOTE_LOOKUP_TIMEOUT 50
@@ -182,13 +185,17 @@ var/global/datum/remote_lookup/remote_lookup_instance = null
 			return FALSE
 	return TRUE
 
-/// Asks a peer region about id. Returns its decoded answer, or null. Sleeps.
-/datum/remote_lookup/proc/ask_region(region, id, list/fields)
+/// The target host:port for region: loopback tunnel_address when valid, else directory routing.
+/datum/remote_lookup/proc/peer_target(region)
 	var/datum/region_directory/D = region_directory()
 	var/list/peer = D.peers ? D.peers[region] : null
 	if (!peer)
 		return null
-	var/address = D.peer_address(peer)
+	return D.peer_address(peer)
+
+/// Asks a peer region about id. Returns its decoded answer, or null. Sleeps.
+/datum/remote_lookup/proc/ask_region(region, id, list/fields)
+	var/address = peer_target(region)
 	if (!istext(address))
 		return null
 	var/query = "remote_lookup=1&format=json&id=[url_encode(id)]&fields=[url_encode(jointext(fields, ","))]&token=[url_encode(token)]"

@@ -63,6 +63,24 @@ var/global/datum/region_directory/region_directory_instance = null
 /proc/region_address_port(address)
 	return text2num(copytext(address, findlasttext(address, ":") + 1))
 
+/// TRUE strictly for 127.0.0.1:<port> loopback with a canonical port 1-65535.
+/proc/region_loopback_address_valid(value)
+	if (!istext(value) || copytext(value, 1, 11) != "127.0.0.1:")
+		return FALSE
+	return region_address_valid(value)
+
+/// TRUE for a mesh peer id matching ^[A-Za-z0-9._-]{1,64}$ with no "..".
+/proc/region_mesh_peer_id_valid(value)
+	if (!istext(value) || !length(value) || length(value) > 64)
+		return FALSE
+	if (findtext(value, ".."))
+		return FALSE
+	for (var/i = 1, i <= length(value), i++)
+		var/c = text2ascii(value, i)
+		if (!((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95))
+			return FALSE
+	return TRUE
+
 /datum/region_directory
 	var/enabled = FALSE
 	var/group = null
@@ -72,6 +90,9 @@ var/global/datum/region_directory/region_directory_instance = null
 	var/address = null
 	// Optional id of the machine hosting this world (for multi-machine groups).
 	var/host = null
+	// Optional loopback tunnel address (127.0.0.1:<port>) and mesh node peer id for this world.
+	var/tunnel_address = null
+	var/mesh_peer_id = null
 	// The group's main region, and where new characters start (the mainland unless named).
 	var/mainland = null
 	var/start_region = null
@@ -183,6 +204,7 @@ var/global/datum/region_directory/region_directory_instance = null
 	var/list/found = list()
 	var/list/seen_addresses = list()
 	var/list/seen_internal = list()
+	var/list/seen_tunnels = list()
 	var/list/self = null
 	for (var/list/entry in regions)
 		if (!islist(entry) || !region_id_valid(entry["id"]) || (entry["id"] in found))
@@ -199,6 +221,12 @@ var/global/datum/region_directory/region_directory_instance = null
 			if (!region_address_valid(entry["internal_address"]) || (entry["internal_address"] in seen_internal))
 				return refuse("region [entry["id"]] needs a unique host:port internal address")
 			seen_internal += entry["internal_address"]
+		if (!isnull(entry["tunnel_address"]))
+			if (!region_loopback_address_valid(entry["tunnel_address"]) || (entry["tunnel_address"] in seen_tunnels))
+				return refuse("region [entry["id"]] needs a unique 127.0.0.1:port tunnel address")
+			seen_tunnels += entry["tunnel_address"]
+		if (!isnull(entry["mesh_peer_id"]) && !region_mesh_peer_id_valid(entry["mesh_peer_id"]))
+			return refuse("region [entry["id"]] has an invalid mesh peer id")
 		found += entry["id"]
 		seen_addresses += entry["address"]
 		if (entry["id"] == settings["region"])
@@ -230,6 +258,8 @@ var/global/datum/region_directory/region_directory_instance = null
 	kind = self["kind"]
 	address = self["address"]
 	host = istext(self["host"]) ? self["host"] : (istext(settings["host"]) ? settings["host"] : null)
+	tunnel_address = istext(self["tunnel_address"]) ? self["tunnel_address"] : null
+	mesh_peer_id = istext(self["mesh_peer_id"]) ? self["mesh_peer_id"] : null
 	peers = list()
 	order = list()
 	for (var/list/entry in regions)
@@ -247,6 +277,8 @@ var/global/datum/region_directory/region_directory_instance = null
 		"address" = entry["address"],
 		"host" = istext(entry["host"]) ? entry["host"] : null,
 		"internal_address" = istext(entry["internal_address"]) ? entry["internal_address"] : null,
+		"tunnel_address" = istext(entry["tunnel_address"]) ? entry["tunnel_address"] : null,
+		"mesh_peer_id" = istext(entry["mesh_peer_id"]) ? entry["mesh_peer_id"] : null,
 		"state" = "UNKNOWN",
 		"players" = null,
 		"checked" = null,
@@ -268,6 +300,7 @@ var/global/datum/region_directory/region_directory_instance = null
 	var/list/found = list()
 	var/list/seen_addresses = list()
 	var/list/seen_internal = list()
+	var/list/seen_tunnels = list()
 	// A kind this build does not know is taken: the host may be newer, and refusing it would leave every old address.
 	for (var/list/entry in regions)
 		if (!islist(entry) || !region_id_valid(entry["id"]) || (entry["id"] in found) || !istext(entry["name"]) || !length(entry["name"]) || length(entry["name"]) > 64)
@@ -280,6 +313,12 @@ var/global/datum/region_directory/region_directory_instance = null
 			if (!region_address_valid(entry["internal_address"]) || (entry["internal_address"] in seen_internal))
 				return "refused:bad_address"
 			seen_internal += entry["internal_address"]
+		if (!isnull(entry["tunnel_address"]))
+			if (!region_loopback_address_valid(entry["tunnel_address"]) || (entry["tunnel_address"] in seen_tunnels))
+				return "refused:bad_address"
+			seen_tunnels += entry["tunnel_address"]
+		if (!isnull(entry["mesh_peer_id"]) && !region_mesh_peer_id_valid(entry["mesh_peer_id"]))
+			return "refused:bad_region"
 		found += entry["id"]
 		seen_addresses += entry["address"]
 	if (!(region in found))
@@ -289,6 +328,8 @@ var/global/datum/region_directory/region_directory_instance = null
 		if (entry["id"] == region)
 			address = entry["address"]
 			host = istext(entry["host"]) ? entry["host"] : (istext(settings["host"]) ? settings["host"] : null)
+			tunnel_address = istext(entry["tunnel_address"]) ? entry["tunnel_address"] : null
+			mesh_peer_id = istext(entry["mesh_peer_id"]) ? entry["mesh_peer_id"] : null
 			continue
 		var/list/peer = peers[entry["id"]]
 		if (!peer)
@@ -296,10 +337,14 @@ var/global/datum/region_directory/region_directory_instance = null
 			continue
 		var/new_host = istext(entry["host"]) ? entry["host"] : null
 		var/new_internal = istext(entry["internal_address"]) ? entry["internal_address"] : null
-		if (peer["address"] != entry["address"] || peer["internal_address"] != new_internal || peer["host"] != new_host)
+		var/new_tunnel = istext(entry["tunnel_address"]) ? entry["tunnel_address"] : null
+		var/new_mesh_peer = istext(entry["mesh_peer_id"]) ? entry["mesh_peer_id"] : null
+		if (peer["address"] != entry["address"] || peer["internal_address"] != new_internal || peer["host"] != new_host || peer["tunnel_address"] != new_tunnel || peer["mesh_peer_id"] != new_mesh_peer)
 			peer["address"] = entry["address"]
 			peer["internal_address"] = new_internal
 			peer["host"] = new_host
+			peer["tunnel_address"] = new_tunnel
+			peer["mesh_peer_id"] = new_mesh_peer
 			// Whatever answered on the old route was another world: ask again.
 			peer["state"] = "UNKNOWN"
 			peer["checked"] = null
@@ -321,6 +366,8 @@ var/global/datum/region_directory/region_directory_instance = null
 	. = list("group" = group, "region" = region, "name" = name, "kind" = kind, "players" = clients_count())
 	if (istext(host))
 		.["host"] = host
+	if (istext(mesh_peer_id))
+		.["mesh_peer_id"] = mesh_peer_id
 	// Nothing can arrive while the transfer agent here is on hold (transfer_agent.dm): peers stop sending.
 	if (arrivals_held && arrivals_held.Invoke())
 		.["transfers_held"] = 1
@@ -358,6 +405,8 @@ var/global/datum/region_directory/region_directory_instance = null
 	peer["players"] = isnum(reply["players"]) ? reply["players"] : null
 	if (isnull(peer["host"]) && region_id_valid(reply["host"]))
 		peer["host"] = reply["host"]
+	if (isnull(peer["mesh_peer_id"]) && region_mesh_peer_id_valid(reply["mesh_peer_id"]))
+		peer["mesh_peer_id"] = reply["mesh_peer_id"]
 	var/was_held = peer["transfers_held"]
 	peer["transfers_held"] = reply["transfers_held"] ? TRUE : FALSE
 	if (peer["transfers_held"] && !was_held)
@@ -374,6 +423,8 @@ var/global/datum/region_directory/region_directory_instance = null
 	peer["players"] = 0
 	if (isnull(peer["host"]) && region_id_valid(entry["host"]))
 		peer["host"] = entry["host"]
+	if (isnull(peer["mesh_peer_id"]) && region_mesh_peer_id_valid(entry["mesh_peer_id"]))
+		peer["mesh_peer_id"] = entry["mesh_peer_id"]
 	peer["startable"] = entry["startable"] ? TRUE : FALSE
 	peer["preparing"] = entry["preparing"] ? TRUE : FALSE
 	peer["phase"] = istext(entry["phase"]) ? copytext(entry["phase"], 1, 41) : null
@@ -416,10 +467,18 @@ var/global/datum/region_directory/region_directory_instance = null
 		return FALSE
 	return copytext(address, 1, findlasttext(address, ":")) == copytext(peer["address"], 1, findlasttext(peer["address"], ":"))
 
-/// Where this world reaches a peer: internal_address when set, else loopback on the same host, else address.
+/// Effective address for a peer record (or this world when peer is null): tunnel_address if valid loopback, else address.
+/datum/region_directory/proc/effective_address(list/peer = null)
+	if (islist(peer))
+		return region_loopback_address_valid(peer["tunnel_address"]) ? peer["tunnel_address"] : peer["address"]
+	return region_loopback_address_valid(tunnel_address) ? tunnel_address : address
+
+/// Where this world reaches a peer: tunnel_address when valid loopback, else internal_address when set, else loopback on the same host, else address.
 /datum/region_directory/proc/peer_address(list/peer)
 	if (!islist(peer))
 		return null
+	if (region_loopback_address_valid(peer["tunnel_address"]))
+		return peer["tunnel_address"]
 	if (istext(peer["internal_address"]))
 		return peer["internal_address"]
 	var/target = peer["address"]
