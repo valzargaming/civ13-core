@@ -70,6 +70,8 @@ var/global/datum/region_directory/region_directory_instance = null
 	var/name = null
 	var/kind = null
 	var/address = null
+	// Optional id of the machine hosting this world (for multi-machine groups).
+	var/host = null
 	// The group's main region, and where new characters start (the mainland unless named).
 	var/mainland = null
 	var/start_region = null
@@ -173,11 +175,14 @@ var/global/datum/region_directory/region_directory_instance = null
 /datum/region_directory/proc/configure(list/settings)
 	if (!islist(settings) || !region_id_valid(settings["group"]) || !region_id_valid(settings["region"]) || !islist(settings["regions"]))
 		return refuse("the region settings need group, region and regions")
+	if (!isnull(settings["host"]) && !region_id_valid(settings["host"]))
+		return refuse("host must be a valid region id")
 	var/list/regions = settings["regions"]
 	if (regions.len < 1 || regions.len > REGION_MAX_REGIONS)
 		return refuse("a group has 1 to [REGION_MAX_REGIONS] regions")
 	var/list/found = list()
 	var/list/seen_addresses = list()
+	var/list/seen_internal = list()
 	var/list/self = null
 	for (var/list/entry in regions)
 		if (!islist(entry) || !region_id_valid(entry["id"]) || (entry["id"] in found))
@@ -188,6 +193,12 @@ var/global/datum/region_directory/region_directory_instance = null
 			return refuse("region [entry["id"]] has an unknown kind")
 		if (!region_address_valid(entry["address"]) || (entry["address"] in seen_addresses))
 			return refuse("region [entry["id"]] needs a unique host:port address")
+		if (!isnull(entry["host"]) && !region_id_valid(entry["host"]))
+			return refuse("region [entry["id"]] has an invalid host")
+		if (!isnull(entry["internal_address"]))
+			if (!region_address_valid(entry["internal_address"]) || (entry["internal_address"] in seen_internal))
+				return refuse("region [entry["id"]] needs a unique host:port internal address")
+			seen_internal += entry["internal_address"]
 		found += entry["id"]
 		seen_addresses += entry["address"]
 		if (entry["id"] == settings["region"])
@@ -218,6 +229,7 @@ var/global/datum/region_directory/region_directory_instance = null
 	name = self["name"]
 	kind = self["kind"]
 	address = self["address"]
+	host = istext(self["host"]) ? self["host"] : (istext(settings["host"]) ? settings["host"] : null)
 	peers = list()
 	order = list()
 	for (var/list/entry in regions)
@@ -229,7 +241,16 @@ var/global/datum/region_directory/region_directory_instance = null
 
 /datum/region_directory/proc/add_peer(list/entry)
 	order += entry["id"]
-	peers[entry["id"]] = list("name" = entry["name"], "kind" = entry["kind"], "address" = entry["address"], "state" = "UNKNOWN", "players" = null, "checked" = null)
+	peers[entry["id"]] = list(
+		"name" = entry["name"],
+		"kind" = entry["kind"],
+		"address" = entry["address"],
+		"host" = istext(entry["host"]) ? entry["host"] : null,
+		"internal_address" = istext(entry["internal_address"]) ? entry["internal_address"] : null,
+		"state" = "UNKNOWN",
+		"players" = null,
+		"checked" = null,
+	)
 
 /// Takes new addresses and regions from settings while the world runs, keeping what is known of each peer.
 /// A file for another group or region, or one that does not validate, changes nothing.
@@ -239,17 +260,26 @@ var/global/datum/region_directory/region_directory_instance = null
 		return "refused:not_in_a_group"
 	if (!islist(settings) || settings["group"] != group || settings["region"] != region || !islist(settings["regions"]))
 		return "refused:another_region"
+	if (!isnull(settings["host"]) && !region_id_valid(settings["host"]))
+		return "refused:bad_host"
 	var/list/regions = settings["regions"]
 	if (regions.len < 1 || regions.len > REGION_MAX_REGIONS)
 		return "refused:region_count"
 	var/list/found = list()
 	var/list/seen_addresses = list()
+	var/list/seen_internal = list()
 	// A kind this build does not know is taken: the host may be newer, and refusing it would leave every old address.
 	for (var/list/entry in regions)
 		if (!islist(entry) || !region_id_valid(entry["id"]) || (entry["id"] in found) || !istext(entry["name"]) || !length(entry["name"]) || length(entry["name"]) > 64)
 			return "refused:bad_region"
 		if (!region_address_valid(entry["address"]) || (entry["address"] in seen_addresses))
 			return "refused:bad_address"
+		if (!isnull(entry["host"]) && !region_id_valid(entry["host"]))
+			return "refused:bad_region"
+		if (!isnull(entry["internal_address"]))
+			if (!region_address_valid(entry["internal_address"]) || (entry["internal_address"] in seen_internal))
+				return "refused:bad_address"
+			seen_internal += entry["internal_address"]
 		found += entry["id"]
 		seen_addresses += entry["address"]
 	if (!(region in found))
@@ -258,14 +288,19 @@ var/global/datum/region_directory/region_directory_instance = null
 	for (var/list/entry in regions)
 		if (entry["id"] == region)
 			address = entry["address"]
+			host = istext(entry["host"]) ? entry["host"] : (istext(settings["host"]) ? settings["host"] : null)
 			continue
 		var/list/peer = peers[entry["id"]]
 		if (!peer)
 			add_peer(entry)
 			continue
-		if (peer["address"] != entry["address"])
+		var/new_host = istext(entry["host"]) ? entry["host"] : null
+		var/new_internal = istext(entry["internal_address"]) ? entry["internal_address"] : null
+		if (peer["address"] != entry["address"] || peer["internal_address"] != new_internal || peer["host"] != new_host)
 			peer["address"] = entry["address"]
-			// Whatever answered on the old port was another world: ask again.
+			peer["internal_address"] = new_internal
+			peer["host"] = new_host
+			// Whatever answered on the old route was another world: ask again.
 			peer["state"] = "UNKNOWN"
 			peer["checked"] = null
 			peer["transfers_held"] = FALSE
@@ -284,6 +319,8 @@ var/global/datum/region_directory/region_directory_instance = null
 /// This world's answer to a peer's poll.
 /datum/region_directory/proc/describe()
 	. = list("group" = group, "region" = region, "name" = name, "kind" = kind, "players" = clients_count())
+	if (istext(host))
+		.["host"] = host
 	// Nothing can arrive while the transfer agent here is on hold (transfer_agent.dm): peers stop sending.
 	if (arrivals_held && arrivals_held.Invoke())
 		.["transfers_held"] = 1
@@ -319,6 +356,8 @@ var/global/datum/region_directory/region_directory_instance = null
 		return FALSE
 	peer["state"] = "UP"
 	peer["players"] = isnum(reply["players"]) ? reply["players"] : null
+	if (isnull(peer["host"]) && region_id_valid(reply["host"]))
+		peer["host"] = reply["host"]
 	var/was_held = peer["transfers_held"]
 	peer["transfers_held"] = reply["transfers_held"] ? TRUE : FALSE
 	if (peer["transfers_held"] && !was_held)
@@ -333,6 +372,8 @@ var/global/datum/region_directory/region_directory_instance = null
 		return FALSE
 	peer["checked"] = now
 	peer["players"] = 0
+	if (isnull(peer["host"]) && region_id_valid(entry["host"]))
+		peer["host"] = entry["host"]
 	peer["startable"] = entry["startable"] ? TRUE : FALSE
 	peer["preparing"] = entry["preparing"] ? TRUE : FALSE
 	peer["phase"] = istext(entry["phase"]) ? copytext(entry["phase"], 1, 41) : null
@@ -362,13 +403,34 @@ var/global/datum/region_directory/region_directory_instance = null
 	var/list/peer = peers[id]
 	return peer ? peer["name"] : id
 
-/// Where this world reaches a peer: over loopback when the peer shares this world's host.
+/// TRUE when region id runs on the same machine as this world.
+/datum/region_directory/proc/peer_is_local(id)
+	if (id == region)
+		return TRUE
+	var/list/peer = peers ? peers[id] : null
+	if (!peer)
+		return FALSE
+	if (istext(host) && istext(peer["host"]))
+		return host == peer["host"]
+	if (!istext(address) || !istext(peer["address"]))
+		return FALSE
+	return copytext(address, 1, findlasttext(address, ":")) == copytext(peer["address"], 1, findlasttext(peer["address"], ":"))
+
+/// Where this world reaches a peer: internal_address when set, else loopback on the same host, else address.
 /datum/region_directory/proc/peer_address(list/peer)
-	var/target = peer ? peer["address"] : null
-	if (!istext(target) || !istext(address))
+	if (!islist(peer))
+		return null
+	if (istext(peer["internal_address"]))
+		return peer["internal_address"]
+	var/target = peer["address"]
+	if (!istext(target))
 		return target
-	var/host = copytext(address, 1, findlasttext(address, ":"))
-	if (host == copytext(target, 1, findlasttext(target, ":")))
+	if (istext(host) && istext(peer["host"]))
+		return host == peer["host"] ? "127.0.0.1:[region_address_port(target)]" : target
+	if (!istext(address))
+		return target
+	var/self_host = copytext(address, 1, findlasttext(address, ":"))
+	if (self_host == copytext(target, 1, findlasttext(target, ":")))
 		return "127.0.0.1:[region_address_port(target)]"
 	return target
 

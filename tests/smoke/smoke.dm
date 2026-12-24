@@ -1183,6 +1183,36 @@ var/global/smoke_failed = FALSE
 	core_hooks_instance = old_hooks
 	D.record("south", list("group" = "earth", "region" = "south"), 15)
 
+	// Multi-machine region directory: host ids and internal_address routing.
+	var/datum/region_directory/smoke/MH = new
+	var/list/mh_settings = list("group" = "earth", "region" = "north", "regions" = list(
+		list("id" = "north", "name" = "North", "kind" = "SURFACE", "address" = "play.example.org:2000", "host" = "box1"),
+		list("id" = "south", "name" = "South", "kind" = "SURFACE", "address" = "play.example.org:2001", "host" = "box1"),
+		list("id" = "moon", "name" = "Moon", "kind" = "ORBIT", "address" = "play.example.org:3000", "host" = "box2"),
+		list("id" = "mars", "name" = "Mars", "kind" = "ORBIT", "address" = "far.example.org:3001", "host" = "box2", "internal_address" = "127.0.0.1:3001")))
+	smoke_check(MH.configure(mh_settings) && MH.host == "box1" && MH.describe()["host"] == "box1" && isnull(D.describe()["host"]), "multi-host group records and describes host id without altering single-host")
+	smoke_check(MH.peer_is_local("north") && MH.peer_is_local("south") && !MH.peer_is_local("moon") && !MH.peer_is_local("mars"), "peer_is_local compares host ids when set")
+	smoke_check(MH.peer_address(MH.peers["south"]) == "127.0.0.1:2001" && MH.peer_address(MH.peers["moon"]) == "play.example.org:3000", "same host uses loopback; different host avoids loopback even on shared public hostname")
+	smoke_check(MH.peer_address(MH.peers["mars"]) == "127.0.0.1:3001" && MH.peers["mars"]["address"] == "far.example.org:3001", "internal_address overrides routing while keeping player-facing address")
+	smoke_check(MH.record("moon", list("group" = "earth", "region" = "moon"), 20) && MH.peers["moon"]["state"] == "UP", "remote peer records as up")
+	mh_settings["regions"][3]["internal_address"] = "127.0.0.1:3000"
+	smoke_check(MH.reload(mh_settings) == "reloaded" && MH.peer_address(MH.peers["moon"]) == "127.0.0.1:3000" && MH.peers["moon"]["state"] == "UNKNOWN", "reload adding internal_address updates routing and resets peer state")
+	var/list/mh_bad_host = list("group" = "earth", "region" = "north", "regions" = list(
+		list("id" = "north", "name" = "North", "kind" = "SURFACE", "address" = "play.example.org:2000", "host" = "BAD HOST"),
+		list("id" = "moon", "name" = "Moon", "kind" = "ORBIT", "address" = "play.example.org:3000", "host" = "box2")))
+	smoke_check(MH.reload(mh_bad_host) == "refused:bad_region" && MH.peer_address(MH.peers["moon"]) == "127.0.0.1:3000", "reload refuses invalid host id without touching peers")
+	var/list/mh_bad_internal = list("group" = "earth", "region" = "north", "regions" = list(
+		list("id" = "north", "name" = "North", "kind" = "SURFACE", "address" = "play.example.org:2000", "host" = "box1"),
+		list("id" = "moon", "name" = "Moon", "kind" = "ORBIT", "address" = "play.example.org:3000", "internal_address" = "http://bad:1")))
+	smoke_check(MH.reload(mh_bad_internal) == "refused:bad_address" && MH.peer_address(MH.peers["moon"]) == "127.0.0.1:3000", "reload refuses invalid internal_address without touching peers")
+	var/datum/region_directory/bad_mh = new
+	smoke_check(!bad_mh.configure(list("group" = "earth", "region" = "a", "host" = "BAD", "regions" = list(list("id" = "a", "name" = "A", "kind" = "SURFACE", "address" = "h:1")))) && !bad_mh.enabled, "configure refuses invalid group host id")
+	smoke_check(!bad_mh.configure(list("group" = "earth", "region" = "a", "regions" = list(
+		list("id" = "a", "name" = "A", "kind" = "SURFACE", "address" = "h:1", "internal_address" = "127.0.0.1:5000"),
+		list("id" = "b", "name" = "B", "kind" = "SURFACE", "address" = "h:2", "internal_address" = "127.0.0.1:5000")))) && !bad_mh.enabled, "configure refuses duplicate internal_address")
+	D.peers["moon"]["host"] = null
+	smoke_check(D.record_sleeping("moon", list("state" = "asleep", "host" = "box9"), 21) && D.peers["moon"]["host"] == "box9", "record_sleeping records valid host id when unset")
+
 	// Transfer agent client.
 	var/token = "0123456789abcdef0123456789abcdef"
 	var/datum/transfer_agent/smoke/T = new
