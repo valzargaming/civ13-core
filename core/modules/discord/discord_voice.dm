@@ -77,6 +77,10 @@ var/global/datum/discord_voice/discord_voice_instance = null
 /datum/discord_voice/proc/team_of(mob/M)
 	return null
 
+/// Optional world identifier included in roster payloads for multi-world bots, or null to omit it.
+/datum/discord_voice/proc/roster_world()
+	return null
+
 /// TRUE while C holds the key for action ("talk" or "team_talk").
 /datum/discord_voice/proc/holding(client/C, action)
 	return FALSE
@@ -317,6 +321,14 @@ var/global/datum/discord_voice/discord_voice_instance = null
 			member["age"] = 1
 		. += list(member)
 
+/// Encodes the roster payload sent to the bot.
+/datum/discord_voice/proc/roster_body()
+	var/list/payload = list("v" = 1, "members" = roster())
+	var/world_id = roster_world()
+	if (istext(world_id) && length(world_id))
+		payload["world"] = world_id
+	return json_encode(payload)
+
 /// TRUE when the roster changed or the keep-alive time has passed.
 /datum/discord_voice/proc/roster_due(body, now)
 	return body != last_roster || now < last_roster_at || now >= last_roster_at + roster_keepalive
@@ -339,7 +351,7 @@ var/global/datum/discord_voice/discord_voice_instance = null
 				forget(key)
 	if (roster_busy || !roster_url || !roster_key)
 		return
-	var/body = json_encode(list("v" = 1, "members" = roster()))
+	var/body = roster_body()
 	if (!roster_due(body, world.time))
 		return
 	roster_busy = TRUE
