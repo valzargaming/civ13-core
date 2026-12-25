@@ -113,7 +113,7 @@ def clean_text(value):
 def validate(report):
     if not isinstance(report, dict) or report.get('schema') != 1:
         raise ValueError('not a schema 1 raw reference report')
-    if not isinstance(report.get('pr'), int) or report['pr'] <= 0:
+    if not isinstance(report.get('pr'), int) or isinstance(report.get('pr'), bool) or report['pr'] <= 0:
         raise ValueError('bad pull request number')
     if not SHA.match(str(report.get('head', ''))):
         raise ValueError('bad head sha')
@@ -149,13 +149,15 @@ def commentable_lines(files):
 
 def place(item, lines):
     path, line = item.get('path'), item.get('line')
-    if not isinstance(path, str) or not isinstance(line, int):
+    if not isinstance(path, str) or not isinstance(line, int) or isinstance(line, bool):
         return None
     start = item.get('start_line')
-    wanted = range(start if isinstance(start, int) else line, line + 1)
+    if start is not None and (not isinstance(start, int) or isinstance(start, bool)):
+        return None
+    wanted = range(start if start is not None else line, line + 1)
     if path in lines and all(n in lines[path] for n in wanted):
         comment = {'path': path, 'line': line, 'side': 'RIGHT', 'body': clean_text(item.get('body'))}
-        if isinstance(start, int) and start != line:
+        if start is not None and start != line:
             comment['start_line'] = start
             comment['start_side'] = 'RIGHT'
         return comment

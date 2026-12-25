@@ -270,9 +270,9 @@
 				return TRUE
 	return FALSE
 
-/// Movables within range tiles of center on its own floor, plus those on the floors within
-/// vertical steps above and below that are open to it at center's column: what an effect there
-/// (a blast, a shout, a gas) can touch. Held and stored things count where their holder is.
+/// Movables directly on turfs within range tiles of center on its own floor, plus those on the
+/// floors within vertical steps above and below that are open to it at center's column: what an
+/// effect there (a blast, a shout, a gas) can touch. Held and stored things are excluded.
 /proc/places_in_range(atom/center, range, vertical = 0)
 	. = list()
 	var/datum/place/origin = place_of(center)

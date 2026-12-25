@@ -19,7 +19,7 @@ must see every storey (an explosion, deleting a tile) says so with "// any store
 
 fix rewrites lookups in procs of a type that has a storey (config "who_roots") to ask about src's
 storey; anything else is listed for a person. check fails on lookups the baseline doesn't list and
-on baseline entries that are gone (the baseline only shrinks).
+on baseline counts raised above the allowed baseline (gone baseline entries are reported as a note).
 
 When a new version of this tool sees more kinds of lookups, raise TOOL and write the ones the base
 branch's tool can't see with "baseline --next": they go under "next", which an older tool ignores,
@@ -37,7 +37,7 @@ for candidate in (HERE, HERE.parent / 'refs'):
     if (candidate / 'check_refs.py').exists():
         sys.path.insert(0, str(candidate))
         break
-from check_refs import Codebase, strip_comment  # noqa: E402
+from check_refs import Codebase, declared_type, strip_comment  # noqa: E402
 
 TOOL = 3  # raise when the tool starts to see lookups it missed before
 DEFAULTS = {
@@ -99,7 +99,7 @@ def mask_strings(text):
 def inferred_type(text, start):
     """The type an untyped locate() takes from the variable it is assigned to (var/obj/x = locate() in T), or ''."""
     declared = re.search(r'\bvar/((?:\w+/)+)\w+\s*=\s*$', text[:start])
-    return '/' + declared.group(1).rstrip('/') if declared else ''
+    return declared_type(declared.group(1)) or '' if declared else ''
 
 
 def proc_label(proc):
@@ -147,7 +147,7 @@ class Scanner:
                     continue
                 code = mask_strings(text)
                 for m in LOCATE_IN.finditer(code):
-                    looked = m.group('type').strip() or inferred_type(text, m.start())
+                    looked = m.group('type').strip() or inferred_type(code, m.start())
                     if self.is_tile(proc, m.group('expr'), number) and not self.any_storey(looked):
                         self.lookups.append(Lookup(proc, number, 'locate', m, text))
                 for m in LOCATE_COMMA.finditer(code):
@@ -292,12 +292,15 @@ def fix(scanner, targets):
         expr = lookup.match.group('expr')
         # The helpers take the tile itself: T.contents is asked about as T.
         tile = expr[: -len('.contents')] if expr.endswith('.contents') else expr
+        old = lookup.match.group(0)
+        masked_current = mask_strings(current)
+        # Find the lookup in code, not in string text: a string can hold the same words before it.
+        at = masked_current.find(old)
         if lookup.kind == 'locate':
-            old = lookup.match.group(0)
             wanted = lookup.match.group('type').strip()
             if not wanted:
                 # locate() in T takes its type from the variable it is assigned to.
-                wanted = inferred_type(current, current.find(old)) if old in current else ''
+                wanted = inferred_type(masked_current, at) if at >= 0 else ''
                 if not wanted:
                     manual.append(f'{lookup.file}:{lookup.line}: locate() with no type; name the type and use {config["locate"]}()')
                     continue
@@ -308,10 +311,7 @@ def fix(scanner, targets):
                 continue
             new = f'{config["locate"]}({wanted}, {tile}, {who})'
         else:
-            old = lookup.match.group(0)
             new = old[: old.rindex(expr)] + f'{config["contents"]}({tile}, {who})' + old[old.rindex(expr) + len(expr):]
-        # Find the lookup in code, not in string text: a string can hold the same words before it.
-        at = mask_strings(current).find(old)
         if at < 0 or current[at:at + len(old)] != old:
             manual.append(f'{lookup.file}:{lookup.line}: tile lookup the tool could not rewrite; rewrite it by hand')
             continue

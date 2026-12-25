@@ -47,9 +47,9 @@
 /// Returns this rig and those for turned maps, which are told what it is doing. One that nobody has looked at for a while goes.
 /obj/effect/limb_rig/proc/rigs()
 	. = list(src)
-	for (var/obj/effect/limb_between/B in betweens)
+	for (var/obj/effect/limb_between/B in betweens?.Copy())
 		B.keep()
-	for (var/obj/effect/limb_rig/V in views)
+	for (var/obj/effect/limb_rig/V in views?.Copy())
 		if (world.time > max(V.looked, V.needed) + LIMB_VIEW_KEPT)
 			views -= V
 			qdel(V)

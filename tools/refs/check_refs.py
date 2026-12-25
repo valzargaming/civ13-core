@@ -104,6 +104,39 @@ def strip_comment(line):
     return ''.join(out).rstrip()
 
 
+def scan_delimiters(code):
+    """Finds an unclosed /* block comment or {" multiline string opener outside quoted strings."""
+    quote = None
+    i = 0
+    n = len(code)
+    while i < n:
+        c = code[i]
+        if quote:
+            if c == '\\':
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c == '{' and i + 1 < n and code[i + 1] == '"':
+            end = code.find('"}', i + 2)
+            if end < 0:
+                return code, False, True
+            i = end + 2
+            continue
+        if c == '/' and i + 1 < n and code[i + 1] == '*':
+            end = code.find('*/', i + 2)
+            if end < 0:
+                return code[:i].rstrip(), True, False
+            i = end + 2
+            continue
+        if c in '"\'':
+            quote = c
+        i += 1
+    return code, False, False
+
+
 def join_path(base, rel):
     if rel.startswith('/'):
         return rel.rstrip('/')
@@ -201,11 +234,7 @@ class Codebase:
                 continuation = text.endswith('\\')
                 continue
             code = strip_comment(text)
-            if '/*' in code and '*/' not in code.split('/*', 1)[1]:
-                code = code.split('/*', 1)[0].rstrip()
-                in_block_comment = True
-            if code.count('{"') > code.count('"}'):
-                in_multiline_string = True
+            code, in_block_comment, in_multiline_string = scan_delimiters(code)
             if not code.strip():
                 continue
             indent = len(code) - len(code.lstrip('\t'))
@@ -509,7 +538,7 @@ class Fixer:
                         # Untyped, or typed as an ancestor: it may be another type's field of that name.
                         self.manual.append(f'{proc.file}:{number}: write to .{f.name} on {m.group("target")}, whose type the tool cannot confirm')
                     continue
-                if re.search(rf'\.{name}\s*=(?!=)', text) or (owned and re.search(rf'\b{name}\s*=(?!=)', text) and f.name not in proc.locals):
+                if re.search(rf'\.{name}\s*=(?!=)', text) or (owned and re.search(rf'\b{name}\s*=(?!=)', text) and f.name not in proc.locals and f.name not in proc.args):
                     self.manual.append(f'{proc.file}:{number}: write to {f.name} inside an expression; rewrite it by hand')
         for rel, lines in self.code.lines.items():
             for i, text in enumerate(lines, 1):

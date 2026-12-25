@@ -251,8 +251,8 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	. = list()
 	if (!can_hear(listener) || !isturf(listener.loc))
 		return
-	for (var/mob/M in hearers(range, listener))
-		if (M == listener || !can_speak(M))
+	for (var/mob/M in hearers(range, listener)) // any storey: filtered by same_storey below
+		if (M == listener || !same_storey(listener, M) || !can_speak(M))
 			continue
 		var/id = speaker_id(M)
 		if (!id)

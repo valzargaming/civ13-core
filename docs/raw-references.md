@@ -43,8 +43,9 @@ saves, for example `{"unsaved_when": {"should_save": "FALSE"}}`.
 ## The baseline
 
 `refs-baseline.json` lists the raw references a game had when it started. `check` fails on any raw reference the
-baseline doesn't list. It also fails on a baseline entry that is no longer raw, so the file only shrinks. `fix`
-drops the fields it fixed from the baseline, and `fix --new` also drops entries that are no longer raw.
+baseline doesn't list. A baseline entry that is no longer raw is printed as a note and still returns 0 (two merges
+that cross can leave one behind). `fix` drops the fields it fixed from the baseline, and `fix --new` also drops
+entries that are no longer raw.
 
 In CI, pass the base branch's baseline as `--allowed-baseline`: only entries in both files count, so a pull request
 can't hide a new raw reference by adding it to the baseline.

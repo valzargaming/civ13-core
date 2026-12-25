@@ -281,6 +281,9 @@ var/global/list/lazy_ref_settle_calls = null
 
 /// Stops keeping the bound field up to date, and stops waiting for the target.
 /datum/lazy_ref/proc/unbind()
+	var/datum/owner = bound_owner ? locate(bound_owner.reference) : null
+	if (owner && owner.weak_reference == bound_owner)
+		UnregisterSignal(owner, COMSIG_QDELETED)
 	bound_owner = null
 	bound_field = null
 	var/atom/movable/A = lazy_ref_live_object(target_id)
@@ -297,8 +300,10 @@ var/global/list/lazy_ref_settle_calls = null
 /datum/lazy_ref/proc/bind(datum/owner, field)
 	if (!owner || !(field in owner.vars))
 		return
+	unbind()
 	bound_owner = WEAKREF(owner)
 	bound_field = field
+	RegisterSignal(owner, COMSIG_QDELETED, PROC_REF(on_owner_destroyed), TRUE)
 	rebind()
 
 /// Applies the binding: the live target now, or null and a wait for it.

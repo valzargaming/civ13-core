@@ -27,8 +27,8 @@ var/global/list/limb_axis_cache = null
 			for (var/py = 1 to held.Height())
 				if (!held.GetPixel(px, py))
 					continue
-				var/dx = px - 16.5 + I.pixel_x - hold[1]
-				var/dy = py - 16.5 + I.pixel_y - hold[2]
+				var/dx = px - (held.Width() + 1) / 2 + I.pixel_x - hold[1]
+				var/dy = py - (held.Height() + 1) / 2 + I.pixel_y - hold[2]
 				spots["[px],[py]"] = list(dx, dy)
 				var/far = sqrt(dx * dx + dy * dy)
 				// The muzzle is ahead of the hand and the stock behind it; a blade is above the hand and its pommel below.

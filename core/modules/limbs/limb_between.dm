@@ -31,7 +31,8 @@
 /// Returns the hidden picture (a render_target) of this mob for players whose map is turned by so many degrees, any number of them, or null when only the quarters can be shown now. The game calls it for as long as one of them looks. top is the degrees their client itself turns pictures by, and who a text of its own for each of them.
 /mob/proc/limbs_seen_between(degrees, top = 0, who = null)
 	degrees = ((degrees %% 360) + 360) %% 360
-	if (!(degrees %% 90))
+	var/past = degrees %% 90
+	if (!past)
 		return null
 	if (limb_rig)
 		var/obj/effect/limb_between/V = limb_rig.seen_between(degrees, top, who)
@@ -43,7 +44,7 @@
 				S.face(TRUE)
 			S.look(who)
 			return S.render_target
-	if (((degrees %% 90) in limb_views_due) || world.time < limb_views_after)
+	if ((past in limb_views_due) || world.time < limb_views_after)
 		return null
 	var/datum/core_hooks/hooks = core_hooks()
 	var/mask_icon = hooks.limb_mask_icon(src)
@@ -55,9 +56,9 @@
 	if (!O || O.whole)
 		limb_views_after = world.time + LIMB_BETWEEN_PATIENCE
 		return null
-	var/icon = O.icon ? O.between_icon(degrees %% 90) : null
+	var/icon = O.icon ? O.between_icon(past) : null
 	if (!icon)
-		limbs_wait_between(O, degrees %% 90)
+		limbs_wait_between(O, past)
 		return null
 	var/obj/effect/limb_still/S = new(null, src, O, state, degrees, top, icon)
 	S.look(who)
@@ -116,7 +117,7 @@
 
 /// Lets go of the pictures of somebody who stands still: something moves their limbs now.
 /mob/proc/limbs_drop_stills()
-	for (var/obj/effect/limb_still/S in limb_stills)
+	for (var/obj/effect/limb_still/S in limb_stills?.Copy())
 		qdel(S)
 
 /// Somebody who stands still, seen from between two quarters.
@@ -291,7 +292,7 @@
 	var/obj/effect/limb_rig/main = by ? owner?.limb_rig : src
 	if (!main || !main.betweens || quiet)
 		return
-	for (var/obj/effect/limb_between/V in main.betweens)
+	for (var/obj/effect/limb_between/V in main.betweens.Copy())
 		if (V.first == src || V.second == src)
 			V.hear(src, what, how)
 

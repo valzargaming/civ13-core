@@ -288,6 +288,9 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 				send()
 			return
 		if ("other")
+			if (slot > F.slots || F.slots < 1)
+				say("There is no other display.")
+				return
 			var/next = slot % F.slots + 1
 			var/why = next == slot ? "There is no other display." : F.open_display(M, source, next)
 			if (why)

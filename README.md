@@ -94,6 +94,7 @@ into storeys:
 | Datum lifecycle (`qdel`, `Destroy`) and weak references | `core/datums/datum.dm`, `core/datums/weakref.dm` | In core |
 | Game hooks (world id, storeys, load state, logging) | `core/datums/hooks.dm` | In core |
 | Lazy references, lazy and weak fields, lazy lists, the save guard and its raw reference report (see [docs/lazy-references.md](docs/lazy-references.md)) | `core/datums/lazy_ref.dm`, `core/datums/lazy_fields.dm` | In core |
+| Unloaded store HTTP client: opt-in loopback gateway client (`127.0.0.1` only, `X-Storage-Token`, validated keys and payload cap) for unloaded persistent objects | `core/modules/persistence/unloaded_store.dm` | In core |
 | Repositories and cache backends | `core/datums/repository.dm` | In core |
 | Subsystem scheduler, callbacks and timers (see [docs/scheduler.md](docs/scheduler.md)) | `core/controllers/scheduler.dm`, `core/controllers/subsystems/timer.dm`, `core/datums/callback.dm` | In core |
 | Signals and components (see [docs/components.md](docs/components.md)) | `core/datums/signals.dm`, `core/datums/components.dm` | In core |

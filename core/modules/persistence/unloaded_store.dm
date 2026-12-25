@@ -3,7 +3,7 @@
 // Extends /datum/unloaded_store (declared in core/datums/lazy_ref.dm so
 // core_base.dme stays standalone) with opt-in HTTP object storage operations.
 // Objects are keyed by validated relative store keys and exchanged as JSON
-// payloads over 127.0.0.1:<port> with a shared bearer header token.
+// payloads over 127.0.0.1:<port> with a shared X-Storage-Token header.
 //
 // Callers may inject http_transport (a /datum/callback accepting
 // (method, url, body, list/headers)) or implement core_hooks().http_request()
@@ -165,8 +165,8 @@
 	catch
 		last_error = "bad_response"
 		return FALSE
-	if (!islist(reply) || !reply["ok"])
-		last_error = islist(reply) && ("ok" in reply) ? "request_refused" : "bad_response"
+	if (!islist(reply) || !("ok" in reply) || isnull(reply["ok"]) || !reply["ok"])
+		last_error = islist(reply) && ("ok" in reply) && !isnull(reply["ok"]) ? "request_refused" : "bad_response"
 		return FALSE
 	return TRUE
 
@@ -180,8 +180,12 @@
 	var/list/headers = list("X-Storage-Token" = token)
 	var/response = send_http("GET", url, "", headers)
 	if (!istext(response) || !length(response))
+		if (!last_error)
+			last_error = "transport_error"
 		return null
-	if (length(response) > max_payload_bytes)
+	// Allow headroom for JSON string escaping and envelope fields before enforcing max_payload_bytes.
+	var/transport_cap = max(max_payload_bytes * 2 + 512, 65536)
+	if (length(response) > transport_cap)
 		last_error = "payload_too_large"
 		return null
 	var/decoded = null
@@ -190,15 +194,24 @@
 	catch
 		last_error = "bad_response"
 		return null
-	if (islist(decoded) && ("ok" in decoded))
-		if (!decoded["ok"])
-			last_error = "request_refused"
-			return null
+	var/has_ok = islist(decoded) && ("ok" in decoded) && !isnull(decoded["ok"])
+	var/is_ok_envelope = has_ok && decoded["ok"] && ("payload_json" in decoded)
+	var/is_error_envelope = has_ok && !decoded["ok"] && (("error" in decoded) && !isnull(decoded["error"]) || ("detail" in decoded) && !isnull(decoded["detail"]) || ("payload_json" in decoded))
+	if (is_error_envelope)
+		last_error = "request_refused"
+		return null
+	if (is_ok_envelope)
 		var/payload = decoded["payload_json"]
-		if (!istext(payload) || length(payload) > max_payload_bytes)
+		if (!istext(payload))
 			last_error = "bad_response"
 			return null
+		if (length(payload) > max_payload_bytes)
+			last_error = "payload_too_large"
+			return null
 		return payload
+	if (length(response) > max_payload_bytes)
+		last_error = "payload_too_large"
+		return null
 	return response
 
 /// Deletes store_key from the storage gateway. Returns TRUE only on an explicit ok response. Sleeps.
@@ -219,8 +232,8 @@
 	catch
 		last_error = "bad_response"
 		return FALSE
-	if (!islist(reply) || !reply["ok"])
-		last_error = islist(reply) && ("ok" in reply) ? "request_refused" : "bad_response"
+	if (!islist(reply) || !("ok" in reply) || isnull(reply["ok"]) || !reply["ok"])
+		last_error = islist(reply) && ("ok" in reply) && !isnull(reply["ok"]) ? "request_refused" : "bad_response"
 		return FALSE
 	return TRUE
 

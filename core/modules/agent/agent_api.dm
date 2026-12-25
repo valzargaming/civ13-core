@@ -553,6 +553,8 @@ var/global/datum/agent_api/agent_api_instance = null
 		if (names.len > 100)
 			agent_fail("bad_args", "at most 100 names")
 		for (var/var_name in names)
+			if (!istext(var_name))
+				agent_fail("bad_args", "variable names must be text")
 			if (api.protected_var(target, var_name))
 				out[var_name] = list("protected" = TRUE)
 			else if (!(var_name in V))

@@ -186,8 +186,21 @@ var/global/datum/region_directory/region_directory_instance = null
 /// Disables the directory and says why. Returns FALSE.
 /datum/region_directory/proc/refuse(reason)
 	enabled = FALSE
+	group = null
+	region = null
+	name = null
+	kind = null
+	address = null
+	host = null
+	tunnel_address = null
+	mesh_peer_id = null
+	mainland = null
+	start_region = null
+	doorman = null
+	doorman_answering = TRUE
 	peers = list()
 	order = list()
+	polls_waiting = null
 	last_error = reason
 	core_hooks().log_core("Region group: [reason]; this world runs on its own.")
 	return FALSE
@@ -233,25 +246,29 @@ var/global/datum/region_directory/region_directory_instance = null
 			self = entry
 	if (!self)
 		return refuse("this region is not in its own region list")
-	doorman = null
+	var/new_doorman = null
 	if (!isnull(settings["doorman"]))
 		if (!region_address_valid(settings["doorman"]))
 			return refuse("doorman must be a host:port address")
-		doorman = settings["doorman"]
+		new_doorman = settings["doorman"]
 	var/list/first = regions[1]
-	mainland = first["id"]
+	var/new_mainland = first["id"]
 	if (!isnull(settings["mainland"]))
 		if (!(settings["mainland"] in found))
 			return refuse("mainland must be one of the region ids")
-		mainland = settings["mainland"]
-	start_region = mainland
+		new_mainland = settings["mainland"]
+	var/new_start_region = new_mainland
 	if (!isnull(settings["start_region"]))
 		if (!(settings["start_region"] in found))
 			return refuse("start_region must be one of the region ids")
-		start_region = settings["start_region"]
+		new_start_region = settings["start_region"]
 	var/game_refusal = configure_game(settings, self)
 	if (game_refusal)
 		return refuse(game_refusal)
+	doorman = new_doorman
+	doorman_answering = TRUE
+	mainland = new_mainland
+	start_region = new_start_region
 	group = settings["group"]
 	region = self["id"]
 	name = self["name"]
@@ -262,6 +279,7 @@ var/global/datum/region_directory/region_directory_instance = null
 	mesh_peer_id = istext(self["mesh_peer_id"]) ? self["mesh_peer_id"] : null
 	peers = list()
 	order = list()
+	polls_waiting = null
 	for (var/list/entry in regions)
 		if (entry["id"] != region)
 			add_peer(entry)
@@ -335,7 +353,7 @@ var/global/datum/region_directory/region_directory_instance = null
 		if (!peer)
 			add_peer(entry)
 			continue
-		var/new_host = istext(entry["host"]) ? entry["host"] : null
+		var/new_host = istext(entry["host"]) ? entry["host"] : peer["host"]
 		var/new_internal = istext(entry["internal_address"]) ? entry["internal_address"] : null
 		var/new_tunnel = istext(entry["tunnel_address"]) ? entry["tunnel_address"] : null
 		var/new_mesh_peer = istext(entry["mesh_peer_id"]) ? entry["mesh_peer_id"] : null
@@ -345,6 +363,8 @@ var/global/datum/region_directory/region_directory_instance = null
 			peer["host"] = new_host
 			peer["tunnel_address"] = new_tunnel
 			peer["mesh_peer_id"] = new_mesh_peer
+			if (polls_waiting)
+				polls_waiting -= entry["id"]
 			// Whatever answered on the old route was another world: ask again.
 			peer["state"] = "UNKNOWN"
 			peer["checked"] = null
@@ -586,7 +606,7 @@ var/global/datum/region_directory/region_directory_instance = null
 		var/list/peer = peers[id]
 		if (!peer)
 			continue
-		var/list/entry = hosted ? hosted["[region_address_port(peer["address"])]"] : null
+		var/list/entry = (hosted && peer_is_local(id)) ? hosted["[region_address_port(peer["address"])]"] : null
 		if (islist(entry) && entry["state"] != "awake" && (entry["state"] != "waking" || !poll_peer(id)))
 			record_sleeping(id, entry, world.time)
 			continue
@@ -603,15 +623,27 @@ var/global/datum/region_directory/region_directory_instance = null
 	var/list/peer = peers[id]
 	if (!peer)
 		return FALSE
-	var/list/entry = doorman_entry(peer)
+	var/list/entry = doorman_entry(peer, id)
 	if (entry && entry["state"] != "awake")
 		record_sleeping(id, entry, world.time)
 		return FALSE
 	return poll_peer(id)
 
-/// The doorman's entry for a peer it hosts, or null. Sleeps.
-/datum/region_directory/proc/doorman_entry(list/peer)
-	var/list/hosted = peer ? doorman_states() : null
+/// The doorman's entry for a local peer it hosts, or null. Sleeps.
+/datum/region_directory/proc/doorman_entry(list/peer, id = null)
+	if (!peer)
+		return null
+	if (id)
+		if (!peer_is_local(id))
+			return null
+	else
+		for (var/peer_id in peers)
+			if (peers[peer_id] == peer)
+				id = peer_id
+				break
+		if (!id || !peer_is_local(id))
+			return null
+	var/list/hosted = doorman_states()
 	var/list/entry = hosted ? hosted["[region_address_port(peer["address"])]"] : null
 	return islist(entry) ? entry : null
 
@@ -638,10 +670,10 @@ var/global/datum/region_directory/region_directory_instance = null
 // ---------------------------------------------------------------------------
 // Waking
 
-/// TRUE for a peer that sleeps, or is stopped but not kept down, and that the doorman can wake.
+/// TRUE for a local peer that sleeps, or is stopped but not kept down, and that the doorman can wake.
 /datum/region_directory/proc/peer_wakeable(id)
 	var/list/peer = peers[id]
-	if (!doorman || !peer)
+	if (!doorman || !peer || !peer_is_local(id))
 		return FALSE
 	return (peer["state"] in list("ASLEEP", "COLD", "WAKING")) || (peer["state"] == "STOPPED" && peer["startable"])
 
@@ -661,7 +693,7 @@ var/global/datum/region_directory/region_directory_instance = null
 		return list("result" = "up")
 	if (peer_closed(id))
 		return list("result" = "refused", "reason" = "[peer["name"]] is closed for now. It opens again once the land is back.")
-	if (!peer_wakeable(id))
+	if (!peer_is_local(id) || !peer_wakeable(id))
 		return list("result" = "refused", "reason" = "[peer["name"]] is not answering right now.")
 	// start=1: a stopped world is started too. The doorman starts one already being prepared only once.
 	var/list/reply = ask_doorman("wake=1&port=[region_address_port(peer["address"])]&start=1")
@@ -722,7 +754,7 @@ var/global/datum/region_directory/region_directory_instance = null
 		// Every half minute the doorman is asked too: a start that failed reads as stopped again, so nobody waits out the deadline.
 		if (++asks % 15)
 			continue
-		var/list/entry = doorman_entry(peers[id])
+		var/list/entry = doorman_entry(peers[id], id)
 		if (entry && entry["state"] == "stopped")
 			record_sleeping(id, entry, world.time)
 			return FALSE

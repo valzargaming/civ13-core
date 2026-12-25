@@ -151,7 +151,16 @@ var/global/list/lazy_fields_to_adopt = null
 // Clearing a lazy field when its target is destroyed
 
 /datum/lazy_ref/proc/watch_target(atom/movable/A)
+	var/datum/owner = bound_owner ? locate(bound_owner.reference) : null
+	if (owner && owner.weak_reference == bound_owner && owner == A)
+		return
 	RegisterSignal(A, COMSIG_QDELETED, PROC_REF(on_target_destroyed), TRUE)
+
+/datum/lazy_ref/proc/on_owner_destroyed(datum/source, force)
+	SIGNAL_HANDLER
+	if (bound_owner && source.weak_reference == bound_owner && bound_field && source.vars[bound_field] == source)
+		source.vars[bound_field] = null
+	unbind()
 
 /datum/lazy_ref/proc/on_target_destroyed(datum/source, force)
 	SIGNAL_HANDLER

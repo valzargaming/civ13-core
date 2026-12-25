@@ -8,14 +8,14 @@
 	/// How it is played: a kind limb_music_poses() knows.
 	var/kind = "strings"
 	/// What is played on.
-	var/obj/instrument = null
+	var/tmp/obj/instrument = null
 	/// The degrees the long side of its own picture is turned anticlockwise from lying with its far end to the right.
 	var/lie = 0
 
 /datum/limb_routine/tune/New(new_kind, obj/new_instrument, new_lie = 0)
 	..()
 	kind = new_kind
-	instrument = new_instrument
+	SET_WEAK(instrument, new_instrument)
 	lie = new_lie
 
 /datum/limb_routine/tune/round_for(obj/effect/limb_rig/R)

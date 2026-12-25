@@ -31,6 +31,7 @@
 		if (procs[signal])
 			if (!override)
 				core_hooks().log_core("[type] registered [signal] on [target.type] twice; pass override to replace the handler.")
+				continue
 			procs[signal] = proctype
 			continue
 		procs[signal] = proctype
@@ -81,7 +82,26 @@
 	// A handler may unregister others; work from a copy and skip those that left.
 	var/list/listeners = current
 	listeners = islist(current) ? listeners.Copy() : list(current)
-	for (var/datum/listener in listeners)
+	for (var/raw in listeners)
+		var/datum/listener = raw
+		if (!listener)
+			if (_signal_listeners && (sigtype in _signal_listeners))
+				var/remaining = _signal_listeners[sigtype]
+				if (islist(remaining))
+					var/list/kept = list()
+					for (var/datum/alive in remaining)
+						kept += alive
+					if (kept.len == 1)
+						_signal_listeners[sigtype] = kept[1]
+					else if (kept.len > 1)
+						_signal_listeners[sigtype] = kept
+					else
+						_signal_listeners -= sigtype
+				else if (isnull(remaining))
+					_signal_listeners -= sigtype
+				if (!_signal_listeners.len)
+					_signal_listeners = null
+			continue
 		var/list/procs = listener._signal_procs ? listener._signal_procs[src] : null
 		var/proctype = procs ? procs[sigtype] : null
 		if (!proctype)
@@ -89,7 +109,7 @@
 		try
 			. |= call(listener, proctype)(arglist(arguments))
 		catch (var/exception/E)
-			core_hooks().caught_error(E, "Signal [sigtype] from [type] to [listener.type]")
+			core_hooks().caught_error(E, "Signal [sigtype] from [type] to [listener ? listener.type : "deleted"]")
 
 /// Drops every registration to and from src. qdel() calls it.
 /datum/proc/_clear_signals()
@@ -101,6 +121,9 @@
 		for (var/signal in _signal_listeners.Copy())
 			var/current = _signal_listeners ? _signal_listeners[signal] : null
 			var/list/listeners = islist(current) ? current : list(current)
-			for (var/datum/listener in listeners.Copy())
+			for (var/raw in listeners.Copy())
+				var/datum/listener = raw
+				if (!listener)
+					continue
 				listener.UnregisterSignal(src, signal)
 	_signal_listeners = null

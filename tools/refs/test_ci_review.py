@@ -64,10 +64,13 @@ class CiReviewTest(unittest.TestCase):
             cr.validate(dict(report, kind='other'))
 
     def test_validate_refuses_bad_reports(self):
-        for bad in ({'schema': 2}, {'schema': 1, 'pr': '7', 'head': HEAD}, {'schema': 1, 'pr': 7, 'head': 'nope'},
-                    {'schema': 1, 'pr': 7, 'head': HEAD, 'problems': 'x'}):
+        for bad in ({'schema': 2}, {'schema': 1, 'pr': '7', 'head': HEAD}, {'schema': 1, 'pr': True, 'head': HEAD},
+                    {'schema': 1, 'pr': 7, 'head': 'nope'}, {'schema': 1, 'pr': 7, 'head': HEAD, 'problems': 'x'}):
             with self.assertRaises(ValueError):
                 cr.validate(bad)
+        lines = {'code/lever.dm': {1, 2, 3}}
+        self.assertIsNone(cr.place({'path': 'code/lever.dm', 'line': True, 'body': 'x'}, lines))
+        self.assertIsNone(cr.place({'path': 'code/lever.dm', 'line': 2, 'start_line': True, 'body': 'x'}, lines))
 
 
 if __name__ == '__main__':

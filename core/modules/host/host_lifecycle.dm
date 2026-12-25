@@ -199,19 +199,28 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 
 /// Warns the players for warn seconds, saves and stops. Sleeps; spawn it.
 /datum/host_lifecycle/proc/run_save_shutdown(op, warn)
-	if (!host_countdown().countdown("shutdown", warn, "requested by the host"))
-		finish("cancelled")
-		return
-	if (!save_for_stop(op))
-		host_countdown().clear()
-		finish("save_failed")
-		return
-	stop_world(op)
-	// A stop can return before the world closes, and one that failed must not leave the world busy for good.
-	sleep(stop_wait)
-	if (busy && operation == op)
-		host_countdown().clear()
-		finish("stop_failed")
+	var/stage = "error"
+	try
+		if (!host_countdown().countdown("shutdown", warn, "requested by the host"))
+			finish("cancelled")
+			return
+		stage = "save_failed"
+		if (!save_for_stop(op))
+			host_countdown().clear()
+			finish("save_failed")
+			return
+		stage = "stop_failed"
+		stop_world(op)
+		// A stop can return before the world closes, and one that failed must not leave the world busy for good.
+		sleep(stop_wait)
+		if (busy && operation == op)
+			host_countdown().clear()
+			finish("stop_failed")
+	catch (var/exception/E)
+		core_hooks().caught_error(E, "Host lifecycle save_shutdown [op]")
+		if (busy && operation == op)
+			host_countdown().clear()
+			finish(stage)
 
 // ---------------------------------------------------------------------------
 // Actions
