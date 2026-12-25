@@ -27,6 +27,9 @@ var/global/datum/discord_voice/discord_voice_instance = null
 
 /// Returns the voice service, made on first use.
 /proc/discord_voice()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/discord_voice // checked by DreamChecker; nothing at compile time
+#endif
 	if (!discord_voice_instance)
 		discord_voice_instance = new discord_voice_type
 	return discord_voice_instance

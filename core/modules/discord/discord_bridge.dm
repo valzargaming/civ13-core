@@ -24,6 +24,9 @@ var/global/datum/discord_bridge/discord_bridge_instance = null
 
 /// Returns the Discord bridge, made on first use.
 /proc/discord_bridge()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/discord_bridge // checked by DreamChecker; nothing at compile time
+#endif
 	if (!discord_bridge_instance)
 		discord_bridge_instance = new discord_bridge_type
 	return discord_bridge_instance
