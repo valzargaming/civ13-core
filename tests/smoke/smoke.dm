@@ -1728,8 +1728,11 @@ var/global/smoke_failed = FALSE
 	smoke_check(played?.alpha == 255 && !set_down.alpha && !smoke_same_matrix(played.transform, matrix()), "a lute is played before the body")
 	hands.rest(0)
 	smoke_check(!played.alpha && set_down.alpha == 255, "and is in the hand again after")
+	smoke_check(isnull(played_tune.instrument), "ending a tune clears the instrument reference")
+	var/datum/limb_routine/tune/active_tune = new("strings", lute, 45)
 	qdel(lute)
-	smoke_check(isnull(played_tune.instrument), "destroying an instrument clears the tune weak reference")
+	smoke_check(isnull(active_tune.instrument), "destroying an instrument clears the tune reference")
+	qdel(active_tune)
 	qdel(worker)
 	smoke_check(QDELETED(hands), "a worker's limbs go with them")
 	// Outfits cut once: two tiles in one picture, the higher layer on top wherever it is in the list.

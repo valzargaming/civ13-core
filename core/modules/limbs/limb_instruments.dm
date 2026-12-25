@@ -8,15 +8,34 @@
 	/// How it is played: a kind limb_music_poses() knows.
 	var/kind = "strings"
 	/// What is played on.
-	var/tmp/obj/instrument = null
+	var/tmp/obj/instrument = null // holder: cleared on COMSIG_QDELETING, left_by(), and Destroy()
 	/// The degrees the long side of its own picture is turned anticlockwise from lying with its far end to the right.
 	var/lie = 0
 
 /datum/limb_routine/tune/New(new_kind, obj/new_instrument, new_lie = 0)
 	..()
 	kind = new_kind
-	SET_WEAK(instrument, new_instrument)
+	instrument = new_instrument
+	if (instrument)
+		RegisterSignal(instrument, COMSIG_QDELETING, PROC_REF(on_instrument_gone))
 	lie = new_lie
+
+/datum/limb_routine/tune/proc/clear_instrument()
+	if (instrument)
+		UnregisterSignal(instrument, COMSIG_QDELETING)
+		instrument = null
+
+/datum/limb_routine/tune/proc/on_instrument_gone(datum/D)
+	SIGNAL_HANDLER
+	clear_instrument()
+
+/datum/limb_routine/tune/left_by(obj/effect/limb_rig/R)
+	clear_instrument()
+	..()
+
+/datum/limb_routine/tune/Destroy(force = FALSE)
+	clear_instrument()
+	return ..()
 
 /datum/limb_routine/tune/round_for(obj/effect/limb_rig/R)
 	. = list()
