@@ -86,7 +86,7 @@
 	enqueue(T)
 	if (C.object != GLOBAL_PROC)
 		if (!C.object._timers)
-			RegisterSignal(C.object, COMSIG_QDELETING, PROC_REF(on_target_qdeleting))
+			RegisterSignal(C.object, COMSIG_QDELETED, PROC_REF(on_target_qdeleted))
 		LAZYADD(C.object._timers, T)
 	return T.id
 
@@ -111,10 +111,10 @@
 		return
 	LAZYREMOVE(target._timers, T)
 	if (!target._timers)
-		UnregisterSignal(target, COMSIG_QDELETING)
+		UnregisterSignal(target, COMSIG_QDELETED)
 
 /// A timer must not keep a destroyed target in memory until it would have fired.
-/datum/subsystem/timer/proc/on_target_qdeleting(datum/source, force)
+/datum/subsystem/timer/proc/on_target_qdeleted(datum/source, force)
 	SIGNAL_HANDLER
 	for (var/datum/timer/T in source._timers?.Copy())
 		remove(T.id)

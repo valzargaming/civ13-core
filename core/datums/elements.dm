@@ -20,6 +20,32 @@
 		instances = list()
 	return instances
 
+/// Serializes one argument value deterministically for a bespoke element key.
+/proc/element_arg_key(value, depth = 0)
+	if (isnull(value))
+		return "n"
+	if (isnum(value))
+		return "d:[num2text(value, 20)]"
+	if (istext(value))
+		return "s:[json_encode(value)]"
+	if (ispath(value))
+		return "p:[value]"
+	if (istype(value, /datum))
+		return "r:[REF(value)]"
+	if (islist(value))
+		if (depth >= 8)
+			return "l:depth"
+		var/list/L = value
+		var/list/items = list()
+		for (var/item in L)
+			var/assoc_value = (isnum(item) || isnull(item)) ? null : L[item]
+			if (!isnull(assoc_value))
+				items += "[element_arg_key(item, depth + 1)]=[element_arg_key(assoc_value, depth + 1)]"
+			else
+				items += element_arg_key(item, depth + 1)
+		return "l:\[[jointext(items, ",")]\]"
+	return "o:[value]"
+
 /// The key of an element type with arguments.
 /proc/element_key(element_type, list/arguments)
 	var/datum/element/E = element_type
@@ -27,19 +53,19 @@
 		return "[element_type]"
 	var/list/parts = list("[element_type]")
 	for (var/value in arguments)
-		parts += istype(value, /datum) ? REF(value) : "[value]"
+		parts += element_arg_key(value)
 	return jointext(parts, "|")
 
 /// Starts giving target the element's behaviour. Return ELEMENT_INCOMPATIBLE to refuse it.
 /datum/element/proc/Attach(datum/target)
-	RegisterSignal(target, COMSIG_QDELETING, PROC_REF(on_target_qdeleting), TRUE)
+	RegisterSignal(target, COMSIG_QDELETED, PROC_REF(on_target_qdeleted), TRUE)
 	return 0
 
 /// Stops giving target the element's behaviour.
 /datum/element/proc/Detach(datum/target)
-	UnregisterSignal(target, COMSIG_QDELETING)
+	UnregisterSignal(target, COMSIG_QDELETED)
 
-/datum/element/proc/on_target_qdeleting(datum/source, force)
+/datum/element/proc/on_target_qdeleted(datum/source, force)
 	SIGNAL_HANDLER
 	Detach(source)
 
@@ -52,11 +78,16 @@
 	var/list/instances = element_instances()
 	var/key = element_key(element_type, arguments)
 	var/datum/element/E = instances[key]
+	var/created = FALSE
 	if (!E)
 		E = new element_type
-		instances[key] = E
+		created = TRUE
 	if (E.Attach(arglist(list(src) + arguments)) == ELEMENT_INCOMPATIBLE)
+		if (created)
+			qdel(E)
 		return null
+	if (created)
+		instances[key] = E
 	return E
 
 /// Detaches the element element_type (with the same arguments it was added with) from src.

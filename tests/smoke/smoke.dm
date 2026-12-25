@@ -71,6 +71,7 @@
 /datum/smoke_http_store
 	var/expected_token = null
 	var/raw_get = FALSE
+	var/raw_reply = null
 	var/calls = 0
 	var/last_method = null
 	var/last_url = null
@@ -80,6 +81,8 @@
 	calls++
 	last_method = method
 	last_url = url
+	if (!isnull(raw_reply))
+		return raw_reply
 	if (!islist(headers) || headers["X-Storage-Token"] != expected_token)
 		return null
 	var/marker = findtext(url, "/objects/")
@@ -143,6 +146,9 @@
 	var/load_answer = null
 	var/next_effect = 0
 	var/escrowed = null
+	var/boom_reconcile = FALSE
+	var/boom_poll = FALSE
+	var/poll_attempts = 0
 
 /mob/smoke_traveller
 
@@ -153,6 +159,20 @@
 	var/mob/smoke_traveller/M = new(locate(2, 2, 1))
 	M.name = payload["name"]
 	return M
+
+/datum/transfer_agent/smoke/reconcile_once()
+	if (boom_reconcile)
+		boom_reconcile = FALSE
+		loaded_capture = loaded_capture ? loaded_capture.Copy() : list()
+		CRASH("smoke reconcile boom")
+	return ..()
+
+/datum/transfer_agent/smoke/poll_tick()
+	poll_attempts++
+	if (boom_poll)
+		boom_poll = FALSE
+		CRASH("smoke poll boom")
+	return ..()
 
 /datum/transfer_agent/smoke/send(path, payload)
 	LAZYADD(paths, path)
@@ -184,6 +204,12 @@
 	return null
 
 /datum/region_travel/smoke
+	var/boom_dest = FALSE
+
+/datum/region_travel/smoke/destination(account, guest = FALSE)
+	if (boom_dest)
+		CRASH("smoke destination boom")
+	return ..()
 
 /datum/transfer_agent/smoke/replay_effect(list/entry)
 	LAZYADD(replayed, entry["effect_id"])
@@ -198,6 +224,11 @@
 	SIGNAL_HANDLER
 	heard += loudness
 	return 2
+
+/datum/smoke_ear/proc/on_ring_double(datum/source, loudness)
+	SIGNAL_HANDLER
+	heard += loudness * 2
+	return 8
 
 /datum/smoke_ear/proc/count(tag)
 	heard++
@@ -336,6 +367,7 @@ var/global/list/smoke_timer_hits = null
 
 /datum/smoke_reader
 	var/ckey = null
+	var/key = null
 	var/mob/mob = null
 	var/list/choice = list("auto", "es", "all")
 
@@ -441,6 +473,7 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 	token_path = "smoke_lifecycle_token.txt"
 	revision_path = "smoke_lifecycle_revision.txt"
 	var/save_ok = TRUE
+	var/boom_save = FALSE
 	var/is_ready = TRUE
 	var/generation = "g1"
 	var/saved = 0
@@ -457,6 +490,9 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 
 /datum/host_lifecycle/smoke/save_for_stop(operation)
 	saved++
+	if (boom_save)
+		boom_save = FALSE
+		CRASH("smoke save boom")
 	return save_ok
 
 /datum/host_lifecycle/smoke/stop_world(operation)
@@ -598,7 +634,18 @@ var/global/list/smoke_holes = list()
 	if (istype(A, /obj/smoke_thing))
 		var/obj/smoke_thing/S = A
 		return S.storey
+	if (istype(A, /mob/smoke_traveller))
+		var/mob/smoke_traveller/T = A
+		return T.storey
 	return 0
+
+/mob/smoke_traveller/var/storey = 0
+
+/datum/discord_voice/smoke/speaker_id(mob/M)
+	return istype(M, /mob/smoke_traveller) ? M.name : null
+
+/datum/smoke_survivor/proc/ping()
+	return
 
 /datum/core_hooks/smoke/storey_range(turf/T)
 	return T.z == 1 ? list(-1, 1) : list(0, 0)
@@ -911,7 +958,19 @@ var/global/smoke_failed = FALSE
 	ear1.RegisterSignal(bell, "smoke_ring", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
 	ear2.RegisterSignal(bell, "smoke_ring", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
 	ear2.RegisterSignal(bell, "smoke_ring", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
-	smoke_check(SEND_SIGNAL(bell, "smoke_ring", 3) == 2 && ear1.heard == 3 && ear2.heard == 3, "every listener's handler runs once with the signal's arguments")
+	ear2.RegisterSignal(bell, "smoke_ring", TYPE_PROC_REF(/datum/smoke_ear, on_ring_double))
+	smoke_check(SEND_SIGNAL(bell, "smoke_ring", 3) == 2 && ear1.heard == 3 && ear2.heard == 3, "every listener's handler runs once with the signal's arguments and duplicates without override keep the original")
+	var/datum/smoke_ear/deleted_ear = new
+	var/datum/smoke_ear/ghost_ear = new
+	deleted_ear.RegisterSignal(bell, "smoke_ghost", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	ghost_ear.RegisterSignal(bell, "smoke_ghost", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	del(deleted_ear)
+	smoke_check(SEND_SIGNAL(bell, "smoke_ghost", 1) == 2 && ghost_ear.heard == 1 && bell._signal_listeners["smoke_ghost"] == ghost_ear, "a natively deleted listener is skipped and pruned by SEND_SIGNAL")
+	qdel(ghost_ear)
+	deleted_ear = new
+	deleted_ear.RegisterSignal(bell, "smoke_ghost", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	del(deleted_ear)
+	smoke_check(bell._send_signal("smoke_ghost", list(bell, 1)) == 0 && !("smoke_ghost" in bell._signal_listeners), "a lone natively deleted listener is pruned by _send_signal")
 	var/datum/smoke_ear/bad_ear = new
 	bad_ear.RegisterSignal(bell, "smoke_crack", TYPE_PROC_REF(/datum/smoke_ear, on_ring_badly))
 	smoke_check(SEND_SIGNAL(bell, "smoke_crack") == 0, "a handler that fails doesn't stop the sender")
@@ -1003,6 +1062,12 @@ var/global/smoke_failed = FALSE
 	smoke_check(restored.partner == far, "a restored datum binds its lazy fields again")
 	qdel(far)
 	smoke_check(isnull(linker.partner) && isnull(restored.partner), "a lazy field clears when its target is destroyed")
+	var/obj/smoke_item/living_target = new(locate(4, 4, 1))
+	var/obj/smoke_linker/temp_owner = new(locate(1, 1, 1))
+	SET_LAZY_ON(temp_owner, partner, living_target)
+	qdel(temp_owner)
+	smoke_check(isnull(living_target._signal_listeners), "destroying a bound owner unregisters its target listener")
+	qdel(living_target)
 	var/obj/smoke_seated/sitting = new(locate(4, 4, 1))
 	var/obj/smoke_seat/seat = new(locate(4, 4, 1))
 	SET_LAZY_ON(sitting, seat, seat)
@@ -1205,13 +1270,21 @@ var/global/smoke_failed = FALSE
 	D.record("isle", list("group" = "earth", "region" = "isle", "transfers_held" = 1), 12)
 	D.record("isle", list("group" = "earth", "region" = "isle", "transfers_held" = 1), 13)
 	smoke_check(D.peer_transfers_held("isle") && region_hooks.alerts.len == 1, "a peer whose transfer agent is on hold is known and staff hear it once")
-	smoke_check(D.peer_wakeable("moon") && !D.peer_closed("moon") && !D.peer_wakeable("south"), "a sleeping peer can be woken")
+	smoke_check(!D.peer_wakeable("moon") && D.ask_wake("moon")["result"] == "refused" && isnull(D.doorman_entry(D.peers["moon"], "moon")) && !region_hooks.gets.len, "a remote peer never uses the local doorman")
+	region_hooks.get_answer = json_encode(list("instances" = list(list("port" = 3000, "state" = "asleep"))))
+	D.peers["moon"]["checked"] = 11
+	D.poll_once()
+	smoke_check(D.peers["moon"]["state"] == "COLD" && D.peers["moon"]["checked"] == 11, "poll_once does not apply local doorman state to a remote peer")
+	region_hooks.gets.Cut()
+	smoke_check(!D.peer_wakeable("south"), "an unknown peer is not wakeable")
+	D.record_sleeping("south", list("state" = "asleep", "cold" = TRUE, "startable" = TRUE), 13)
+	smoke_check(D.peer_wakeable("south") && !D.peer_closed("south"), "a local sleeping peer can be woken")
 	region_hooks.get_answer = json_encode(list("ok" = TRUE, "eta" = 90))
-	var/list/woken = D.ask_wake("moon")
-	smoke_check(woken["result"] == "accepted" && woken["eta"] == 90 && D.peers["moon"]["state"] == "WAKING" && region_hooks.gets[1] == "http://127.0.0.1:9000/?wake=1&port=3000&start=1", "a sleeping peer is woken through the doorman")
-	D.record_sleeping("moon", list("state" = "stopped", "startable" = TRUE), 14)
+	var/list/woken = D.ask_wake("south")
+	smoke_check(woken["result"] == "accepted" && woken["eta"] == 90 && D.peers["south"]["state"] == "WAKING" && region_hooks.gets[1] == "http://127.0.0.1:9000/?wake=1&port=2005&start=1", "a local sleeping peer is woken through the doorman")
+	D.record_sleeping("south", list("state" = "stopped", "startable" = TRUE), 14)
 	region_hooks.get_answer = json_encode(list("ok" = FALSE, "error" = "kept down"))
-	smoke_check(D.peer_wakeable("moon") && D.ask_wake("moon")["result"] == "refused" && D.peer_closed("moon"), "a peer kept down on purpose is refused and reads as closed")
+	smoke_check(D.peer_wakeable("south") && D.ask_wake("south")["result"] == "refused" && D.peer_closed("south"), "a peer kept down on purpose is refused and reads as closed")
 	region_hooks.get_answer = json_encode(list("instances" = list(list("port" = 2005, "state" = "asleep"))))
 	smoke_check(!D.refresh_peer("south") && D.peers["south"]["state"] == "ASLEEP", "a refresh reads a sleeping peer from the doorman without waking it")
 	region_hooks.get_answer = json_encode(list("ok" = FALSE, "error" = "low memory"))
@@ -1225,6 +1298,18 @@ var/global/smoke_failed = FALSE
 	smoke_check(isnull(D.local_query("play.example.org:2005", "x=1")) && !region_hooks.gets.len, "only helpers on this machine are asked")
 	core_hooks_instance = old_hooks
 	D.record("south", list("group" = "earth", "region" = "south"), 15)
+	var/datum/region_directory/bad_cfg = new
+	smoke_check(!bad_cfg.configure(list("group" = "earth", "region" = "a", "doorman" = "127.0.0.1:9000", "start_region" = "missing", "regions" = list(list("id" = "a", "name" = "A", "kind" = "SURFACE", "address" = "h:1")))) && isnull(bad_cfg.doorman) && isnull(bad_cfg.mainland) && isnull(bad_cfg.start_region), "refused configure clears doorman, mainland and start_region")
+	var/datum/region_directory/smoke/RL = new
+	var/list/rl_settings = list("group" = "earth", "region" = "a", "regions" = list(
+		list("id" = "a", "name" = "A", "kind" = "SURFACE", "address" = "h1:1"),
+		list("id" = "b", "name" = "B", "kind" = "SURFACE", "address" = "h2:2")))
+	RL.configure(rl_settings)
+	RL.record("b", list("group" = "earth", "region" = "b", "host" = "box2"), 16)
+	RL.polls_waiting = list("b" = new /datum/region_peer_poll)
+	rl_settings["regions"][2]["address"] = "h2:3"
+	RL.reload(rl_settings)
+	smoke_check(RL.peers["b"]["host"] == "box2" && !RL.polls_waiting["b"], "reload preserves learned peer host and clears waiting poll on route change")
 
 	// Multi-machine region directory: host ids and internal_address routing.
 	var/datum/region_directory/smoke/MH = new
@@ -1335,6 +1420,16 @@ var/global/smoke_failed = FALSE
 	var/datum/transfer_agent/smoke/off = new
 	off.loaded(saved_capture, "g1")
 	smoke_check(off.capture("g2")["ledger_seq"] == 4 && !off.paths, "a world without its agent carries the loaded capture and sends nothing")
+	var/datum/transfer_agent/smoke/retry = new
+	retry.configure(list("port" = 5002), token)
+	retry.poll_interval = 1
+	retry.load_answer = json_encode(list("ok" = TRUE, "result" = list("ledger_seq" = 1)))
+	retry.boom_reconcile = TRUE
+	retry.boom_poll = TRUE
+	retry.loaded(null, "g11")
+	sleep(4)
+	smoke_check(!retry.reconciling && retry.ledger_base == 1 && retry.polling && retry.poll_attempts >= 2, "transfer_agent loops recover from exceptions without wedging")
+	retry.port = 0
 
 	// Region travel and the gateway.
 	transfer_agent_instance = T
@@ -1359,7 +1454,14 @@ var/global/smoke_failed = FALSE
 	smoke_check(QDELETED(back) && !V.waiting["back"], "a replayed departure of someone nobody claimed yet removes the waiting body")
 	smoke_check(V.destination("someone")["home"] == "south" && V.player_link(null, "south") == "byond://play.example.org:2005", "the gateway finds a character's home region and its link")
 
-	smoke_check(V.guest_key("Guest-123") && !V.guest_key("Guest-Star") && !V.guest_key("Val") && V.destination("guest123", TRUE)["home"] == "north", "a guest starts in the start region")
+	smoke_check(V.guest_key("Guest-123") && V.guest_key("Guest-W123") && V.guest_key("Guest-w123") && !V.guest_key("Guest-Star") && !V.guest_key("Val") && V.destination("guest123", TRUE)["home"] == "north", "a guest starts in the start region")
+	var/datum/smoke_reader/fwd_client = new
+	fwd_client.ckey = "fwd_boom"
+	V.boom_dest = TRUE
+	V.forward(fwd_client)
+	sleep(1)
+	V.boom_dest = FALSE
+	smoke_check(!length(V.forwarding), "a throwing gateway forward clears the forwarding guard")
 	T.verdict = "HOME"
 	smoke_check(isnull(V.destination("someone")["home"]) && V.destination("someone")["wait"], "an account whose home is the gateway itself is not sent round in a circle")
 
@@ -1403,6 +1505,8 @@ var/global/smoke_failed = FALSE
 	for (var/attempt in 1 to 5)
 		smoke_agent(api, "bot", "wrongwrongwrongwrongwrongwrong00", "status", null, "10.0.0.9:1")
 	smoke_check(smoke_agent(api, "bot", good, "status", null, "10.0.0.9:1")["error"] == "locked_out" && smoke_agent(api, "bot", good, "status")["ok"], "five failed logins lock that address out and no other")
+	smoke_check(length(api.jobs) == 1 && api.jobs[slow_id], "synchronous agent jobs are dropped immediately")
+	smoke_check(smoke_agent(api, "bot", good, "get_vars", list("target" = REF(subject), "names" = list(123)))["error"] == "bad_args", "get_vars rejects non-text variable names")
 
 	// Multi-function displays.
 	mfd_frame_type = /datum/mfd_frame/smoke
@@ -1435,6 +1539,8 @@ var/global/smoke_failed = FALSE
 	SET_WEAK_ON(follower, source, panel)
 	frame.show_display(pilot, follower, frame.slots + 1)
 	smoke_check(frame.display_of(pilot, frame.slots + 1) == follower && follower.reading()["page"] == "DRIVE" && !frame.open_display(pilot, panel) && frame.display_of(pilot, 1), "a display a game shows in its own slot leaves the ordinary slots free")
+	follower.handle(pilot, list("mfd" = "other"))
+	smoke_check(!frame.display_of(pilot, 2) && ("mfdSay:There is no other display." in frame.pushed), "a display past F.slots refuses other without opening an ordinary slot")
 	qdel(follower)
 	frame.close_all(pilot)
 	smoke_check(!length(frame.open), "a display in its own slot leaves the frame when it ends")
@@ -1615,13 +1721,15 @@ var/global/smoke_failed = FALSE
 	var/obj/smoke_item/lute = new(worker)
 	lute.icon = 'smoke_tile.dmi'
 	hands.rest(0)
-	hands.perform(new /datum/limb_routine/tune("strings", lute, 45), 2)
+	var/datum/limb_routine/tune/played_tune = new("strings", lute, 45)
+	hands.perform(played_tune, 2)
 	var/obj/effect/limb_piece/played = hands.pieces["tune"]
 	var/obj/effect/limb_piece/set_down = hands.pieces["r_held"]
 	smoke_check(played?.alpha == 255 && !set_down.alpha && !smoke_same_matrix(played.transform, matrix()), "a lute is played before the body")
 	hands.rest(0)
 	smoke_check(!played.alpha && set_down.alpha == 255, "and is in the hand again after")
 	qdel(lute)
+	smoke_check(isnull(played_tune.instrument), "destroying an instrument clears the tune weak reference")
 	qdel(worker)
 	smoke_check(QDELETED(hands), "a worker's limbs go with them")
 	// Outfits cut once: two tiles in one picture, the higher layer on top wherever it is in the list.
@@ -1789,7 +1897,8 @@ var/global/smoke_failed = FALSE
 	tag_a.RemoveElement(/datum/element/smoke_tag, "red")
 	qdel(tag_b)
 	smoke_check(!HAS_TRAIT(tag_a, "tagged_red") && HAS_TRAIT(tag_a, "tagged_blue") && !HAS_TRAIT(tag_b, "tagged_red"), "an element detaches when removed and when its target is destroyed")
-	smoke_check(isnull(tag_a.AddElement(/datum/element/smoke_objects_only)) && new /obj/smoke_item(locate(1, 1, 1)).AddElement(/datum/element/smoke_objects_only), "an element can refuse a target")
+	smoke_check(isnull(tag_a.AddElement(/datum/element/smoke_objects_only)) && isnull(element_instances()["[/datum/element/smoke_objects_only]"]) && new /obj/smoke_item(locate(1, 1, 1)).AddElement(/datum/element/smoke_objects_only), "an element can refuse a target without caching the refused instance")
+	smoke_check(element_key(/datum/element/smoke_tag, list(list(1, 2))) != element_key(/datum/element/smoke_tag, list(list(1, 3))), "bespoke element keys distinguish list arguments")
 
 	// Rulesets.
 	var/datum/round_rules/rr = round_rules()
@@ -1912,6 +2021,12 @@ var/global/smoke_failed = FALSE
 	var/list/locked = north.topic(list("id" = "north-abc-1", "token" = group_token), "10.9.9.9:1")
 	var/list/other_host = north.topic(list("id" = "north-zzz-1", "token" = group_token), "10.9.9.8:1")
 	smoke_check(locked["error"] == "Locked out." && other_host["state"] == "gone", "five bad tokens lock out that host only")
+	north.locked_until["10.9.9.9"] = world.time - 1
+	var/list/unlocked = north.topic(list("id" = "north-zzz-1", "token" = group_token), "10.9.9.9:1")
+	smoke_check(unlocked["state"] == "gone" && !north.locked_until["10.9.9.9"] && !north.failures["10.9.9.9"], "a remote_lookup lockout expires and clears on a valid token")
+	north.topic(list("id" = "north-zzz-1", "token" = "wrong"), "10.9.9.7:1")
+	north.topic(list("id" = "north-zzz-1", "token" = group_token), "10.9.9.7:1")
+	smoke_check(!north.failures["10.9.9.7"] && north.configure("  [group_token]\n") && north.token == group_token, "a valid remote_lookup token clears failures and configure trims tokens")
 	smoke_check(home.clean_fields(list("name", "a b", "x;y", "name", 5)).len == 1, "field names are checked and deduplicated")
 	qdel(local_thing)
 	// Remote lookup routes through loopback tunnel_address when valid, keeping legacy address intact when unset.
@@ -1976,6 +2091,22 @@ var/global/smoke_failed = FALSE
 	core_hooks_instance = http_hooks
 	http_store.http_transport = null
 	smoke_check(http_store.put_object("items/hook.json", "{\"h\":1}") && http_store.get_object("items/hook.json") == "{\"h\":1}" && http_store.delete_object("items/hook.json"), "unloaded_store falls back to core_hooks().http_request when http_transport is unset")
+	http_store.http_transport = CALLBACK(http_srv, TYPE_PROC_REF(/datum/smoke_http_store, handle))
+	http_srv.raw_reply = ""
+	smoke_check(isnull(http_store.get_object("items/empty.json")) && http_store.last_error == "transport_error", "unloaded_store GET sets transport_error on empty response")
+	// Keep raw payload within 64 bytes while its JSON-encoded envelope exceeds 64 bytes.
+	var/small_quoted = "{\"a\":\""
+	for (var/i in 1 to 26)
+		small_quoted += "\\\""
+	small_quoted += "\"}"
+	http_srv.raw_reply = json_encode(list("ok" = TRUE, "payload_json" = small_quoted))
+	smoke_check(length(small_quoted) <= 64 && length(http_srv.raw_reply) > 64 && http_store.get_object("items/quoted.json") == small_quoted, "unloaded_store GET enforces max_payload_bytes after unwrapping envelope")
+	for (var/raw_body in list("{\"ok\":true,\"v\":1}", "{\"ok\":false,\"v\":1}", "\[\"ok\",1]"))
+		http_srv.raw_reply = raw_body
+		smoke_check(http_store.get_object("items/raw.json") == raw_body, "unloaded_store GET returns non-envelope JSON intact ([raw_body])")
+	http_srv.raw_reply = "\[\"ok\"]"
+	smoke_check(!http_store.put_object("items/a.json", "{\"n\":1}") && http_store.last_error == "bad_response" && !http_store.delete_object("items/a.json") && http_store.last_error == "bad_response", "unloaded_store PUT/DELETE reject non-associative array reply as bad_response")
+	http_srv.raw_reply = null
 	core_hooks_instance = new /datum/core_hooks
 
 	// Markdown.
@@ -2075,6 +2206,13 @@ var/global/smoke_failed = FALSE
 	text2file("Mod:::alice:::resolved\nbroken line\nAdmin:::bob:::closed:::extra[ascii2text(13)]\n", "bridge_records/discord2smoke.txt")
 	smoke_check(br.poll() == 1 && br.records_seen.len == 1 && br.records_seen[1][2] == "alice" && !fexists("bridge_records/discord2smoke.txt"), "only records with the right field count reach their handler and the file is removed")
 	smoke_check(br.poll() == 0, "a missing record file is nothing to do")
+	var/datum/smoke_ear/gone_handler = new
+	br.on_record("gone", gone_handler, TYPE_PROC_REF(/datum/smoke_ear, count), 1)
+	del(gone_handler)
+	text2file("one\n", "bridge_records/discord2gone.txt")
+	smoke_check(br.poll() == 0 && fexists("bridge_records/discord2gone.txt"), "a deleted non-global record handler leaves the record file untouched")
+	fdel("bridge_records/discord2gone.txt")
+	br.forget_record("gone")
 
 	// Discord tickets (over the bridge above).
 	discord_bridge_instance = br
@@ -2119,6 +2257,23 @@ var/global/smoke_failed = FALSE
 	vc.roster_tick()
 	sleep(1)
 	smoke_check(isnull(vc.last_roster) && !vc.roster_busy, "a roster the bot did not answer is sent again on the next tick")
+	var/datum/core_hooks/voice_old_hooks = core_hooks_instance
+	core_hooks_instance = new /datum/core_hooks/smoke
+	var/datum/discord_voice/smoke/svc = new
+	var/mob/smoke_traveller/listener = new(locate(2, 2, 1))
+	listener.storey = 0
+	var/mob/smoke_traveller/same_floor = new(locate(3, 2, 1))
+	same_floor.name = "123456789012345671"
+	same_floor.storey = 0
+	var/mob/smoke_traveller/other_floor = new(locate(2, 2, 1))
+	other_floor.name = "123456789012345672"
+	other_floor.storey = 1
+	var/list/heard_voice = svc.audible(listener)
+	smoke_check((same_floor.name in heard_voice) && !(other_floor.name in heard_voice), "voice audible() filters speakers on another storey")
+	qdel(listener)
+	qdel(same_floor)
+	qdel(other_floor)
+	core_hooks_instance = voice_old_hooks
 
 	// Topic routing.
 	world_topic_router_instance = new /datum/world_topic_router/smoke
@@ -2226,6 +2381,10 @@ var/global/smoke_failed = FALSE
 	addtimer(CALLBACK(dead_ear, TYPE_PROC_REF(/datum/smoke_ear, count)), 9000, TIMER_LOOP)
 	qdel(dead_ear)
 	smoke_check(isnull(timeleft(dead_id)) && isnull(dead_ear._timers), "destroying a callback's target drops its timers at once")
+	var/datum/smoke_survivor/timer_survivor = new
+	var/surv_id = addtimer(CALLBACK(timer_survivor, TYPE_PROC_REF(/datum/smoke_survivor, ping)), 9000)
+	qdel(timer_survivor)
+	smoke_check(!isnull(timeleft(surv_id)) && deltimer(surv_id), "a datum that asks to live keeps its timers")
 	smoke_check(addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_hit), unique_ear), 500, TIMER_UNIQUE) != addtimer(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_hit), loop_ear), 500, TIMER_UNIQUE), "unique timers with different arguments are different timers")
 	// After a stall every due time is long past: a loop runs once and carries on from now, it does not catch up.
 	var/datum/subsystem/timer/stalled = new
@@ -2304,5 +2463,10 @@ var/global/smoke_failed = FALSE
 	sleep(5)
 	life_reply = smoke_life("status", null)
 	smoke_check(life.saved == 3 && life_reply["error"] == "stop_failed" && !life_reply["busy"], "a stop that never closes the world doesn't leave it busy")
+	life.boom_save = TRUE
+	smoke_life("save_shutdown", list("session" = session, "operation" = md5("smoke-op-6"), "warn" = "0"))
+	sleep(1)
+	life_reply = smoke_life("status", null)
+	smoke_check(!life_reply["busy"] && isnull(life_reply["operation"]) && life_reply["error"] == "save_failed", "a throwing save_for_stop still clears busy and operation")
 	slow_job = smoke_agent(api, "bot", good, "job", list("job" = slow_id))
 	smoke_check(slow_job["ok"] && slow_job["result"]["done"] && slow_job["result"]["result"] == 42, "a job reports its result once the call finishes")

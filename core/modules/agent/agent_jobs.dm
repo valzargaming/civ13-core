@@ -61,6 +61,8 @@
 	J.started = world.time
 	jobs[J.id] = J
 	execute_job(J, A, target, procref, arguments)
+	if (J.done)
+		jobs -= J.id
 	return J.report(src)
 
 /datum/agent_api/proc/execute_job(datum/agent_job/J, datum/agent_identity/A, target, procref, list/arguments)

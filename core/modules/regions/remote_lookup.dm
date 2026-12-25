@@ -26,6 +26,7 @@
 #define REMOTE_LOOKUP_FORWARDS_MAX 4096
 #define REMOTE_LOOKUP_FIELDS_MAX 16
 #define REMOTE_LOOKUP_FAILURES_MAX 5
+#define REMOTE_LOOKUP_LOCKOUT 6000
 
 var/global/remote_lookup_type = /datum/remote_lookup
 var/global/datum/remote_lookup/remote_lookup_instance = null
@@ -42,8 +43,9 @@ var/global/datum/remote_lookup/remote_lookup_instance = null
 	var/list/forwards = null
 	// Persistent id -> region it was last found in.
 	var/datum/cache_backend/memory/found_in = null
-	// Host -> failed token checks.
+	// Host -> failed token checks and temporary lockout deadlines.
 	var/tmp/list/failures = null
+	var/tmp/list/locked_until = null
 
 /datum/remote_lookup/New()
 	..()
@@ -52,6 +54,7 @@ var/global/datum/remote_lookup/remote_lookup_instance = null
 /// Takes the group's shared token (32+ characters). Returns TRUE when lookups are on.
 /datum/remote_lookup/proc/configure(token_text)
 	token = null
+	token_text = trim(token_text)
 	if (!istext(token_text) || length(token_text) < 32)
 		core_hooks().log_core("Remote lookups: the group token is missing or shorter than 32 characters; lookups stay off.")
 		return FALSE
@@ -223,14 +226,23 @@ var/global/datum/remote_lookup/remote_lookup_instance = null
 	var/host = istext(addr) ? splittext(addr, ":")[1] : ""
 	if (!enabled())
 		return list("error" = "Remote lookups are off.")
-	if (failures && failures[host] >= REMOTE_LOOKUP_FAILURES_MAX)
+	LAZYINITLIST(failures)
+	LAZYINITLIST(locked_until)
+	if (locked_until[host] && world.time < locked_until[host])
 		return list("error" = "Locked out.")
 	if (!token_matches(input["token"]))
-		LAZYINITLIST(failures)
 		failures[host] = (failures[host] || 0) + 1
-		if (failures[host] == REMOTE_LOOKUP_FAILURES_MAX)
-			core_hooks().log_core("Remote lookups: [host] is locked out until restart after [REMOTE_LOOKUP_FAILURES_MAX] bad tokens.")
+		if (failures[host] >= REMOTE_LOOKUP_FAILURES_MAX)
+			locked_until[host] = world.time + REMOTE_LOOKUP_LOCKOUT
+			failures -= host
+			core_hooks().log_core("Remote lookups: [host] is locked out for ten minutes after [REMOTE_LOOKUP_FAILURES_MAX] bad tokens.")
+		if (failures.len > 256)
+			failures.Cut(1, 2)
+		if (locked_until.len > 256)
+			locked_until.Cut(1, 2)
 		return list("error" = "Bad token.")
+	failures -= host
+	locked_until -= host
 	var/id = input["id"]
 	if (!istext(id) || !length(id) || length(id) > 128)
 		return list("error" = "Bad id.")
@@ -260,3 +272,4 @@ var/global/datum/remote_lookup/remote_lookup_instance = null
 #undef REMOTE_LOOKUP_FORWARDS_MAX
 #undef REMOTE_LOOKUP_FIELDS_MAX
 #undef REMOTE_LOOKUP_FAILURES_MAX
+#undef REMOTE_LOOKUP_LOCKOUT

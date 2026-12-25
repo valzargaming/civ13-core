@@ -72,7 +72,7 @@ var/global/datum/region_travel/region_travel_instance = null
 /datum/region_travel/proc/guest_key(key)
 	if (!istext(key) || findtext(key, "Guest-") != 1)
 		return FALSE
-	for (var/i in (copytext(key, 7, 8) == "W" ? 8 : 7) to length(key))
+	for (var/i in (lowertext(copytext(key, 7, 8)) == "w" ? 8 : 7) to length(key))
 		var/c = text2ascii(key, i)
 		if (c < 48 || c > 57)
 			return FALSE
@@ -345,33 +345,36 @@ var/global/datum/region_travel/region_travel_instance = null
 	var/deadline = world.time + REGION_TRAVEL_GATEWAY_WAIT
 	var/last_said = null
 	. = FALSE
-	while (C)
-		var/list/route = destination(account, guest_key(C.key))
-		if (!C)
-			break
-		var/home = route["home"]
-		var/said = route["wait"]
-		var/list/peer = home ? D.peers[home] : null
-		if (peer && peer["state"] != "UP")
-			said = D.ready_peer(home, C.mob)
+	try
+		while (C)
+			var/list/route = destination(account, guest_key(C.key))
+			if (!C)
+				break
+			var/home = route["home"]
+			var/said = route["wait"]
+			var/list/peer = home ? D.peers[home] : null
+			if (peer && peer["state"] != "UP")
+				said = D.ready_peer(home, C.mob)
+				if (!said)
+					continue // waking it can take minutes: ask again where they live before sending them
+			else if (home && send_player(C, home))
+				. = TRUE
+				break
+			if (!C)
+				break
 			if (!said)
-				continue // waking it can take minutes: ask again where they live before sending them
-		else if (home && send_player(C, home))
-			. = TRUE
-			break
-		if (!C)
-			break
-		if (!said)
-			said = "The way on is not open yet. Waiting..."
-		if (said != last_said)
-			tell(C, said)
-			last_said = said
-		if (world.time >= deadline)
-			break
-		sleep(REGION_TRAVEL_GATEWAY_RETRY)
+				said = "The way on is not open yet. Waiting..."
+			if (said != last_said)
+				tell(C, said)
+				last_said = said
+			if (world.time >= deadline)
+				break
+			sleep(REGION_TRAVEL_GATEWAY_RETRY)
+	catch (var/exception/E)
+		core_hooks().caught_error(E, "Region travel forward for [account]")
+	LAZYREMOVE(forwarding, account)
 	if (!. && C)
 		tell(C, "You could not be sent on yet. Reconnect to try again.")
-	LAZYREMOVE(forwarding, account)
 
 #undef REGION_TRAVEL_PAYLOAD_MAX
 #undef REGION_TRAVEL_GATEWAY_RETRY

@@ -44,9 +44,25 @@ class BuildError(Exception):
     pass
 
 
+def _is_level_number(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def _resolve_under_root(root_resolved, rel_path, where, key):
+    if Path(rel_path).is_absolute():
+        raise BuildError(f'{where}: "{key}" must be a relative path inside the game root')
+    candidate = (root_resolved / rel_path).resolve()
+    try:
+        candidate.relative_to(root_resolved)
+    except ValueError as error:
+        raise BuildError(f'{where}: "{key}" must stay inside the game root') from error
+    return candidate, os.path.normcase(str(candidate))
+
+
 def load_config(root, config_path):
     """Reads and checks the game's storey map declarations."""
-    path = root / config_path
+    root_resolved = Path(root).resolve()
+    path = root_resolved / config_path
     try:
         config = json.loads(path.read_text(encoding='utf-8-sig'))
     except (OSError, ValueError) as error:
@@ -60,6 +76,7 @@ def load_config(root, config_path):
     if not isinstance(maps, list) or not maps:
         raise BuildError(f'{config_path}: "maps" must list at least one map')
     outs = set()
+    authored = set()
     for i, entry in enumerate(maps):
         where = f'{config_path}: maps[{i}]'
         if not isinstance(entry, dict):
@@ -70,20 +87,25 @@ def load_config(root, config_path):
         for key in ('map', 'out'):
             if not isinstance(entry.get(key), str) or not entry[key].endswith('.dmm'):
                 raise BuildError(f'{where}: "{key}" must name a .dmm file')
-        if entry['map'] == entry['out']:
+        _, map_norm = _resolve_under_root(root_resolved, entry['map'], where, 'map')
+        _, out_norm = _resolve_under_root(root_resolved, entry['out'], where, 'out')
+        if map_norm == out_norm:
             raise BuildError(f'{where}: "out" must differ from the authored map')
-        if entry['out'] in outs:
+        if out_norm in outs:
             raise BuildError(f'{where}: "out" {entry["out"]} is written twice')
-        outs.add(entry['out'])
-        if not isinstance(entry.get('surface'), int) or entry['surface'] < 1:
+        outs.add(out_norm)
+        authored.add(map_norm)
+        if not _is_level_number(entry.get('surface')):
             raise BuildError(f'{where}: "surface" must be a level number')
         if ('profile' in entry) == ('profile_file' in entry):
             raise BuildError(f'{where}: give "profile" or "profile_file", not both or neither')
         if 'profile' in entry and entry['profile'] not in BUILT_IN_PROFILES:
             raise BuildError(f'{where}: "profile" must be one of {", ".join(BUILT_IN_PROFILES)}')
         for key in ('levels', 'below'):
-            if key in entry and (not isinstance(entry[key], list) or not all(isinstance(z, int) and z >= 1 for z in entry[key])):
+            if key in entry and (not isinstance(entry[key], list) or not all(_is_level_number(z) for z in entry[key])):
                 raise BuildError(f'{where}: "{key}" must list level numbers')
+    if outs & authored:
+        raise BuildError(f'{config_path}: "out" must differ from the authored map')
     return config
 
 

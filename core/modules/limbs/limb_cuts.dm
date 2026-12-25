@@ -126,7 +126,7 @@ var/global/limb_outfits_cut = 0
 /// Waits for the next tick when this one is well used.
 /proc/limb_cut_pause()
 	if (limb_cutting)
-		limb_cutting = world.time
+		limb_cutting = world.time || 1
 	if (world.tick_usage > LIMB_OUTFIT_BUSY)
 		sleep(world.tick_lag)
 

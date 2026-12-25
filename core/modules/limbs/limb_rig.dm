@@ -164,7 +164,7 @@
 /// Draws the limbs again from what this mob wears and holds now. The game calls it when that changes.
 /mob/proc/limbs_dress()
 	limb_views_after = 0
-	for (var/obj/effect/limb_still/S in limb_stills)
+	for (var/obj/effect/limb_still/S in limb_stills?.Copy())
 		S.look_again()
 	if (!limb_rig)
 		return
@@ -234,10 +234,10 @@
 /obj/effect/limb_rig/Destroy(force = FALSE)
 	run++
 	end_routine()
-	for (var/obj/effect/limb_rig/V in views)
+	for (var/obj/effect/limb_rig/V in views?.Copy())
 		qdel(V)
 	views = null
-	for (var/obj/effect/limb_between/V in betweens)
+	for (var/obj/effect/limb_between/V in betweens?.Copy())
 		qdel(V)
 	betweens = null
 	if (owner)

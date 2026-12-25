@@ -243,6 +243,23 @@ class StoreyLookupsTest(unittest.TestCase):
         self.assertIn('floor_locate(/obj/bed, loc, src)', text)
         self.assertIn('floor_contents(get_turf(src), src)', text)
 
+    def test_inferred_type_strips_modifiers_and_ignores_strings(self):
+        (self.root / 'code/beds.dm').write_text('''/mob/sleeper/proc/find_beds()
+	var/note = "var/obj/roof/R = locate() in loc"
+	var/tmp/obj/bed/B = locate() in loc
+	var/static/obj/roof/R = locate() in loc
+	var/tmp/X = locate() in loc
+	var/said = "[note]"
+	return list(B, R, X, said)
+''', encoding='utf-8')
+        self.run_tool(['fix', '--new', '--config', str(self.write_config({'any_storey_types': ['/obj/roof']}))])
+        text = (self.root / 'code/beds.dm').read_text(encoding='utf-8').split('\n')
+        self.assertEqual(text[1], '\tvar/note = "var/obj/roof/R = locate() in loc"')
+        self.assertEqual(text[2], '\tvar/tmp/obj/bed/B = storey_locate(/obj/bed, loc, src)')
+        self.assertEqual(text[3], '\tvar/static/obj/roof/R = locate() in loc')
+        self.assertEqual(text[4], '\tvar/tmp/X = locate() in loc')
+
+
 
 if __name__ == '__main__':
     unittest.main()

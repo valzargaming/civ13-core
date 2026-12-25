@@ -38,7 +38,7 @@ var/global/datum/discord_bridge/discord_bridge_instance = null
 	var/tmp/sent = 0
 	var/tmp/failed = 0
 	var/tmp/dropped = 0
-	// record name -> list(target, proc, field count)
+	// record name -> list(target, proc, field count, is_global)
 	var/tmp/list/handlers = null
 
 // ---------------------------------------------------------------------------
@@ -132,7 +132,7 @@ var/global/datum/discord_bridge/discord_bridge_instance = null
 /datum/discord_bridge/proc/on_record(name, datum/target, proc_ref, fields)
 	if (!istext(name) || !length(name) || !proc_ref || !isnum(fields) || fields < 1)
 		return FALSE
-	LAZYSET(handlers, name, list(target, proc_ref, fields))
+	LAZYSET(handlers, name, list(target, proc_ref, fields, isnull(target)))
 	return TRUE
 
 /datum/discord_bridge/proc/forget_record(name)
@@ -166,14 +166,15 @@ var/global/datum/discord_bridge/discord_bridge_instance = null
 	for (var/name in handlers)
 		var/list/handler = handlers[name]
 		var/datum/target = handler[1]
-		if (target && QDELETED(target))
+		var/is_global = handler.len >= 4 ? handler[4] : isnull(target)
+		if (!is_global && QDELETED(target))
 			continue
 		for (var/list/parts in read_records(name, handler[3]))
 			try
-				if (target)
-					call(target, handler[2])(arglist(parts))
-				else
+				if (is_global)
 					call(handler[2])(arglist(parts))
+				else
+					call(target, handler[2])(arglist(parts))
 				.++
 			catch (var/exception/e)
 				core_hooks().log_core("Discord bridge: a [name] record failed: [e].")

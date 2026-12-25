@@ -263,7 +263,12 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 	set waitfor = FALSE
 	while (enabled())
 		var/list/capture = loaded_capture
-		if (!isnull(reconcile_once()))
+		var/done = null
+		try
+			done = reconcile_once()
+		catch (var/exception/E)
+			core_hooks().caught_error(E, "Transfer agent reconcile")
+		if (!isnull(done))
 			break
 		if (capture == loaded_capture)
 			sleep(600)
@@ -325,7 +330,10 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 	while (enabled())
 		sleep(poll_interval)
 		if (ready() && !core_hooks().save_in_progress())
-			poll_tick()
+			try
+				poll_tick()
+			catch (var/exception/E)
+				core_hooks().caught_error(E, "Transfer agent poll")
 	polling = FALSE
 
 #undef TRANSFER_CAPTURE_MAX

@@ -90,9 +90,18 @@ class BuildStoreysTest(unittest.TestCase):
         bad_maps = [
             ({'profile': 'civ13'}, 'not both or neither'),
             ({'out': 'maps/station.dmm'}, 'must differ'),
+            ({'out': 'maps/sub/../station.dmm'}, 'must differ'),
+            ({'out': 'maps/fort.dmm'}, 'must differ'),
             ({'out': 'maps/fort.storeys.dmm'}, 'written twice'),
+            ({'out': 'maps/sub/../fort.storeys.dmm'}, 'written twice'),
+            ({'map': '../outside.dmm'}, 'inside the game root'),
+            ({'out': '../outside.dmm'}, 'inside the game root'),
+            ({'map': str(self.root / 'maps' / 'station.dmm')}, 'relative path'),
             ({'surface': 0}, 'level number'),
+            ({'surface': True}, 'level number'),
             ({'levels': ['2']}, 'level numbers'),
+            ({'levels': [False]}, 'level numbers'),
+            ({'below': [True]}, 'level numbers'),
             ({'colour': 'red'}, 'unknown keys'),
         ]
         for change, message in bad_maps:

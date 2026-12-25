@@ -36,7 +36,7 @@ let the game store them with its saves.
 ## Answering other regions
 
 - Worlds ask each other through the private `remote_lookup` Topic keyword with the group token. A host that sends five
-  bad tokens is locked out until restart.
+  bad tokens is locked out for ten minutes.
 - Only fields `core_hooks().remote_field_allowed(field, thing)` allows are answered. Nothing is readable until the
   game allows it. Values are text, numbers or null; anything else reads as null.
 - Lookups sleep while they wait for an answer (five seconds per region at most). Call them from code that may sleep.

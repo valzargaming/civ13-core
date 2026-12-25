@@ -256,6 +256,24 @@ class CheckRefsTest(unittest.TestCase):
         self.assertTrue(out['files'])
         self.assertEqual((self.root / 'code/links.dm').read_text(encoding='utf-8'), before)
 
+    def test_strings_with_comment_or_multiline_markers_and_arg_writes(self):
+        links = self.root / 'code/links.dm'
+        links.write_text(links.read_text(encoding='utf-8') + '''
+/obj/lever/proc/with_strings(door)
+	var/a = "/* not a block comment"
+	var/b = "{\\"not multiline"
+	if ((door = null))
+		return list(a, b)
+
+/obj/lever
+	var/obj/door/after_strings = null
+''', encoding='utf-8')
+        code = cr.Codebase(self.dme, self.config)
+        self.assertIn('/obj/lever.after_strings', {f.key for _, f in code.raw_fields()})
+        out = self._run(['fix', '--field', '/obj/lever.door'], self.root / 'none.json')
+        self.assertIn('/obj/lever.door', out['fixed'])
+        self.assertNotIn('write to door inside an expression', '\n'.join(out['manual']))
+
     def _run(self, args, baseline):
         import contextlib
         import io
