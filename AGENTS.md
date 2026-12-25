@@ -15,3 +15,20 @@ through `core.dme`. Read [README.md](README.md) first.
 - The BYOND pin is `tools/byond/version.json`; CI downloads from the community mirror
   (byond-builds.dm-lang.org). Actions stay pinned to full commit SHAs with the version in a comment.
 - Keep existing formatting, use "-" instead of em dashes, and preserve unrelated work.
+
+## Selective-include compatibility (tg-based games)
+
+Games that pull individual modules from `core/` instead of all of `core.dme` rely on these conventions:
+
+- Annotate every singleton accessor proc (`/proc/core_hooks()`, `/proc/discord_bridge()`, `/proc/discord_link()`,
+  `/proc/discord_voice()`, `/proc/host_countdown()`, `/proc/agent_api()`, etc.) with
+  `#ifdef SPACEMAN_DMM`, `set SpacemanDMM_return_type = /datum/<type>`, and `#endif` so DreamChecker
+  callers stay warning-free with no compile-time cost.
+- Guard optional cross-module references in standalone modules (`#ifndef CORE_AGENT_API_EXTERNAL_TOPIC`,
+  `#ifdef CORE_HAS_SCHEDULER`, `#ifdef CORE_HAS_LAZY_REF`) and avoid hard `istype(..., /datum/<other_module>)`
+  dependencies across unrelated modules (for example, add sensitive field names to the flat protected-var
+  list in `core/modules/agent/agent_api.dm` instead of type-checking an optional module datum).
+- Keep optional payload hooks game-neutral (for example, `roster_world()` returns `null` and omits `"world"`
+  by default for byte-identical payloads) and preserve `swift=1` reply padding
+  (`AGENT_API_SWIFT_BYTES = 4200`) in `core/modules/agent/agent_api.dm` so short replies avoid BYOND's
+  <= 4096-byte ~100ms send delay.
