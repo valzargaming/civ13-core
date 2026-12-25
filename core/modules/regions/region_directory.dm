@@ -69,7 +69,7 @@ var/global/datum/region_directory/region_directory_instance = null
 		return FALSE
 	return region_address_valid(value)
 
-/// TRUE for a mesh peer id matching ^[A-Za-z0-9._-]{1,64}$ with no "..".
+/// TRUE for a mesh peer id matching `^[A-Za-z0-9._-]{1,64}$` with no "..".
 /proc/region_mesh_peer_id_valid(value)
 	if (!istext(value) || !length(value) || length(value) > 64)
 		return FALSE
