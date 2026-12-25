@@ -150,9 +150,9 @@ var/global/datum/discord_bridge/discord_bridge_instance = null
 	if (!fexists(path))
 		return
 	var/text = file2text(path)
-	fdel(path)
 	if (!istext(text))
 		return
+	fdel(path)
 	for (var/line in splittext(replacetext(text, ascii2text(13), ""), "\n"))
 		if (!length(line))
 			continue

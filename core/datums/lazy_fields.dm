@@ -312,7 +312,9 @@ var/global/datum/lazy_ref_report/lazy_ref_report_instance = null
 /datum/lazy_ref_report/proc/flush()
 	if (!dirty)
 		return FALSE
-	fdel(path)
-	text2file(json(), path)
+	if (fexists(path) && !fdel(path))
+		return FALSE
+	if (!text2file(json(), path))
+		return FALSE
 	dirty = FALSE
 	return TRUE
