@@ -1,5 +1,7 @@
 // The subsystem scheduler (core/controllers/scheduler.dm).
 
+#define CORE_HAS_SCHEDULER 1
+
 // Subsystem flags.
 #define SS_NO_INIT (1<<0) // Initialize() is never called
 #define SS_NO_FIRE (1<<1) // fire() is never called
