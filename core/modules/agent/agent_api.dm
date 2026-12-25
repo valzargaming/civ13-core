@@ -27,22 +27,29 @@
 #define AGENT_API_RATE_PER_SECOND 30
 #define AGENT_API_MAX_TEXT 4096
 #define AGENT_API_MAX_LIST 200
+// BYOND holds replies <= 4096 bytes for ~100ms before sending; swift=1 pads short replies with trailing spaces.
+#define AGENT_API_SWIFT_BYTES 4200
 
 var/global/agent_api_type = /datum/agent_api
 var/global/datum/agent_api/agent_api_instance = null
 
 /// Returns the agent API, made on first use.
 /proc/agent_api()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/agent_api // checked by DreamChecker; nothing at compile time
+#endif
 	if (!agent_api_instance)
 		agent_api_instance = new agent_api_type
 	return agent_api_instance
 
+#ifndef CORE_AGENT_API_EXTERNAL_TOPIC
 /datum/world_topic/agent_control
 	keyword = "agent_control"
 	private = TRUE
 
 /datum/world_topic/agent_control/Run(list/input, addr)
 	return agent_api().handle(input, addr)
+#endif
 
 /// Stops the current request with an error code and detail; handle() turns it into {"ok": false}.
 /proc/agent_fail(code, detail = "")
@@ -120,6 +127,8 @@ var/global/datum/agent_api/agent_api_instance = null
 	var/tmp/datum/agent_identity/current_agent = null
 	// Who is behind the current request (its actor field), for the logs.
 	var/tmp/current_actor = null
+	var/tmp/swift = FALSE
+	var/tmp/swift_blanks = null
 
 // ---------------------------------------------------------------------------
 // Game hooks
@@ -164,7 +173,7 @@ var/global/datum/agent_api/agent_api_instance = null
 /// TRUE when an agent may not read or change the variable name on target. Keys and tokens of the
 /// core's own services are never readable.
 /datum/agent_api/proc/protected_var(target, name)
-	if (name in list("token", "config_text", "agents", "current_agent", "computer_id", "lastKnownIP", "address", "agent_api_instance", "agent_api_type"))
+	if (name in list("token", "config_text", "agents", "current_agent", "computer_id", "lastKnownIP", "address", "agent_api_instance", "agent_api_type", "account_salt"))
 		return TRUE
 	if (istype(target, /datum/discord_bridge))
 		return name in list("key", "queue")
@@ -172,7 +181,7 @@ var/global/datum/agent_api/agent_api_instance = null
 		return name == "key"
 	if (istype(target, /datum/discord_voice))
 		return name in list("roster_key", "last_roster", "clients_by_key", "keys_by_client", "poll_ids", "poll_next", "answers", "generations")
-	return name == "account_salt" && istype(target, /datum/player_help)
+	return FALSE
 
 /// TRUE when an agent may read the variable name on target but not change it.
 /datum/agent_api/proc/locked_var(target, name)
@@ -253,6 +262,11 @@ var/global/datum/agent_api/agent_api_instance = null
 		if (request_id)
 			short["request_id"] = request_id
 		text = json_encode(short)
+	if (swift && length(text) < AGENT_API_SWIFT_BYTES)
+		if (!swift_blanks)
+			swift_blanks = jointext(new /list(AGENT_API_SWIFT_BYTES + 1), " ")
+		text += copytext(swift_blanks, length(text) + 1)
+	swift = FALSE
 	return text
 
 /datum/agent_api/proc/error(code, detail, request_id)
@@ -266,6 +280,7 @@ var/global/datum/agent_api/agent_api_instance = null
 	var/request_id = input["request_id"]
 	if (!istext(request_id) || length(request_id) > 64)
 		request_id = null
+	swift = (input["swift"] && input["swift"] != "0") ? TRUE : FALSE
 	if (!enabled())
 		return error("disabled", null, request_id)
 	var/list/peer = istext(addr) ? splittext(addr, ":") : list("")
@@ -387,10 +402,12 @@ var/global/datum/agent_api/agent_api_instance = null
 				out["x"] = T.x
 				out["y"] = T.y
 				out["z"] = T.z
+#ifdef CORE_HAS_LAZY_REF
 			if (ismovable(At))
 				var/atom/movable/AM = At
 				if (AM.persistent_id)
 					out["id"] = AM.persistent_id
+#endif
 		return out
 	if (islist(value))
 		var/list/L = value
@@ -465,10 +482,14 @@ var/global/datum/agent_api/agent_api_instance = null
 			agent_fail("bad_target", "global [global_name] is not an object")
 		return held
 	if (copytext(target, 1, 4) == "id:")
+#ifdef CORE_HAS_LAZY_REF
 		var/datum/D = atom_repository().get(copytext(target, 4))
 		if (!D)
 			agent_fail("not_found", "nothing live with id [copytext(target, 4)]")
 		return D
+#else
+		agent_fail("unsupported", "persistent ids are not enabled in this world")
+#endif
 	if (copytext(target, 1, 6) == "ckey:" || copytext(target, 1, 8) == "client:")
 		var/is_client = copytext(target, 1, 8) == "client:"
 		var/key = ckey(copytext(target, is_client ? 8 : 6))
@@ -534,8 +555,10 @@ var/global/datum/agent_api/agent_api_instance = null
 	for (var/client/C)
 		players++
 	var/list/out = list("world" = list("name" = world.name, "port" = world.port, "time" = world.time, "timeofday" = world.timeofday, "realtime" = world.realtime, "cpu" = world.cpu, "tick_usage" = world.tick_usage, "tick_lag" = world.tick_lag, "fps" = world.fps, "maxx" = world.maxx, "maxy" = world.maxy, "maxz" = world.maxz), "players" = players)
+#ifdef CORE_HAS_SCHEDULER
 	if (scheduler_instance)
 		out["subsystems"] = scheduler_instance.report()
+#endif
 	api.status_extra(out)
 	return out
 
@@ -598,3 +621,4 @@ var/global/datum/agent_api/agent_api_instance = null
 #undef AGENT_API_RATE_PER_SECOND
 #undef AGENT_API_MAX_TEXT
 #undef AGENT_API_MAX_LIST
+#undef AGENT_API_SWIFT_BYTES

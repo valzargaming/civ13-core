@@ -25,6 +25,7 @@
 
 // A movable's persistent id: given the first time a lazy reference or a
 // repository names it, and saved with it by the game's save code.
+#define CORE_HAS_LAZY_REF 1
 /atom/movable/var/persistent_id = null
 
 // id -> weakref of the live object. Built on first use (global init limit).

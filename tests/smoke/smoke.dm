@@ -1513,6 +1513,12 @@ var/global/smoke_failed = FALSE
 	smoke_check(smoke_agent(api, "bot", good, "status", null, "10.0.0.9:1")["error"] == "locked_out" && smoke_agent(api, "bot", good, "status")["ok"], "five failed logins lock that address out and no other")
 	smoke_check(length(api.jobs) == 1 && api.jobs[slow_id], "synchronous agent jobs are dropped immediately")
 	smoke_check(smoke_agent(api, "bot", good, "get_vars", list("target" = REF(subject), "names" = list(123)))["error"] == "bad_args", "get_vars rejects non-text variable names")
+	var/swift_raw = api.handle(list("agent" = "bot", "token" = good, "action" = "status", "swift" = "1"), "127.0.0.1:5000")
+	var/list/swift_decoded = json_decode(swift_raw)
+	smoke_check(length(swift_raw) >= 4200 && islist(swift_decoded) && swift_decoded["ok"], "swift=1 pads short replies to >= 4200 bytes while keeping valid JSON")
+	var/unpadded_raw = api.handle(list("agent" = "bot", "token" = good, "action" = "status", "swift" = "0"), "127.0.0.1:5000")
+	smoke_check(length(unpadded_raw) < 4200 && !api.swift, "swift=0 leaves replies unpadded and clears the swift flag")
+	smoke_check(api.protected_var(keyed, "account_salt"), "protected_var protects account_salt without depending on /datum/player_help")
 
 	// Multi-function displays.
 	mfd_frame_type = /datum/mfd_frame/smoke
