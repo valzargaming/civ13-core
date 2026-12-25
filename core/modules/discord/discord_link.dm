@@ -16,6 +16,9 @@ var/global/datum/discord_link/discord_link_instance = null
 
 /// Returns the Discord link service, made on first use.
 /proc/discord_link()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/discord_link // checked by DreamChecker; nothing at compile time
+#endif
 	if (!discord_link_instance)
 		discord_link_instance = new discord_link_type
 	return discord_link_instance

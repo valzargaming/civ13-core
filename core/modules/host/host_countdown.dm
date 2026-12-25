@@ -18,6 +18,9 @@ var/global/datum/host_countdown/host_countdown_instance = null
 
 /// Returns the planned stop countdown, made on first use.
 /proc/host_countdown()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/host_countdown // checked by DreamChecker; nothing at compile time
+#endif
 	if (!host_countdown_instance)
 		host_countdown_instance = new host_countdown_type
 	return host_countdown_instance
