@@ -82,7 +82,8 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 /datum/host_lifecycle/proc/read_file(path)
 	if (!fexists(path))
 		return null
-	return trim(file2text(path))
+	var/raw = file2text(path)
+	return istext(raw) ? trim(raw) : null
 
 /datum/host_lifecycle/proc/read_token()
 	return read_file(token_path)

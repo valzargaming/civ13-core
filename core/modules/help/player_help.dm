@@ -242,9 +242,10 @@ var/global/datum/player_help/player_help_instance = null
 		clear_slot(slot)
 		return null
 	// text2file() appends, so files a stopped world left behind would spoil the new ones.
-	fdel("[root][slot].ready")
-	fdel("[root][slot].request.json")
-	fdel("[root][slot].response.json")
+	for (var/stale in list("[root][slot].ready", "[root][slot].request.json", "[root][slot].response.json"))
+		if (fexists(stale) && !fdel(stale))
+			clear_slot(slot)
+			return null
 	if (!text2file(json_encode(request), "[root][slot].request.json") || !text2file(id, "[root][slot].ready"))
 		clear_slot(slot)
 		return null
