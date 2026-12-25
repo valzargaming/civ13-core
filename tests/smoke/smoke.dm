@@ -644,6 +644,12 @@ var/global/list/smoke_holes = list()
 /datum/discord_voice/smoke/speaker_id(mob/M)
 	return istype(M, /mob/smoke_traveller) ? M.name : null
 
+/datum/discord_voice/smoke_world
+	var/world_id = "smoke-world"
+
+/datum/discord_voice/smoke_world/roster_world()
+	return world_id
+
 /datum/smoke_survivor/proc/ping()
 	return
 
@@ -2260,6 +2266,12 @@ var/global/smoke_failed = FALSE
 	vc.roster_tick()
 	sleep(1)
 	smoke_check(isnull(vc.last_roster) && !vc.roster_busy, "a roster the bot did not answer is sent again on the next tick")
+	var/default_body = vc.roster_body()
+	smoke_check(default_body == "{\"v\":1,\"members\":\[]}" && !("world" in json_decode(default_body)), "default voice roster payload omits world")
+	var/datum/discord_voice/smoke_world/wvc = new
+	var/list/world_payload = json_decode(wvc.roster_body())
+	wvc.world_id = ""
+	smoke_check(world_payload["v"] == 1 && islist(world_payload["members"]) && world_payload["world"] == "smoke-world" && !("world" in json_decode(wvc.roster_body())), "roster_world() adds non-empty world to the voice roster payload and omits empty text")
 	var/datum/core_hooks/voice_old_hooks = core_hooks_instance
 	core_hooks_instance = new /datum/core_hooks/smoke
 	var/datum/discord_voice/smoke/svc = new
