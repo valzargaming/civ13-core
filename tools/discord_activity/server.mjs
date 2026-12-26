@@ -173,7 +173,7 @@ function checkPluginPath(value, label) {
 
 /** Checks a config object and fills its defaults. */
 export function checkConfig(raw, defaults = {}) {
-  const c = { port: 47302, everyone: false, servers: [], players: [], hotel: null, public_url: null, ...raw };
+  const c = { port: 47302, everyone: false, servers: [], players: [], hotel: null, hotel_root: null, public_url: null, ...raw };
   if (!Number.isInteger(c.port) || c.port < 0 || c.port > 65535) throw new Error('port must be a port number');
   if (!isId(c.application_id)) throw new Error('application_id must be the Discord application ID');
   if (!/^[0-9a-f]{64}$/i.test(c.public_key ?? '')) throw new Error("public_key must be the application's public key (64 hex characters)");
@@ -217,6 +217,7 @@ export function checkConfig(raw, defaults = {}) {
   if (typeof c.everyone !== 'boolean') throw new Error('everyone must be true or false');
   for (const key of ['servers', 'players']) if (!Array.isArray(c[key]) || !c[key].every(isId)) throw new Error(`${key} must be a list of Discord IDs`);
   if (c.hotel !== null && !(typeof c.hotel === 'string' && GAME_ID.test(c.hotel))) throw new Error('hotel must be the id of the land the hotel is in');
+  if (c.hotel_root !== null && (typeof c.hotel_root !== 'string' || !c.hotel_root)) throw new Error('hotel_root must be a folder');
   c.public_url = c.public_url !== null ? checkOrigin(c.public_url, 'public_url') : null;
   c.profile_origin = c.profile_origin !== undefined ? checkOrigin(c.profile_origin, 'profile_origin') : (defaults.profileOrigin !== undefined ? checkOrigin(defaults.profileOrigin, 'profile_origin') : PROFILE_ORIGIN);
   c.session_cookie = checkCookieName(c.session_cookie ?? defaults.sessionCookie ?? SESSION_COOKIE, 'session_cookie');
@@ -635,8 +636,12 @@ export async function createApp(raw, options = {}) {
   if (config.hotel && hotelPlugin?.Hotel) {
     try { hotelEntries = await readStaticDir(hotelDirPath); } catch (err) { if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') throw err; }
   }
-  const hotel = config.hotel && hotelPlugin?.Hotel && hotelEntries
-    ? new hotelPlugin.Hotel(app.game, app.files, config.hotel, path.join(config.group_root, config.hotel))
+  const hotelRoot = config.hotel_root ?? config.group_root;
+  const hotelGame = config.hotel && hotelPlugin?.Hotel && hotelEntries
+    ? (game ?? (hotelRoot === config.group_root ? app.game : new Game(hotelRoot)))
+    : null;
+  const hotel = hotelGame
+    ? new hotelPlugin.Hotel(hotelGame, app.files, config.hotel, path.join(hotelRoot, config.hotel))
     : null;
   if (hotel && hotelEntries) {
     for (const [name, body, ext] of hotelEntries) statics['/hotel/' + (name === 'index.html' ? '' : name)] = { body, type: ext };
@@ -1056,6 +1061,7 @@ export function parseCliArgs(argv) {
   };
   const overrides = {};
   const hotel = value('--hotel'); if (hotel) overrides.hotel = hotel;
+  const hotelRoot = value('--hotel-root'); if (hotelRoot) overrides.hotel_root = hotelRoot;
   const port = value('--port'); if (port !== null) overrides.port = Number(port);
   const gameId = value('--game-id'); if (gameId) overrides.default_game_id = gameId;
   const gameName = value('--game-name'); if (gameName) overrides.default_game_name = gameName;
