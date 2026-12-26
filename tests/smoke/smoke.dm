@@ -3614,6 +3614,7 @@ var/global/smoke_failed = FALSE
 	qdel(fv_box)
 
 	smoke_run_env_sim()
+	smoke_run_assets()
 
 /datum/core_hooks/smoke_env
 	var/enabled = TRUE
@@ -4246,3 +4247,321 @@ var/global/list/smoke_heap_log = null
 
 /datum/map_turn/smoke/is_hud_tile_pinned(atom/movable/A)
 	return A == pinned_atom
+
+// ---------------------------------------------------------------------------
+// Asset streaming smoke tests (core/modules/assets/)
+
+/datum/smoke_asset_client
+	var/ckey = null
+	var/preload_rsc = 1
+	var/list/preload_history = null
+	var/list/load_history = null
+	var/list/browse_history = null
+
+/datum/smoke_asset_client/New(ck)
+	..()
+	ckey = ck
+	preload_history = list()
+	load_history = list()
+	browse_history = list()
+
+/datum/core_hooks/smoke_assets
+	var/cdn_url = null
+	var/policy = 1
+	var/manifest_file = null
+	var/ui_mode_override = null
+	var/list/client_ctx = null
+	var/list/pack_override = null
+	var/list/pack_files = null
+
+/datum/core_hooks/smoke_assets/asset_cdn_base_url()
+	return cdn_url
+
+/datum/core_hooks/smoke_assets/asset_preload_policy()
+	return policy
+
+/datum/core_hooks/smoke_assets/asset_manifest_path()
+	return manifest_file
+
+/datum/core_hooks/smoke_assets/asset_ui_mode(C, group_id)
+	return ui_mode_override
+
+/datum/core_hooks/smoke_assets/asset_client_context(C)
+	return islist(client_ctx) ? client_ctx.Copy() : null
+
+/datum/core_hooks/smoke_assets/asset_pack_ids_for_context(C, list/context)
+	return islist(pack_override) ? pack_override.Copy() : null
+
+/datum/core_hooks/smoke_assets/asset_files_for_pack(pack_id)
+	return (islist(pack_files) && (pack_id in pack_files)) ? pack_files[pack_id] : null
+
+/datum/asset_ui_group/smoke_tgui
+	id = "smoke_tgui"
+	files = list(
+		"smoke-ui.js" = "console.log('smoke-js');",
+		"smoke-tile.dmi" = 'tests/smoke/smoke_tile.dmi',
+	)
+
+/datum/asset_ui_registry/smoke/send_browse_rsc(C, file_ref, filename)
+	if (istype(C, /datum/smoke_asset_client))
+		var/datum/smoke_asset_client/SC = C
+		SC.browse_history += filename
+		return TRUE
+	return ..()
+
+/datum/asset_streamer/smoke/apply_preload_rsc(C, value)
+	if (istype(C, /datum/smoke_asset_client))
+		var/datum/smoke_asset_client/SC = C
+		SC.preload_rsc = value
+		SC.preload_history += value
+		return TRUE
+	return ..()
+
+/datum/asset_streamer/smoke/send_load_resource(C, file_ref, keep_time = ASSET_PREFETCH_DEFAULT_KEEP)
+	if (istype(C, /datum/smoke_asset_client))
+		var/datum/smoke_asset_client/SC = C
+		SC.load_history += list(list("[file_ref]", keep_time))
+		return TRUE
+	return ..()
+
+/proc/smoke_run_assets()
+#ifndef CORE_HAS_ASSETS
+	smoke_check(FALSE, "CORE_HAS_ASSETS must be defined in core.dme")
+	return
+#endif
+	var/datum/core_hooks/prev_hooks = core_hooks_instance
+	var/datum/asset_manifest/prev_manifest = asset_manifest_instance
+	var/datum/asset_ui_registry/prev_ui = asset_ui_instance
+	var/datum/asset_streamer/prev_streamer = asset_streamer_instance
+
+	var/datum/core_hooks/smoke_assets/ah = new
+	var/datum/asset_manifest/M = new
+	var/datum/asset_ui_registry/smoke/UI = new
+	var/datum/asset_streamer/smoke/ST = new
+	core_hooks_instance = ah
+	asset_manifest_instance = M
+	asset_ui_instance = UI
+	asset_streamer_instance = ST
+
+	// 1. Path and URL validators.
+	smoke_check(asset_normalize_base_url("https://cdn.example.invalid/game///") == "https://cdn.example.invalid/game", "asset_normalize_base_url strips trailing slashes")
+	smoke_check(isnull(asset_normalize_base_url("ftp://cdn.example.invalid/game")) && isnull(asset_normalize_base_url("https://cdn.example.invalid/a?b=1")), "asset_normalize_base_url rejects non-http(s) and query URLs")
+	smoke_check(asset_rel_path_valid("packs/base_12345678.zip") && !asset_rel_path_valid("../escape.zip") && !asset_rel_path_valid("a\\b.zip"), "asset_rel_path_valid blocks traversal and backslashes")
+	smoke_check(asset_versioned_name("ui/app.js", "deadbeef") == "ui/app.deadbeef.js" && asset_versioned_name("plain", "v1") == "plain.v1", "asset_versioned_name inserts version before extension")
+
+	// 2. Manifest loading, validation, atomic failure, and selector matching.
+	var/valid_json = json_encode(list(
+		"schema" = ASSET_MANIFEST_SCHEMA,
+		"base_url" = "https://cdn.example.invalid/civ/",
+		"starter_pack" = "base",
+		"packs" = list(
+			"base" = list(
+				"file" = "packs/base_1111aaaa.zip",
+				"sha256" = "1111aaaa",
+				"sha8" = "1111aaaa",
+				"size_bytes" = 2048,
+				"file_count" = 2,
+				"priority" = 100,
+				"keep_time" = -1,
+				"selectors" = list(),
+				"entries" = list("tests/smoke/smoke_tile.dmi"),
+			),
+			"north_iron" = list(
+				"file" = "packs/north_iron_2222bbbb.zip",
+				"priority" = 80,
+				"keep_time" = 600,
+				"selectors" = list(
+					"regions" = list("north"),
+					"tech_levels" = list("iron", "steam"),
+				),
+				"entries" = list("tests/smoke/smoke_tile.dmi"),
+			),
+			"ruleset_survival" = list(
+				"file" = "packs/ruleset_survival_3333cccc.zip",
+				"priority" = 70,
+				"keep_time" = 300,
+				"selectors" = list(
+					"rulesets" = list("survival"),
+				),
+			),
+			"zone_tundra" = list(
+				"file" = "packs/zone_tundra_4444dddd.zip",
+				"priority" = 90,
+				"keep_time" = 450,
+				"selectors" = list(
+					"zones" = list("tundra"),
+				),
+			),
+		),
+		"ui_groups" = list(
+			"smoke_tgui" = list(
+				"version" = "abcdef123456",
+				"files" = list(
+					"smoke-ui.js" = "ui/smoke_tgui/smoke-ui.abcdef123456.js",
+					"smoke-tile.dmi" = "ui/smoke_tgui/smoke-tile.fedcba654321.dmi",
+				),
+			),
+		),
+	))
+
+	// Write and load from file path via core_hooks().asset_manifest_path().
+	var/mpath = "smoke_assets_manifest.json"
+	fdel(mpath)
+	text2file(valid_json, mpath)
+	ah.manifest_file = mpath
+	smoke_check(M.starter_pack_id() == "base" && M.loaded, "asset_manifest lazily loads from asset_manifest_path()")
+	smoke_check(M.starter_pack_url() == "https://cdn.example.invalid/civ/packs/base_1111aaaa.zip", "asset_manifest resolves starter_pack_url()")
+
+	// Bad manifest fails atomically without corrupting loaded state.
+	smoke_check(!M.load_json(json_encode(list("schema" = 999))), "manifest rejects unsupported schema version")
+	smoke_check(!M.load_json(json_encode(list("schema" = 1, "packs" = list("bad" = list("file" = "../evil.zip"))))), "manifest rejects path traversal pack file")
+	smoke_check(!M.load_json(json_encode(list("schema" = 1, "packs" = list("bad" = list("file" = "packs/not_zip.txt"))))), "manifest rejects non-zip pack file")
+	smoke_check(!M.load_json(json_encode(list("schema" = 1, "starter_pack" = "missing", "packs" = list()))), "manifest rejects unknown starter_pack")
+	smoke_check(M.loaded && M.starter_pack_id() == "base", "failed manifest reloads preserve previous valid state")
+
+	// CDN hook override and explicit disable ("").
+	ah.cdn_url = "https://mirror.example.invalid/assets/"
+	smoke_check(M.starter_pack_url() == "https://mirror.example.invalid/assets/packs/base_1111aaaa.zip", "asset_cdn_base_url() overrides manifest base_url")
+	ah.cdn_url = ""
+	smoke_check(isnull(M.starter_pack_url()), "empty asset_cdn_base_url() explicitly disables CDN URLs")
+	ah.cdn_url = null
+
+	// Selector matching: priority order and multi-axis AND.
+	var/list/m_north_stone = M.match_packs(list("region" = "north", "tech_level" = "stone", "ruleset" = "survival"))
+	smoke_check(length(m_north_stone) == 1 && m_north_stone[1] == "ruleset_survival", "multi-axis selector requires all axes to match")
+	var/list/m_full = M.match_packs(list("region" = "north", "tech_level" = "iron", "ruleset" = "survival", "zone" = "tundra"))
+	smoke_check(length(m_full) == 3 && m_full[1] == "zone_tundra" && m_full[2] == "north_iron" && m_full[3] == "ruleset_survival", "match_packs sorts matches by priority descending")
+
+	// 3. UI asset delivery: webroot mode vs browse_rsc fallback + dedup.
+	var/datum/smoke_asset_client/C1 = new("alice")
+	var/datum/smoke_asset_client/C2 = new("bob")
+	smoke_check(UI.delivery_mode(C1, "smoke_tgui") == ASSET_UI_MODE_WEBROOT, "asset_ui auto-selects webroot mode when CDN and manifest ui_group exist")
+	smoke_check(UI.ensure_group(C1, "smoke_tgui") == 0 && !length(C1.browse_history), "webroot mode emits 0 browse_rsc calls")
+	smoke_check(UI.url_for(C1, "smoke_tgui", "smoke-ui.js") == "https://cdn.example.invalid/civ/ui/smoke_tgui/smoke-ui.abcdef123456.js", "webroot url_for returns content-hashed CDN URL")
+	smoke_check(UI.version_of(C1, "smoke_tgui") == "abcdef123456", "webroot version_of returns manifest group version")
+
+	// Force browse_rsc fallback mode: lazy versioned browse_rsc + dedup + clear_client.
+	ah.ui_mode_override = ASSET_UI_MODE_BROWSE_RSC
+	smoke_check(UI.delivery_mode(C1, /datum/asset_ui_group/smoke_tgui) == ASSET_UI_MODE_BROWSE_RSC, "asset_ui_mode hook forces browse_rsc fallback")
+	var/sent_ui = UI.ensure_group(C1, /datum/asset_ui_group/smoke_tgui)
+	var/ui_ver = UI.version_of(C1, "smoke_tgui")
+	smoke_check(sent_ui == 2 && istext(ui_ver) && length(ui_ver) == 12 && length(C1.browse_history) == 2, "browse_rsc fallback sends versioned UI assets lazily")
+	smoke_check(UI.url_for(C1, "smoke_tgui", "smoke-tile.dmi") == "smoke-tile.[ui_ver].dmi", "browse_rsc url_for returns matching versioned filename")
+	smoke_check(UI.ensure_group(C1, "smoke_tgui") == 0 && UI.browse_dedup_count >= 2, "repeat ensure_group deduplicates already-sent UI files")
+	UI.clear_client(C1)
+	smoke_check(UI.ensure_file(C1, "smoke_tgui", "smoke-ui.js") && !UI.ensure_file(C1, "smoke_tgui", "smoke-ui.js"), "clear_client resets UI cache and ensure_file deduplicates single files")
+	ah.ui_mode_override = null
+
+	// 4. World streaming: preload_rsc fallback policy when CDN disabled.
+	ah.cdn_url = ""
+	ah.policy = ASSET_PRELOAD_NONE
+	var/list/s_local = ST.sync_client(C2)
+	smoke_check(C2.preload_rsc == ASSET_PRELOAD_NONE && s_local["preload_changed"], "sync_client falls back to asset_preload_policy() when CDN is disabled")
+	ST.clear_client(C2)
+	C2.preload_history = list()
+	ah.cdn_url = null
+	ah.policy = ASSET_PRELOAD_COMPILED
+
+	// 5. Starter pack on join + dynamic context pack switching + oscillation guard.
+	ah.pack_files = list(
+		"base" = list('tests/smoke/smoke_tile.dmi'),
+		"north_iron" = list("smoke_north_a", "smoke_north_b"),
+		"zone_tundra" = list("smoke_tundra_a"),
+		"ruleset_survival" = list("smoke_surv_a"),
+	)
+	var/list/s_join = ST.sync_client(C1, list("region" = "north", "tech_level" = "stone"))
+	smoke_check(C1.preload_rsc == "https://cdn.example.invalid/civ/packs/base_1111aaaa.zip" && s_join["preload_changed"] && s_join["queued"] == 1, "initial join applies starter pack URL and queues starter warm-up")
+
+	// Switching to a matching region/ruleset/tech/zone advances preload_rsc to the new pack URL.
+	var/list/s_reg = ST.on_region_change(C1, "north")
+	smoke_check(!s_reg["preload_changed"], "on_region_change updates region context without premature switch before tech matches")
+	var/list/s_rule = ST.on_ruleset_change(C1, "survival")
+	smoke_check(C1.preload_rsc == "https://cdn.example.invalid/civ/packs/ruleset_survival_3333cccc.zip" && s_rule["preload_changed"], "on_ruleset_change switches preload_rsc to ruleset pack")
+	var/list/s_tech = ST.on_tech_level_change(C1, "iron")
+	smoke_check(C1.preload_rsc == "https://cdn.example.invalid/civ/packs/north_iron_2222bbbb.zip" && s_tech["preload_changed"], "on_tech_level_change switches preload_rsc to region+tech pack")
+	var/list/s_zone = ST.on_zone_change(C1, "tundra")
+	smoke_check(C1.preload_rsc == "https://cdn.example.invalid/civ/packs/zone_tundra_4444dddd.zip" && s_zone["preload_changed"], "on_zone_change switches preload_rsc to zone pack")
+
+	// Oscillation guard: returning to a previously applied pack or an unmatched zone does NOT churn preload_rsc.
+	var/switches_before = length(C1.preload_history)
+	var/list/s_empty = ST.on_zone_change(C1, "empty_void")
+	var/list/s_back = ST.on_zone_change(C1, "tundra")
+	smoke_check(!s_empty["preload_changed"] && !s_back["preload_changed"] && length(C1.preload_history) == switches_before, "oscillation guard avoids redundant preload_rsc reassignments and never bounces back to 1")
+	smoke_check(ST.broadcast_context_change(list(C1, C2), ASSET_CTX_RULESET, "survival") == 2, "broadcast_context_change updates every target client")
+
+	// 6. Prefetch queue: priority order, in-queue upgrade, per-tick cap, rate interval, keep_time upgrade, expiry, queue cap, round-robin, cleanup.
+	ST.clear_client(C1)
+	ST.clear_client(C2)
+	C1.load_history = list()
+	C2.load_history = list()
+	ST.per_tick_client = 2
+	ST.per_tick_global = 3
+	ST.min_interval_ds = 0
+	ST.queue_max = 3
+
+	smoke_check(ST.prefetch_file(C1, "res_low", 100, ASSET_PRIORITY_LOW), "prefetch_file enqueues low-priority item")
+	smoke_check(ST.prefetch_file(C1, "res_mid", 200, ASSET_PRIORITY_NORMAL), "prefetch_file enqueues normal-priority item")
+	smoke_check(ST.prefetch_file(C1, "res_high", 300, ASSET_PRIORITY_HIGH), "prefetch_file enqueues high-priority item")
+	// Duplicate queued item upgrades keep_time and priority in place.
+	smoke_check(!ST.prefetch_file(C1, "res_low", ASSET_PREFETCH_FOREVER, ASSET_PRIORITY_HIGH + 10), "duplicate queued item is deduplicated while upgrading priority and keep_time")
+	// Queue cap = 3: lower-priority rejected, higher-priority evicts tail ("res_mid").
+	smoke_check(!ST.prefetch_file(C1, "res_drop", 100, ASSET_PRIORITY_LOW), "queue cap drops lower-priority overflow")
+	smoke_check(ST.prefetch_file(C1, "res_urgent", 500, ASSET_PRIORITY_HIGH + 20), "queue cap lets strictly higher priority displace tail")
+	// Round-robin fairness with C2.
+	smoke_check(ST.prefetch_file(C2, "res_c2_a", 300, ASSET_PRIORITY_NORMAL) && ST.prefetch_file(C2, "res_c2_b", 300, ASSET_PRIORITY_NORMAL), "prefetch_file enqueues second client")
+
+	var/pumped1 = ST.process_queue()
+	smoke_check(pumped1 == 3 && length(C1.load_history) == 2 && length(C2.load_history) == 1, "process_queue enforces per_tick_client and per_tick_global with round-robin fairness")
+	smoke_check(C1.load_history[1][1] == "res_urgent" && C1.load_history[2][1] == "res_low" && C1.load_history[2][2] == ASSET_PREFETCH_FOREVER, "queue dispatches highest priority first and preserves upgraded keep_time")
+	var/pumped2 = ST.process_queue()
+	smoke_check(pumped2 == 2 && length(C1.load_history) == 3 && length(C2.load_history) == 2, "second process_queue drains remaining items")
+	smoke_check(ST.process_queue() == 0, "idle process_queue emits 0 sends")
+
+	// Sent dedup + keep_time upgrade + finite window expiry.
+	smoke_check(!ST.prefetch_file(C1, "res_low", 600), "forever-kept sent resource is never re-queued")
+	smoke_check(!ST.prefetch_file(C1, "res_urgent", 300), "shorter keep_time on active sent resource is deduplicated")
+	smoke_check(ST.prefetch_file(C1, "res_urgent", ASSET_PREFETCH_FOREVER), "stronger keep_time upgrades active sent resource")
+	ST.process_queue()
+	smoke_check(C1.load_history[length(C1.load_history)][1] == "res_urgent" && C1.load_history[length(C1.load_history)][2] == ASSET_PREFETCH_FOREVER, "upgraded keep_time is emitted on next pump")
+
+	// Simulate expiry of finite sent window (res_high had keep_time = 300s = 3000ds).
+	var/datum/asset_client_state/S1 = ST.state_for(C1)
+	S1.sent_at["res_high"] = world.time - 4000
+	smoke_check(ST.prefetch_file(C1, "res_high", 300), "expired finite keep_time allows re-prefetching")
+
+	// Per-client minimum interval gate.
+	ST.min_interval_ds = 50
+	S1.last_send_time = world.time
+	smoke_check(ST.process_queue() == 0, "min_interval_ds gates bursts before interval elapses")
+	S1.last_send_time = world.time - 60
+	smoke_check(ST.process_queue() == 1, "min_interval_ds resumes after interval elapses")
+
+#ifdef CORE_HAS_SCHEDULER
+	// Exercise /datum/subsystem/asset_prefetch/fire() end to end.
+	ST.min_interval_ds = 0
+	smoke_check(ST.prefetch_file(C1, "res_ss_fire", 300, ASSET_PRIORITY_NORMAL), "prefetch_file enqueues item for scheduler subsystem")
+	var/datum/subsystem/asset_prefetch/ss_ap = new
+	var/before_ss = length(C1.load_history)
+	ss_ap.fire(FALSE)
+	smoke_check(length(C1.load_history) == before_ss + 1 && C1.load_history[before_ss + 1][1] == "res_ss_fire", "asset_prefetch subsystem fire() pumps queued prefetches")
+	qdel(ss_ap)
+#endif
+
+	var/list/st_stats = ST.stats()
+	smoke_check(st_stats["clients"] == 2 && st_stats["total_sent"] > 0 && st_stats["total_dedup_skipped"] > 0, "asset_streamer stats() reports live counters")
+
+	ST.clear_client(C1)
+	ST.clear_client(C2)
+	smoke_check(!length(ST.clients) && !length(ST.queued_clients), "clear_client frees all per-client streaming state")
+
+	fdel(mpath)
+	qdel(C1)
+	qdel(C2)
+	qdel(ST)
+	qdel(UI)
+	qdel(M)
+	core_hooks_instance = prev_hooks
+	asset_manifest_instance = prev_manifest
+	asset_ui_instance = prev_ui
+	asset_streamer_instance = prev_streamer
+	qdel(ah)

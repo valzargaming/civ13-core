@@ -249,3 +249,37 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /// TRUE when AM has surface traction at T (magboots, shoe grip, or adjacent handholds) and should not drift in zero-G.
 /datum/core_hooks/proc/env_movable_has_traction(atom/movable/AM, turf/T)
 	return FALSE
+
+// ---------------------------------------------------------------------------
+// Asset streaming hooks (core/modules/assets/)
+
+/// Base HTTP(S) URL for content-hashed preload zip packs and webroot UI assets.
+/// Return null to use the manifest's base_url, "" to disable CDN delivery, or a valid http(s):// URL.
+/datum/core_hooks/proc/asset_cdn_base_url()
+	return null
+
+/// Default client.preload_rsc policy when no CDN pack applies (0, 1, or 2).
+/datum/core_hooks/proc/asset_preload_policy()
+	return 1
+
+/// Path to the JSON pack manifest built by tools/assets/build_packs.py, or null when unused.
+/datum/core_hooks/proc/asset_manifest_path()
+	return null
+
+/// Optional UI delivery override for client C and group_id: "browse_rsc", "webroot", or null (auto).
+/datum/core_hooks/proc/asset_ui_mode(C, group_id)
+	return null
+
+/// Returns an assoc list describing client C's current streaming context (for example "region",
+/// "ruleset", "zone", "tech_level"), or null.
+/datum/core_hooks/proc/asset_client_context(C)
+	return null
+
+/// Returns an ordered list of pack ids for (C, context), or null to use manifest selector matching.
+/datum/core_hooks/proc/asset_pack_ids_for_context(C, list/context)
+	return null
+
+/// Returns a list of compiled resource refs (icons/sounds) to prefetch via load_resource() for
+/// pack_id, or null. Must return compiled resource literals, never fcopy_rsc() or icon(file(...)).
+/datum/core_hooks/proc/asset_files_for_pack(pack_id)
+	return null
