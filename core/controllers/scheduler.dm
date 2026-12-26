@@ -301,15 +301,18 @@ var/global/datum/scheduler/scheduler_instance = null
 				if (!background)
 					background = list()
 				background += S
-			else if (queue.len)
+			else
 				if (!due)
 					due = list()
 				due += S
-			else
-				queue += S
 	if (due?.len)
-		queue += due
-		due.Cut()
+		if (queue.len)
+			queue += due
+			due.Cut()
+		else
+			var/list/swap = queue
+			queue = due
+			due = swap
 	if (queue.len || background?.len)
 		var/limit = tick_limit()
 		// A server that is always busy when the loop wakes must not keep the scheduler from ever running.

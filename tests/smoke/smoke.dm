@@ -296,6 +296,17 @@
 	if (!resumed)
 		share_spent()
 
+/datum/subsystem/smoke_order_probe
+	name = null
+	wait = 1
+	priority = 50
+	var/label = null
+	var/list/log = null
+
+/datum/subsystem/smoke_order_probe/fire(resumed)
+	if (islist(log))
+		log += label
+
 /datum/component/smoke_heat
 	var/heat = 0
 
@@ -3712,6 +3723,24 @@ var/global/smoke_failed = FALSE
 	opt_more.next_fire = world.time + 9999
 	opt_sched.run_tick()
 	smoke_check(opt_main.runs == 2 && opt_main.reentered && opt_bg.runs == 1 && opt_sched._tick_queue && opt_sched._tick_queue.len == 0, "run_tick handles re-entrant invocation without clobbering outer scratch queues")
+	// Verify SS_PAUSED fires before an earlier SS_IDLE due subsystem in subsystems list.
+	var/list/order_log = list()
+	var/datum/subsystem/smoke_order_probe/ord_due = new
+	var/datum/subsystem/smoke_order_probe/ord_paused = new
+	ord_due.label = "due"
+	ord_due.log = order_log
+	ord_due.initialized = TRUE
+	ord_due.state = SS_IDLE
+	ord_due.next_fire = 0
+	ord_paused.label = "paused"
+	ord_paused.log = order_log
+	ord_paused.initialized = TRUE
+	ord_paused.state = SS_PAUSED
+	ord_paused.next_fire = world.time + 9999
+	var/datum/scheduler/ord_sched = new
+	ord_sched.subsystems = list(ord_due, ord_paused)
+	ord_sched.run_tick()
+	smoke_check(order_log.len == 2 && order_log[1] == "paused" && order_log[2] == "due", "run_tick runs SS_PAUSED before SS_IDLE due subsystem even when due appears earlier")
 
 	// 2. Signals: single & multi register/unregister, empty list, null return, single-listener error catch, re-entrant unregister, multi-del pruning, and direct _clear_signals().
 	var/datum/smoke_bell/sig_t1 = new
