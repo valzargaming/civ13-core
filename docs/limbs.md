@@ -27,6 +27,8 @@ Subtype `/datum/core_hooks`:
 | `limb_joints(M)` | Where the joints are. The default suits a 32 by 32 SS13 human |
 | `limb_rig_type(M)` | The kind of rig M gets. Return a subtype of `/obj/effect/limb_rig` to change how it behaves (below) |
 | `limb_gaits()` | The ways of moving, by name. Copy the default and add to it |
+| `limb_active_quarters()` | Bitmask of cardinal directions (`NORTH`, `SOUTH`, `EAST`, `WEST`) currently viewed directly by any player on a turned map, `LIMB_QUARTERS_NONE` when tracked but all viewers are on diagonal angles, or `0` to keep all viewed quarters active |
+| `limb_tracks_watched()` | `TRUE` while an external viewer (such as a browser page) records piece animations through `on_track_played()`, `on_piece_placed()` and `on_piece_looped()` |
 
 The mask icon has one four-way state per piece, white where the piece shows: `torso`, `lower`, `lower_wide`, `head`, `r_upper`, `r_fore`, `l_upper`, `l_fore`, `r_thigh`, `r_shin`, `l_thigh`, `l_shin` and `fill` (the trunk behind the near arm, side on). It also has a full tile, `solid`, and a dark oval, `shadow`. The art stays with the game. Civ13 builds its masks from its own limb icons with `tests/sprites/create_dance_masks.py`.
 
@@ -76,6 +78,8 @@ R.rest()
 | `more_joints(...)`, `place_more()` | Pieces of the game's own that move with the hands |
 | `pose_depth(P)`, `body_layer()` | How high it is drawn among other things |
 | `pose_holder_key(...)` | What else a pose's transforms depend on. Transforms are worked out once for each key, so name everything the overrides above look at. Null keeps nothing |
+| `on_cut_state_changed(is_cut)` | Called after switching between cut-up pieces (`TRUE`) and masked render-source pieces (`FALSE`) |
+| `on_track_played(...)`, `on_piece_placed(...)`, `on_piece_looped(...)` | Called on the main rig when `limb_tracks_watched()` is `TRUE` |
 
 Use `strike(pose, time, easing, only)` with `only` set to `"upper"` or `"lower"` to move only the arms and trunk or only the legs.
 
@@ -108,9 +112,11 @@ A game adds movements of its own through the `limb_act_moves(act)` hook, which i
 
 ## Turned views
 
-A player whose map is turned sees another side of everybody. `rig.seen_from(degrees)` returns the rig for that side, made when it is first asked for. Loop over `rigs()` and give each rig the pose for its own `facing`; `strike_all()` does this for a pose that is the same from every side. `to_picture(name)` draws the pieces to a render target, for a game that shows its mobs through one.
+A player whose map is turned sees another side of everybody. `rig.seen_from(degrees, hang_now, direct)` returns the rig for that side, made when it is first asked for. Loop over `rigs()` and give each rig the pose for its own `facing`; `strike_all()` does this for a pose that is the same from every side. `to_picture(hidden)` draws the pieces to a render target, for a game that shows its mobs through one. When `limb_active_quarters()` returns the viewed cardinal bitmask, unviewed quarter rigs pause and unhang automatically, and `rig.sync_viewed_rigs()` pauses them immediately on a quarter change.
 
-A view turned by anything else, say 30 degrees, is put together from the two quarters beside it. `M.limbs_seen_between(degrees, top, who)` returns the render target to show, for as many angles as a game likes (22.5 degrees apart look smooth), and null while there is only a quarter to show: until the outfit's pictures for that angle are made, and for clothes that can't be cut into limbs. `limbs_view_changed()` is called when it is worth asking again. Keep asking at least every two seconds; a view nobody asks for goes. `top` is the way the player's `client.dir` turns pictures, in degrees, and `who` a text for the player, such as their ckey.
+A cut-up rig, between-quarter view or still without filters can also render directly inside a player's depth image `vis_contents` via `can_direct()` / `to_direct(TRUE)` (clearing `render_target` and `KEEP_TOGETHER`, setting `VIS_INHERIT_LAYER`, and keeping `body.vis_contents` sorted in `limb_order()` order), falling back automatically to `render_target` mode and calling `limbs_view_changed()` if filters or masks reappear.
+
+A view turned by anything else, say 30 degrees, is put together from the two quarters beside it. `M.limbs_seen_between(degrees, top, who)` returns the render target to show, `M.limbs_between_view(degrees, top, who, direct)` returns the `/obj/effect/limb_between` or `/obj/effect/limb_still` atom itself, and `M.limbs_left_between(who)` releases `who` immediately when returning to a cardinal quarter so views pause and retarget in-place across turns instead of being deleted and recreated. Keep asking at least every two seconds while looking; a view nobody asks for pauses and eventually goes. `top` is the way the player's `client.dir` turns pictures, in degrees, and `who` a text for the player, such as their ckey.
 
 - The pictures come from the four ways the outfit has, so no clothes need new sprites: each row of a piece is taken for an ellipse and turned (`limb_between_cuts.dm`).
 - A mob with a rig is drawn as pieces (`/obj/effect/limb_between`). It listens to the rigs of the two quarters (`tell()`), so whatever moves the limbs need not know of it.

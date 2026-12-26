@@ -7,6 +7,8 @@
 
 /// Tenths of a second such pictures are sent to the players before they are shown.
 #define LIMB_BETWEEN_SENT 15
+/// Lower tick_usage cap before packing/uploading the compiled between-quarter icon resource.
+#define LIMB_BETWEEN_PACK_BUSY 30
 
 /datum/limb_outfit
 	/// Degrees between two quarters = list(icon with a state "piece-way" for each way of the first quarter, when every player has had time to fetch it).
@@ -25,7 +27,10 @@
 		return world.time >= made[2] ? made[1] : null
 	if (!(degrees in between_due))
 		LAZYADD(between_due, degrees)
-		if (!due)
+		if (icon)
+			if (!(src in limb_betweens_due))
+				LAZYADD(limb_betweens_due, src)
+		else if (!due)
 			due = TRUE
 			LAZYADD(limb_outfits_due, src)
 	limb_cut_due()
@@ -33,6 +38,8 @@
 
 /// Makes the pictures for so many degrees past a quarter.
 /datum/limb_outfit/proc/cut_between(degrees)
+	if (between?["[degrees]"])
+		return
 	var/list/parts = icon_states(icon)
 	var/list/finished = list()
 	pixels = list()
@@ -42,10 +49,10 @@
 		for (var/part in parts)
 			if (part == "gear")
 				continue // on the head
+			limb_cut_pause()
 			var/icon/piece = between_picture(part, way, next, degrees)
 			finished["[part]-[way]"] = piece
 			pictures[part] = piece
-			limb_cut_pause()
 		// The whole body too, for somebody who stands still.
 		var/icon/body = null
 		var/list/order = limb_order((way & (EAST | WEST)) ? way : next)
@@ -65,6 +72,7 @@
 		finished["whole-[way]"] = body
 		limb_cut_pause()
 	// Put together in one go, as in cut().
+	limb_cut_pause(LIMB_BETWEEN_PACK_BUSY)
 	var/icon/made = new
 	for (var/state in finished)
 		made.Insert(finished[state], state)
@@ -91,9 +99,9 @@
 	if (part == "l_skirt" || part == "r_skirt")
 		// From the side each half is a whole skirt.
 		I.Blend(icon(icon, part == "l_skirt" ? "r_skirt" : "l_skirt", way), ICON_UNDERLAY)
-	else if (part == "head" && headgear)
-		// Hair and hats go round the head: apart from it, the hair at the back would be turned across the face.
-		I.Blend(icon(icon, "gear", way), ICON_OVERLAY)
+	else if (part == "head" && has_headgear)
+		// Hair and hats are already baked into head and may extend past the head mask box.
+		box = list(1, 1, size, size)
 	else
 		box = mask_box(part, way)
 	for (var/y = 1 to size)
@@ -110,6 +118,7 @@
 					row[2] = x
 		. += list(row)
 	pixels[key] = .
+	limb_cut_pause()
 
 /// Mask, piece and way = list(left, bottom, right, top) of what shows through it.
 var/global/list/limb_mask_boxes = null
@@ -130,13 +139,33 @@ var/global/list/limb_mask_boxes = null
 				.[2] = min(.[2], y)
 				.[3] = max(.[3], x)
 				.[4] = max(.[4], y)
+	if (part == "torso")
+		// fill is baked underneath torso in outfit.icon; include its mask bounds too.
+		var/list/fill_box = mask_box("fill", way)
+		if (fill_box[1] <= fill_box[3])
+			.[1] = min(.[1], fill_box[1])
+			.[2] = min(.[2], fill_box[2])
+			.[3] = max(.[3], fill_box[3])
+			.[4] = max(.[4], fill_box[4])
 	limb_mask_boxes[key] = .
+
+/// Cached transparent blank icon per mask_icon so between_picture() skips repeating Blend("#00000000", ICON_MULTIPLY).
+var/global/list/limb_blank_icons = null
+
+/proc/limb_blank_icon(mask_icon)
+	LAZYINITLIST(limb_blank_icons)
+	var/key = "\ref[mask_icon]"
+	. = limb_blank_icons[key]
+	if (!.)
+		var/icon/I = icon(mask_icon, "solid", SOUTH)
+		I.Blend("#00000000", ICON_MULTIPLY)
+		limb_blank_icons[key] = I
+		. = I
 
 /// Returns the picture of a piece seen from degrees past the quarter where it shows way one, on the way to the next, where it shows way two.
 /datum/limb_outfit/proc/between_picture(part, one, two, degrees)
 	var/size = joints.icon_size
-	var/icon/made = icon(mask_icon, "solid", SOUTH)
-	made.Blend("#00000000", ICON_MULTIPLY)
+	var/icon/made = icon(limb_blank_icon(mask_icon))
 	var/list/first = pixels_of(part, one)
 	var/list/second = pixels_of(part, two)
 	var/w1 = cos(degrees)
@@ -188,3 +217,4 @@ var/global/list/limb_mask_boxes = null
 	return made
 
 #undef LIMB_BETWEEN_SENT
+#undef LIMB_BETWEEN_PACK_BUSY

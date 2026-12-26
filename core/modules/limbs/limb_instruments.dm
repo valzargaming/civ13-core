@@ -100,10 +100,12 @@
 			P = new(null)
 			P.joint = part
 			pieces[part] = P
-			body.vis_contents += P
 		P.alpha = 0
 	if (!T)
+		sync_pieces()
 		return
+	if (direct_vis)
+		to_direct(FALSE)
 	if (T.kind != "keys")
 		for (var/part in list("r_held", "l_held"))
 			var/obj/effect/limb_piece/held = pieces[part]
@@ -136,10 +138,12 @@
 		P.color = stick[3]
 		P.layer = layer_at + (facing == NORTH ? 0.00001 : 0.00002)
 		P.alpha = 255
+	sync_pieces()
 	// At once where they belong, not from the middle of the tile.
 	var/list/at = pose_matrices(pose)
 	for (var/part in list("tune", "r_stick", "l_stick"))
-		place_piece(pieces[part], part, at[part])
+		if (at[part])
+			place_piece(pieces[part], part, at[part])
 
 /obj/effect/limb_rig/person/more_joints(list/out, list/fists)
 	..()

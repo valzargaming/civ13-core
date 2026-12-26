@@ -17,8 +17,8 @@
 
 /// Most degrees a piece turns in one straight tween. Longer turns are split so that joints stay together.
 #define LIMB_TWEEN_DEGREES 30
-/// How many poses and moves are kept before starting afresh.
-#define LIMB_KEPT_MOST 3000
+/// How many poses and moves are kept before forgetting the older half.
+#define LIMB_KEPT_MOST 6000
 /// How full a tick, in percent, may be before a routine waits for the next, and how many ticks it waits at most.
 #define LIMB_BUSY 60
 #define LIMB_LATE_TICKS 4
@@ -98,10 +98,30 @@
 	var/tmp/obj/effect/limb_shadow/shadow = null // owned
 	/// Piece name = /obj/effect/limb_piece
 	var/tmp/list/pieces = null
+	/// Active (visible) pieces currently in body.vis_contents, ordered by limb_order(facing).
+	var/tmp/list/active_pieces = null
+	/// Whether shadow is currently attached to rig.vis_contents.
+	var/tmp/shadow_shown = FALSE
 	var/tmp/facing = SOUTH
 	var/tmp/base_layer = MOB_LAYER
 	/// The last pose sent to the players. The list may be shared: nobody may change it.
 	var/tmp/list/pose = null
+	/// Cached limb_pose_key(pose), or null until computed.
+	var/tmp/pose_key = null
+	/// Cached static prefix of pose_holder_key(), invalidated on facing/mode/grip/wrist/hem/wide change.
+	var/tmp/holder_key_prefix = null
+	/// Set when face() ran while unhung, deferring piece dir/layer/color updates until hang(TRUE).
+	var/tmp/face_dirty = FALSE
+	/// Set after face() has configured piece dirs/layers/colors at least once while hung.
+	var/tmp/faced_once = FALSE
+	/// TRUE while drawn directly inside a client image's vis_contents without a render_target.
+	var/tmp/direct_vis = FALSE
+	/// world.time when a non-direct viewer forced render_target mode (prevents multi-client direct_vis ping-pong).
+	var/tmp/direct_denied_at = -100
+	/// Re-entrancy guard while notifying owner.limbs_view_changed() after leaving direct_vis.
+	var/tmp/direct_notifying = FALSE
+	/// Remembers whether to_picture(TRUE) was requested (for falling back out of direct_vis).
+	var/tmp/is_picture = FALSE
 	/// Piece name = the transform it was last sent to, null for one on a loop and 0 for one that is out of use.
 	var/tmp/list/struck = null
 	/// First row from the top under the hem of a skirt or long coat, or 0 for trousers; wide when it covers the hands.
@@ -174,12 +194,25 @@
 	else
 		qdel(limb_rig)
 
+/// Returns a lookup table of the 16 standard limb piece names.
+/proc/limb_standard_parts()
+	var/static/list/parts = null
+	if (!parts)
+		parts = list(
+			"fill" = TRUE, "torso" = TRUE, "l_skirt" = TRUE, "r_skirt" = TRUE,
+			"head" = TRUE, "gear" = TRUE, "r_upper" = TRUE, "r_fore" = TRUE,
+			"r_held" = TRUE, "l_upper" = TRUE, "l_fore" = TRUE, "l_held" = TRUE,
+			"r_thigh" = TRUE, "r_shin" = TRUE, "l_thigh" = TRUE, "l_shin" = TRUE)
+	return parts
+
 /// state is how M looks, read now when left out. turned makes the rig for players whose map is turned by so many degrees (seen_from).
-/obj/effect/limb_rig/New(loc, mob/M, datum/limb_state/state = null, turned = 0)
+/obj/effect/limb_rig/New(loc, mob/M, datum/limb_state/state = null, turned = 0, hang_now = TRUE)
 	..(null)
 	var/datum/core_hooks/hooks = core_hooks()
 	owner = M
 	by = turned
+	by_dir = limb_angle_dir(by)
+	hung = hang_now
 	name = M.name
 	joints = hooks.limb_joints(M)
 	mask_icon = hooks.limb_mask_icon(M)
@@ -188,30 +221,177 @@
 	layer = base_layer
 	pose = list()
 	struck = list()
+	holds = list()
 	pieces = list()
-	source = new(null)
-	source.render_target = "*limbs-\ref[src]"
-	bare_source = new(null)
-	bare_source.render_target = "*limbs-bare-\ref[src]"
+	active_pieces = list()
 	body = new(null)
 	shadow = new(null)
 	shadow.icon = mask_icon
 	shadow.layer = base_layer - 0.001
-	vis_contents += list(shadow, body)
-	for (var/part in list("fill", "torso", "l_skirt", "r_skirt", "head", "gear", "r_upper", "r_fore", "r_held", "l_upper", "l_fore", "l_held", "r_thigh", "r_shin", "l_thigh", "l_shin"))
+	vis_contents += body
+	for (var/part in limb_standard_parts())
 		var/obj/effect/limb_piece/P = new(null)
+		P.appearance_flags = PIXEL_SCALE
 		P.joint = part == "gear" ? "head" : part
 		if (part != "gear" && part != "r_held" && part != "l_held")
 			P.mask = part == "l_skirt" || part == "r_skirt" ? "lower" : part
-			P.render_source = source.render_target
 		pieces[part] = P
-		body.vis_contents += P
-	M.vis_contents += list(source, bare_source, src)
 	if (by)
 		return // seen_from() does the rest
+	if (hung)
+		M.vis_contents += src
 	dress(state || hooks.limb_state(M))
 	face(facing)
 	take_over()
+
+/// Allocates the hidden render-target pictures on first use (skipped completely for outfits that are already cut).
+/obj/effect/limb_rig/proc/ensure_sources()
+	if (!source)
+		source = new(null)
+		source.render_target = "*limbs-\ref[src]"
+		source.dir = turn(facing, -by)
+	if (!bare_source)
+		bare_source = new(null)
+		bare_source.render_target = "*limbs-bare-\ref[src]"
+		bare_source.dir = source.dir
+	if (!cut_up)
+		for (var/part in pieces)
+			var/obj/effect/limb_piece/P = pieces[part]
+			if (P.mask && !P.render_source)
+				P.render_source = part == "fill" && plain_source ? plain_source.render_target : source.render_target
+
+/// Returns TRUE when piece part currently has something visible to draw.
+/obj/effect/limb_rig/proc/piece_active(part, obj/effect/limb_piece/P)
+	if (!P)
+		return FALSE
+	if (cut_up)
+		if (part == "fill")
+			return FALSE
+		if (part == "gear" && outfit?.headgear)
+			return FALSE
+	if (!hem && (part == "l_skirt" || part == "r_skirt"))
+		return FALSE
+	if (!P.icon && !length(P.overlays) && !P.render_source)
+		return FALSE
+	if (!P.mask && part != "gear" && !P.alpha)
+		return FALSE
+	return TRUE
+
+/// Syncs body.vis_contents and active_pieces to only visible pieces in limb_order(facing) order, stripping unneeded KEEP_TOGETHER.
+/obj/effect/limb_rig/proc/sync_pieces()
+	if (!body || !pieces)
+		return
+	var/list/next_active = list()
+	var/list/vis = list()
+	var/list/order = limb_order(facing)
+	var/list/std = limb_standard_parts()
+	for (var/i = 1 to order.len)
+		var/part = order[i]
+		var/obj/effect/limb_piece/P = pieces[part]
+		if (!P)
+			continue
+		if (piece_active(part, P))
+			if (!cut_up && P.mask)
+				P.appearance_flags |= KEEP_TOGETHER
+			else if (!P.mask && !(part == "gear" && outfit?.headgear))
+				if (length(P.overlays) > 1)
+					P.appearance_flags |= KEEP_TOGETHER
+				else
+					P.appearance_flags &= ~KEEP_TOGETHER
+			else
+				P.appearance_flags &= ~KEEP_TOGETHER
+			next_active[part] = P
+			vis += P
+		else
+			P.appearance_flags &= ~KEEP_TOGETHER
+	if (pieces.len > std.len)
+		for (var/part in pieces)
+			if (std[part])
+				continue
+			var/obj/effect/limb_piece/P = pieces[part]
+			if (piece_active(part, P))
+				next_active[part] = P
+				vis += P
+	active_pieces = next_active
+	body.vis_contents = vis
+	if (direct_vis && !can_direct())
+		to_direct(FALSE)
+
+/// Attaches or detaches shadow on rig.vis_contents so non-hopping mobs carry zero idle shadow atoms.
+/obj/effect/limb_rig/proc/sync_shadow(show)
+	if (show == shadow_shown || !body || !shadow)
+		return
+	if (show && direct_vis && (shadow.appearance_flags & KEEP_APART))
+		to_direct(FALSE)
+	shadow_shown = show
+	vis_contents = show ? list(shadow, body) : list(body)
+
+/// Returns TRUE when this rig can render directly inside a client image's vis_contents without a render_target.
+/obj/effect/limb_rig/proc/can_direct()
+	if (!cut_up || length(filters) || world.time < direct_denied_at + 20)
+		return FALSE
+	if (shadow && (shadow.appearance_flags & KEEP_APART))
+		return FALSE
+	var/obj/effect/limb_piece/tune = pieces?["tune"]
+	if (tune && tune.alpha)
+		return FALSE
+	return TRUE
+
+/// Switches between direct vis_contents mode (no render_target, VIS_INHERIT_LAYER, sorted body.vis_contents) and normal/render_target mode. Returns the resulting direct_vis state.
+/obj/effect/limb_rig/proc/to_direct(on, notify = TRUE)
+	if (on && !can_direct())
+		on = FALSE
+	if (direct_vis == on)
+		return direct_vis
+	direct_vis = on
+	if (on)
+		render_target = null
+		appearance_flags = PIXEL_SCALE
+		vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE | VIS_INHERIT_LAYER
+		layer = FLOAT_LAYER
+		if (body)
+			body.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE | VIS_INHERIT_LAYER
+			body.layer = FLOAT_LAYER
+		if (shadow)
+			shadow.vis_flags = VIS_INHERIT_PLANE | VIS_INHERIT_LAYER
+			shadow.layer = FLOAT_LAYER
+		for (var/part in pieces)
+			var/obj/effect/limb_piece/P = pieces[part]
+			P.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE | VIS_INHERIT_LAYER
+			P.layer = FLOAT_LAYER
+		if (owner)
+			owner.vis_contents -= hidden_pictures() + src
+		sync_pieces()
+	else
+		vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE
+		appearance_flags = KEEP_TOGETHER | RESET_ALPHA | PIXEL_SCALE | (is_picture ? KEEP_APART : 0)
+		render_target = is_picture ? "*limb-rig-\ref[src]" : null
+		layer = base_layer
+		if (body)
+			body.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE
+			body.layer = initial(body.layer)
+		if (shadow)
+			shadow.vis_flags = VIS_INHERIT_PLANE
+			shadow.layer = base_layer - 0.001
+		var/list/order = limb_order(facing)
+		for (var/i = 1 to order.len)
+			var/obj/effect/limb_piece/P = pieces[order[i]]
+			if (P)
+				P.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE
+				P.layer = base_layer + i * 0.0001
+		if (pieces.len > order.len)
+			var/list/std = limb_standard_parts()
+			for (var/part in pieces)
+				if (!std[part])
+					var/obj/effect/limb_piece/P = pieces[part]
+					P.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE
+		if (hung && owner)
+			owner.vis_contents |= cut_up ? list(src) : hidden_pictures() + src
+		if (notify && owner && !direct_notifying)
+			direct_notifying = TRUE
+			owner.limbs_view_changed()
+			direct_notifying = FALSE
+	return direct_vis
 
 /// The rig is ready: hides the mob's own picture behind it.
 /obj/effect/limb_rig/proc/take_over()
@@ -250,13 +430,17 @@
 	for (var/part in pieces)
 		qdel(pieces[part])
 	pieces = null
+	active_pieces = null
 	held_images = null
 	outfit = null
 	qdel(body)
 	qdel(shadow)
-	qdel(source)
-	qdel(bare_source)
-	qdel(plain_source)
+	if (source)
+		qdel(source)
+	if (bare_source)
+		qdel(bare_source)
+	if (plain_source)
+		qdel(plain_source)
 	body = null
 	shadow = null
 	source = null
@@ -335,16 +519,33 @@
 /obj/effect/limb_rig/proc/gait_pose(which, angle)
 	return limb_gait_pose(which, angle, facing)
 
+/// Called when a piece's track is animated while core_hooks().limb_tracks_watched() is TRUE (main rig only).
+/obj/effect/limb_rig/proc/on_track_played(part, list/track, time, kind)
+	return
+
+/// Called when a piece is snapped to a matrix while core_hooks().limb_tracks_watched() is TRUE (main rig only).
+/obj/effect/limb_rig/proc/on_piece_placed(part, matrix/at)
+	return
+
+/// Called when a piece starts a looping track while core_hooks().limb_tracks_watched() is TRUE (main rig only).
+/obj/effect/limb_rig/proc/on_piece_looped(part, list/tracks, joint, phase, time)
+	return
+
 /// Returns a text for all that shapes this body's poses besides the pose itself, or null when they can't be shared.
 /// A game's rig adds whatever its own answers above go by. P and other are the poses it is for.
 /obj/effect/limb_rig/proc/pose_holder_key(list/P, list/other)
 	if (!owner)
 		return null
-	. = "[joints.type] [facing] [mode] [grip] [wrist] [hem ? (hem > joints.long_hem ? "long" : "short") : null][wide] "
-	for (var/s in list("r", "l"))
-		var/list/hold = holds[s]
+	if (!holder_key_prefix)
+		holder_key_prefix = "[joints.type] [facing] [mode] [grip] [wrist] [hem ? (hem > joints.long_hem ? "long" : "short") : null][wide] "
+	. = holder_key_prefix
+	if (length(holds))
+		var/list/hold = holds["r"]
 		if (hold)
-			. += "[s][hold[1]],[hold[2]] [(s in strapped) ? 1 : 0] [held_over(s)] "
+			. += "r[hold[1]],[hold[2]] [("r" in strapped) ? 1 : 0] [held_over("r")] "
+		hold = holds["l"]
+		if (hold)
+			. += "l[hold[1]],[hold[2]] [("l" in strapped) ? 1 : 0] [held_over("l")] "
 	var/level = level_hand()
 	if (level)
 		. += "level[level] "
@@ -353,15 +554,25 @@
 
 /// Draws the hidden picture and the head and hand pieces from how the mob looks, for every side it is seen from or only for the rig of one.
 /obj/effect/limb_rig/proc/dress(datum/limb_state/state, obj/effect/limb_rig/one = null)
-	if (!owner || !source || !state)
+	if (!owner || !state)
 		return
+	if (!one && views)
+		for (var/obj/effect/limb_rig/V in views)
+			if (V.paused)
+				V.needs_dress = TRUE
 	if (!one && base_layer != body_layer())
 		face_all(facing, FALSE)
 	var/new_hem = joints.hem_of(state.skirts)
 	var/list/over_hands = joints.over_hands(state.skirts)
 	for (var/obj/effect/limb_rig/R in one ? list(one) : rigs())
 		R.filters = state.filters
+		if (R.direct_vis && length(R.filters))
+			R.to_direct(FALSE)
 		R.put_on(state, over_hands, new_hem)
+	if (!one && betweens)
+		for (var/obj/effect/limb_between/B in betweens.Copy())
+			if (B.paused && B.outfit != outfit)
+				qdel(B)
 
 /// Draws this rig's pictures. Those in over_hands cover the hands.
 /obj/effect/limb_rig/proc/put_on(datum/limb_state/state, list/over_hands, new_hem)
@@ -369,6 +580,8 @@
 	var/other = new_hem != hem || new_wide != wide
 	hem = new_hem
 	wide = new_wide
+	if (other)
+		holder_key_prefix = null
 	var/datum/limb_outfit/O = outfit_of(state, over_hands)
 	var/obj/effect/limb_piece/P
 	if (!O || !O.is_ready())
@@ -389,11 +602,14 @@
 		if (hem)
 			var/list/at = pose_matrices(pose)
 			for (var/part in list("r_skirt", "l_skirt"))
-				place_piece(pieces[part], part, at[part])
+				if (at[part])
+					place_piece(pieces[part], part, at[part])
+	sync_pieces()
 	tell("dress")
 
 /// Draws the hidden pictures the masks cut from.
 /obj/effect/limb_rig/proc/draw_source(datum/limb_state/state, list/over_hands)
+	ensure_sources()
 	if (isicon(state.body) || istext(state.body) || isfile(state.body))
 		source.icon = state.body
 	else
@@ -414,7 +630,7 @@
 		if (!plain_source)
 			plain_source = new(null)
 			plain_source.render_target = "*limbs-plain-\ref[src]"
-			if (hung)
+			if (hung && !cut_up && !direct_vis)
 				owner.vis_contents += plain_source
 		plain_source.icon = source.icon
 		plain_source.overlays = state.worn - state.hanging
@@ -425,7 +641,13 @@
 
 /// Returns the pictures the pieces are cut from, which nobody sees by themselves.
 /obj/effect/limb_rig/proc/hidden_pictures()
-	return plain_source ? list(source, bare_source, plain_source) : list(source, bare_source)
+	. = list()
+	if (source)
+		. += source
+	if (bare_source)
+		. += bare_source
+	if (plain_source)
+		. += plain_source
 
 /// Notes afresh what is in the hands, for every side the body is seen from.
 /obj/effect/limb_rig/proc/find_holds()
@@ -438,15 +660,22 @@
 	if (!owner)
 		return
 	var/away = hides_held()
-	for (var/s in list("r", "l"))
+	var/alpha_changed = FALSE
+	var/static/list/sides = null
+	if (!sides)
+		sides = list("r", "l")
+	for (var/s in sides)
 		var/obj/effect/limb_piece/held = pieces["[s]_held"]
 		if (!isnull(away))
-			held.alpha = away ? 0 : 255
-		var/look = held_look(s)
-		held.dir = turn(look, -by)
+			var/want_alpha = away ? 0 : 255
+			if (held.alpha != want_alpha)
+				held.alpha = want_alpha
+				alpha_changed = TRUE
 		var/image/I = held_images ? held_images[s] : null
 		if (!istype(I))
 			continue
+		var/look = held_look(s)
+		held.dir = turn(look, -by)
 		var/list/hold = (s in strapped) ? limb_picture_middle(I, look, joints.icon_size) : limb_picture_hold(I, look, joints.hand_x(s, look), joints.fist_y, joints.icon_size)
 		if (!hold)
 			continue
@@ -454,8 +683,11 @@
 		if (struck["[s]_held"] == 0)
 			// Just taken up: into the hand, wherever the arm is.
 			var/list/at = pose_matrices(pose)
-			place_piece(held, "[s]_held", at["[s]_held"])
+			if (at["[s]_held"])
+				place_piece(held, "[s]_held", at["[s]_held"])
 	place_more()
+	if (alpha_changed || length(holds) || pieces.len > 16)
+		sync_pieces()
 	tell("held")
 
 /// Finds the holds again as something begins or ends that turns held pictures over, for every side the body is seen from.
@@ -473,7 +705,8 @@
 		return
 	var/list/at = pose_matrices(pose)
 	for (var/s in list("r", "l"))
-		place_piece(pieces["[s]_held"], "[s]_held", at["[s]_held"])
+		if (at["[s]_held"])
+			place_piece(pieces["[s]_held"], "[s]_held", at["[s]_held"])
 
 /// Masks, piece, facing and the skirt = the filters that cut a piece out, worked out once each.
 var/global/list/limb_cuts_kept = null
@@ -509,6 +742,7 @@ var/global/list/limb_cuts_kept = null
 /obj/effect/limb_rig/proc/cut()
 	if (cut_up)
 		return // the pieces have pictures of their own (limb_cuts.dm)
+	ensure_sources()
 	for (var/part in pieces)
 		var/obj/effect/limb_piece/P = pieces[part]
 		if (!P.mask)
@@ -533,44 +767,80 @@ var/global/list/limb_cuts_kept = null
 
 /// Returns the pieces of a body that faces new_dir, the farthest first.
 /proc/limb_order(new_dir)
+	var/static/list/order_n = null
+	var/static/list/order_e = null
+	var/static/list/order_w = null
+	var/static/list/order_s = null
 	switch (new_dir)
 		if (NORTH)
-			return list("r_held", "l_held", "r_fore", "l_fore", "r_upper", "l_upper", "r_thigh", "l_thigh", "r_shin", "l_shin", "fill", "torso", "l_skirt", "r_skirt", "head", "gear")
+			if (!order_n)
+				order_n = list("r_held", "l_held", "r_fore", "l_fore", "r_upper", "l_upper", "r_thigh", "l_thigh", "r_shin", "l_shin", "fill", "torso", "l_skirt", "r_skirt", "head", "gear")
+			return order_n
 		if (EAST)
-			return list("l_thigh", "l_shin", "l_held", "l_upper", "l_fore", "r_thigh", "r_shin", "fill", "torso", "l_skirt", "r_skirt", "head", "gear", "r_upper", "r_fore", "r_held")
+			if (!order_e)
+				order_e = list("l_thigh", "l_shin", "l_held", "l_upper", "l_fore", "r_thigh", "r_shin", "fill", "torso", "l_skirt", "r_skirt", "head", "gear", "r_upper", "r_fore", "r_held")
+			return order_e
 		if (WEST)
-			return list("r_thigh", "r_shin", "r_held", "r_upper", "r_fore", "l_thigh", "l_shin", "fill", "torso", "r_skirt", "l_skirt", "head", "gear", "l_upper", "l_fore", "l_held")
-	return list("r_thigh", "l_thigh", "r_shin", "l_shin", "fill", "torso", "l_skirt", "r_skirt", "head", "gear", "r_upper", "l_upper", "r_fore", "l_fore", "r_held", "l_held")
+			if (!order_w)
+				order_w = list("r_thigh", "r_shin", "r_held", "r_upper", "r_fore", "l_thigh", "l_shin", "fill", "torso", "r_skirt", "l_skirt", "head", "gear", "l_upper", "l_fore", "l_held")
+			return order_w
+	if (!order_s)
+		order_s = list("r_thigh", "l_thigh", "r_shin", "l_shin", "fill", "torso", "l_skirt", "r_skirt", "head", "gear", "r_upper", "l_upper", "r_fore", "l_fore", "r_held", "l_held")
+	return order_s
 
 /// Turns the body on this side only: picks the masks, the pictures and which pieces lie in front.
 /obj/effect/limb_rig/proc/face(new_dir)
 	if (new_dir == face_due)
 		face_due = null
+	var/same_facing = new_dir == facing
+	var/new_layer = body_layer()
+	if (hung && faced_once && !face_dirty && same_facing && new_layer == base_layer)
+		var/between = has_active_betweens()
+		if (between || length(held_images) || length(holds) || pieces.len > 16)
+			note_holds()
+		if (between)
+			tell("face")
+		return
 	facing = new_dir
-	base_layer = body_layer()
-	layer = base_layer
-	shadow.layer = base_layer - 0.001
+	holder_key_prefix = null
+	base_layer = new_layer
+	if (!hung)
+		face_dirty = TRUE
+		var/between = has_active_betweens()
+		if (between || length(held_images) || length(holds) || pieces.len > 16)
+			note_holds()
+		if (between)
+			tell("face")
+		return
+	face_dirty = FALSE
+	faced_once = TRUE
+	if (!direct_vis)
+		if (layer != base_layer)
+			layer = base_layer
+		shadow.layer = base_layer - 0.001
 	// The client turns these with the map.
 	var/drawn = turn(new_dir, -by)
-	source.dir = drawn
-	bare_source.dir = drawn
+	if (source)
+		source.dir = drawn
+	if (bare_source)
+		bare_source.dir = drawn
 	if (plain_source)
 		plain_source.dir = drawn
-	note_holds()
-	for (var/part in pieces)
-		var/obj/effect/limb_piece/P = pieces[part]
-		if (part != "r_held" && part != "l_held") // note_holds() turned those
-			P.dir = drawn
 	var/list/order = limb_order(new_dir)
+	var/is_side = new_dir & (EAST | WEST)
+	var/far_skirt = new_dir == EAST ? "l_skirt" : (new_dir == WEST ? "r_skirt" : null)
 	for (var/i = 1 to order.len)
-		var/obj/effect/limb_piece/P = pieces[order[i]]
-		P.layer = base_layer + i * 0.0001
+		var/part = order[i]
+		var/obj/effect/limb_piece/P = pieces[part]
+		if (part != "r_held" && part != "l_held") // note_holds() turns those
+			P.dir = drawn
+		if (!direct_vis)
+			P.layer = base_layer + i * 0.0001
 		// Side on, the far arm and leg are copies of the near ones, a little darker, and so is the far half of a skirt.
-		P.color = (new_dir & (EAST | WEST)) && i <= 5 && P.mask ? "#c4c4c4" : null
-		if (order[i] == (new_dir == EAST ? "l_skirt" : (new_dir == WEST ? "r_skirt" : null)))
-			P.color = "#dcdcdc"
+		P.color = is_side && i <= 5 && P.mask ? "#c4c4c4" : (part == far_skirt ? "#dcdcdc" : null)
 	cut()
-	place_more()
+	note_holds() // also calls place_more() with updated piece layers
+	sync_pieces()
 	tell("face")
 
 // ---- Poses ----
@@ -582,18 +852,18 @@ var/global/list/limb_moves_kept = null
 
 // Working out a move costs far more than showing it, and a crowd makes the same few
 // moves again and again, so poses and moves are kept and shared by everybody.
-/// Returns the poses worked out so far, starting afresh when there are very many.
+/// Returns the poses worked out so far, forgetting the older half when there are very many.
 /proc/limb_kept_poses()
 	LAZYINITLIST(limb_poses_kept)
 	if (limb_poses_kept.len > LIMB_KEPT_MOST)
-		limb_poses_kept.Cut()
+		limb_poses_kept.Cut(1, LIMB_KEPT_MOST / 2)
 	return limb_poses_kept
 
-/// Returns the moves worked out so far, starting afresh when there are very many.
+/// Returns the moves worked out so far, forgetting the older half when there are very many.
 /proc/limb_kept_moves()
 	LAZYINITLIST(limb_moves_kept)
 	if (limb_moves_kept.len > LIMB_KEPT_MOST)
-		limb_moves_kept.Cut()
+		limb_moves_kept.Cut(1, LIMB_KEPT_MOST / 2)
 	return limb_moves_kept
 
 /// Returns joint name = transform for a pose, for the way the body faces. The list is shared: nobody may change it.
@@ -611,117 +881,180 @@ var/global/list/limb_moves_kept = null
 	var/side = facing & (EAST | WEST)
 	var/mirror = (facing == NORTH || facing == WEST) ? -1 : 1
 	var/mid = side ? 0 : J.middle
-	// Clockwise raises the limb on the left of the screen, and a limb pointing west.
-	var/list/sign = side ? list("r" = -mirror, "l" = -mirror) : list("r" = mirror, "l" = -mirror)
+	var/sign_r = side ? -mirror : mirror
+	var/sign_l = -mirror
 	var/list/out = list()
 	var/sway = P["hip"]
-	var/sway_turn = arcsin(max(-0.9, min(0.9, sway / (J.hip_y - J.foot_y))))
-	var/list/legs = list()
-	var/low = 1000
-	for (var/s in list("r", "l"))
-		var/hip_x = side ? -J.hip_back * mirror : mid + (s == "r" ? -J.hip_out : J.hip_out) * mirror
-		var/thigh = sign[s] * P["[s]_leg"] + sway_turn
-		var/shin = thigh + sign[s] * P["[s]_knee"]
-		var/length = 1 - P["[s]_short"] / (J.hip_y - J.foot_y)
-		if (P["steady"] == 1)
-			length *= min(1.12, 1 / max(0.8, cos(thigh)))
-		var/thigh_length = side ? length : length + P["[s]_lift"] / (J.knee_y - J.hip_y)
-		var/list/knee = limb_turned(0, (J.knee_y - J.hip_y) * thigh_length, thigh)
-		knee[1] += hip_x + sway
-		knee[2] += J.hip_y
-		var/list/foot = limb_turned(0, (J.foot_y - J.knee_y) * length, shin)
-		low = min(low, knee[2] + foot[2])
-		legs[s] = list(hip_x, thigh, shin, knee, list(knee[1] + foot[1], knee[2] + foot[2]), length, max(0.2, thigh_length))
-	var/drop = P["steady"] ? 0 : (J.foot_y - low) * (1 - P["float"])
-	// Every end of the body, to find what touches the ground in a spin.
-	var/list/ends = list()
-	for (var/s in legs)
-		var/list/L = legs[s]
-		var/list/knee = L[4]
-		ends += list(list(L[5][1], L[5][2] + drop), list(knee[1], knee[2] + drop))
-		out["[s]_thigh"] = limb_joint_matrix(L[1], J.hip_y, list(L[1] + sway, J.hip_y + drop), L[2], 1, L[7])
-		out["[s]_shin"] = limb_joint_matrix(L[1], J.knee_y, list(knee[1], knee[2] + drop), L[3], P["[s]_lift"] && !side ? max(1, L[6]) : 1, L[6]) // a boot lifted at the viewer is nearer
-	var/list/waist = list(mid + sway, J.waist_y + drop)
+	var/hip_foot = J.hip_y - J.foot_y
+	var/knee_hip = J.knee_y - J.hip_y
+	var/foot_knee = J.foot_y - J.knee_y
+	var/sway_turn = sway ? arcsin(max(-0.9, min(0.9, sway / hip_foot))) : 0
+	var/steady = P["steady"]
+	var/spin = P["spin"]
+	var/has_spin = (spin % 360) != 0
+
+	// Right leg
+	var/r_hip_x = side ? -J.hip_back * mirror : mid - J.hip_out * mirror
+	var/r_thigh = sign_r * P["r_leg"] + sway_turn
+	var/r_shin = r_thigh + sign_r * P["r_knee"]
+	var/r_len = 1 - P["r_short"] / hip_foot
+	if (steady == 1)
+		r_len *= min(1.12, 1 / max(0.8, cos(r_thigh)))
+	var/r_tlen = side ? r_len : r_len + P["r_lift"] / knee_hip
+	var/r_kdist = knee_hip * r_tlen
+	var/r_kx = r_kdist * sin(r_thigh) + r_hip_x + sway
+	var/r_ky = r_kdist * cos(r_thigh) + J.hip_y
+	var/r_fdist = foot_knee * r_len
+	var/r_fx = r_kx + r_fdist * sin(r_shin)
+	var/r_fy = r_ky + r_fdist * cos(r_shin)
+
+	// Left leg
+	var/l_hip_x = side ? -J.hip_back * mirror : mid + J.hip_out * mirror
+	var/l_thigh = sign_l * P["l_leg"] + sway_turn
+	var/l_shin = l_thigh + sign_l * P["l_knee"]
+	var/l_len = 1 - P["l_short"] / hip_foot
+	if (steady == 1)
+		l_len *= min(1.12, 1 / max(0.8, cos(l_thigh)))
+	var/l_tlen = side ? l_len : l_len + P["l_lift"] / knee_hip
+	var/l_kdist = knee_hip * l_tlen
+	var/l_kx = l_kdist * sin(l_thigh) + l_hip_x + sway
+	var/l_ky = l_kdist * cos(l_thigh) + J.hip_y
+	var/l_fdist = foot_knee * l_len
+	var/l_fx = l_kx + l_fdist * sin(l_shin)
+	var/l_fy = l_ky + l_fdist * cos(l_shin)
+
+	var/low = min(r_fy, l_fy)
+	var/drop = steady ? 0 : (J.foot_y - low) * (1 - P["float"])
+	var/list/ends = has_spin ? list(
+		list(r_fx, r_fy + drop), list(r_kx, r_ky + drop),
+		list(l_fx, l_fy + drop), list(l_kx, l_ky + drop)) : null
+
+	out["r_thigh"] = limb_joint_matrix(r_hip_x, J.hip_y, list(r_hip_x + sway, J.hip_y + drop), r_thigh, 1, max(0.2, r_tlen))
+	out["r_shin"] = limb_joint_matrix(r_hip_x, J.knee_y, list(r_kx, r_ky + drop), r_shin, P["r_lift"] && !side ? max(1, r_len) : 1, r_len)
+	out["l_thigh"] = limb_joint_matrix(l_hip_x, J.hip_y, list(l_hip_x + sway, J.hip_y + drop), l_thigh, 1, max(0.2, l_tlen))
+	out["l_shin"] = limb_joint_matrix(l_hip_x, J.knee_y, list(l_kx, l_ky + drop), l_shin, P["l_lift"] && !side ? max(1, l_len) : 1, l_len)
+
+	var/waist_x = mid + sway
+	var/waist_y = J.waist_y + drop
 	var/lean = P["lean"]
-	out["torso"] = limb_joint_matrix(mid, J.waist_y, waist, lean)
+	out["torso"] = limb_joint_matrix(mid, J.waist_y, list(waist_x, waist_y), lean)
 	out["fill"] = out["torso"]
+
 	// A skirt is drawn twice, one over each leg: the waist stays put and the hem goes the way that leg does, so a stride spreads it.
-	for (var/s in legs)
-		var/list/L = legs[s]
-		var/hang = tan(lean * 0.3 + P["swish"])
-		if (hem)
-			var/list/knee = L[4]
-			var/list/foot = L[5]
-			var/slope = (L[1] + sway - knee[1]) / max(2, J.hip_y - knee[2])
-			if (hem > J.long_hem)
-				// Down to the ankles it hangs from the knee and is pushed by the foot.
-				slope = (slope + (L[1] + sway - foot[1]) / max(4, J.hip_y - foot[2])) / 2
-			hang += max(-0.8, min(0.8, slope)) * (wide ? 0.3 : 0.9)
-		var/matrix/M = matrix()
-		M.Translate(-mid, -J.waist_y)
-		M.Scale(1 + P["flare"] * 0.35, 1)
-		M.Multiply(matrix(1, hang, 0, 0, 1, 0))
-		M.Translate(waist[1], waist[2])
-		out["[s]_skirt"] = M
-	var/list/neck = limb_turned(0, J.neck_y - J.waist_y, lean)
-	var/list/crown = limb_turned(0, J.crown_y - J.neck_y, lean + P["head"])
-	ends += list(list(neck[1] + waist[1] + crown[1], neck[2] + waist[2] + crown[2]))
-	out["head"] = limb_joint_matrix(mid, J.neck_y, list(neck[1] + waist[1], neck[2] + waist[2] - P["nod"]), lean + P["head"])
+	if (hem)
+		var/base_hang = tan(lean * 0.3 + P["swish"])
+		var/flare_scale = 1 + P["flare"] * 0.35
+		var/skirt_mul = wide ? 0.3 : 0.9
+		var/r_slope = (r_hip_x + sway - r_kx) / max(2, J.hip_y - r_ky)
+		if (hem > J.long_hem)
+			r_slope = (r_slope + (r_hip_x + sway - r_fx) / max(4, J.hip_y - r_fy)) / 2
+		var/matrix/MR = matrix()
+		MR.Translate(-mid, -J.waist_y)
+		MR.Scale(flare_scale, 1)
+		MR.Multiply(matrix(1, base_hang + max(-0.8, min(0.8, r_slope)) * skirt_mul, 0, 0, 1, 0))
+		MR.Translate(waist_x, waist_y)
+		out["r_skirt"] = MR
+		var/l_slope = (l_hip_x + sway - l_kx) / max(2, J.hip_y - l_ky)
+		if (hem > J.long_hem)
+			l_slope = (l_slope + (l_hip_x + sway - l_fx) / max(4, J.hip_y - l_fy)) / 2
+		var/matrix/ML = matrix()
+		ML.Translate(-mid, -J.waist_y)
+		ML.Scale(flare_scale, 1)
+		ML.Multiply(matrix(1, base_hang + max(-0.8, min(0.8, l_slope)) * skirt_mul, 0, 0, 1, 0))
+		ML.Translate(waist_x, waist_y)
+		out["l_skirt"] = ML
+
+	var/lean_sin = sin(lean)
+	var/lean_cos = cos(lean)
+	var/neck_dy = J.neck_y - J.waist_y
+	var/neck_x = neck_dy * lean_sin + waist_x
+	var/neck_y = neck_dy * lean_cos + waist_y
+	var/head_ang = lean + P["head"]
+	if (has_spin)
+		var/crown_dy = J.crown_y - J.neck_y
+		ends += list(list(neck_x + crown_dy * sin(head_ang), neck_y + crown_dy * cos(head_ang)))
+	out["head"] = limb_joint_matrix(mid, J.neck_y, list(neck_x, neck_y - P["nod"]), head_ang)
+
 	var/list/fists = list()
-	for (var/s in list("r", "l"))
+	var/sh_hand = J.shoulder_y - J.hand_y
+	var/sh_dy = J.shoulder_y - J.waist_y
+	var/el_sh = J.elbow_y - J.shoulder_y
+	var/hand_el = J.hand_y - J.elbow_y
+	var/fist_el = J.fist_y - J.elbow_y
+	var/static/list/arm_sides = null
+	if (!arm_sides)
+		arm_sides = list("r", "l")
+	for (var/s in arm_sides)
+		var/sgn = s == "r" ? sign_r : sign_l
 		var/shoulder_x = side ? -J.shoulder_back * mirror : mid + (s == "r" ? -J.shoulder_out : J.shoulder_out) * mirror
 		var/elbow_x = J.hand_x(s, facing)
-		var/length = 1 - P["[s]_ashort"] / (J.shoulder_y - J.hand_y)
-		var/upper = lean + sign[s] * P["[s]_arm"]
-		var/fore = upper + sign[s] * P["[s]_elbow"]
-		var/list/shoulder = limb_turned(shoulder_x - mid, J.shoulder_y - J.waist_y, lean)
-		shoulder[1] += waist[1]
-		shoulder[2] += waist[2]
-		out["[s]_upper"] = limb_joint_matrix(shoulder_x, J.shoulder_y, shoulder, upper, 1, length)
-		var/list/elbow = limb_turned(elbow_x - shoulder_x, (J.elbow_y - J.shoulder_y) * length, upper)
-		elbow[1] += shoulder[1]
-		elbow[2] += shoulder[2]
-		out["[s]_fore"] = limb_joint_matrix(elbow_x, J.elbow_y, elbow, fore, 1, length)
-		var/list/hand = limb_turned(0, (J.hand_y - J.elbow_y) * length, fore)
-		hand[1] += elbow[1]
-		hand[2] += elbow[2]
-		var/list/fist = limb_turned(0, (J.fist_y - J.elbow_y) * length, fore)
-		fist[1] += elbow[1]
-		fist[2] += elbow[2]
-		fists[s] = fist
-		ends += list(shoulder, hand)
+		var/length = 1 - P["[s]_ashort"] / sh_hand
+		var/upper = lean + sgn * P["[s]_arm"]
+		var/fore = upper + sgn * P["[s]_elbow"]
+		var/sh_dx = shoulder_x - mid
+		var/sx = sh_dx * lean_cos + sh_dy * lean_sin + waist_x
+		var/sy = sh_dy * lean_cos - sh_dx * lean_sin + waist_y
+		out["[s]_upper"] = limb_joint_matrix(shoulder_x, J.shoulder_y, list(sx, sy), upper, 1, length)
+		var/el_dx = elbow_x - shoulder_x
+		var/el_dy = el_sh * length
+		var/us = sin(upper)
+		var/uc = cos(upper)
+		var/ex = el_dx * uc + el_dy * us + sx
+		var/ey = el_dy * uc - el_dx * us + sy
+		out["[s]_fore"] = limb_joint_matrix(elbow_x, J.elbow_y, list(ex, ey), fore, 1, length)
+		var/fs = sin(fore)
+		var/fc = cos(fore)
+		var/fist_dy = fist_el * length
+		var/fx = fist_dy * fs + ex
+		var/fy = fist_dy * fc + ey
+		fists[s] = list(fx, fy)
+		if (has_spin)
+			var/hand_dy = hand_el * length
+			ends += list(list(sx, sy), list(hand_dy * fs + ex, hand_dy * fc + ey))
 		if (grip < 0)
 			out["[s]_held"] = out["torso"]
 			continue
-		var/list/hold = holds[s] || list(elbow_x, J.fist_y)
+		var/list/hold = holds?[s]
+		if (!hold)
+			continue
 		// At rest it hangs where the standing picture has it, and is in the hand once the arm has moved a little.
 		var/apart = max(0, 1 - (abs(P["[s]_arm"]) + abs(P["[s]_elbow"])) / 40)
 		var/matrix/held
 		if (s in strapped)
 			// It stays upright, its middle on the forearm, wherever the arm goes.
-			var/list/strap = limb_turned((hold[1] - elbow_x) * apart, (J.fist_y - J.elbow_y) * (1 - apart) + (hold[2] - J.elbow_y) * apart, fore)
-			held = limb_joint_matrix(hold[1], hold[2], list(elbow[1] + strap[1], elbow[2] + strap[2]), 0)
+			var/st_dx = (hold[1] - elbow_x) * apart
+			var/st_dy = fist_el * (1 - apart) + (hold[2] - J.elbow_y) * apart
+			held = limb_joint_matrix(hold[1], hold[2], list(ex + st_dx * fc + st_dy * fs, ey + st_dy * fc - st_dx * fs), 0)
 		else
-			var/turn = held_turn(s, P, fore, sign[s])
-			var/list/at = list(fist[1] + (hold[1] - elbow_x) * apart, fist[2] + (hold[2] - J.fist_y) * apart)
-			held = P["[s]_aim"] ? held_pointed(s, hold, at, turn, P["[s]_aim"], P["[s]_angle"], sign[s]) : limb_joint_matrix(hold[1], hold[2], at, turn)
+			var/turn = held_turn(s, P, fore, sgn)
+			var/list/at = list(fx + (hold[1] - elbow_x) * apart, fy + (hold[2] - J.fist_y) * apart)
+			held = P["[s]_aim"] ? held_pointed(s, hold, at, turn, P["[s]_aim"], P["[s]_angle"], sgn) : limb_joint_matrix(hold[1], hold[2], at, turn)
 		out["[s]_held"] = held_over(s) ? matrix(-1, 0, 0, 0, 1, 0) * held : held
 	more_joints(out, fists)
 	// The whole body: turned about the waist, then set down so that whatever is lowest touches the ground.
-	var/spin = P["spin"]
+	var/squash = P["squash"]
+	var/hop = P["hop"]
+	if (!has_spin && !squash && !hop)
+		out["body"] = matrix()
+		return out
 	var/ground = J.foot_y
-	if (spin % 360)
+	if (has_spin)
+		var/sp_s = sin(spin)
+		var/sp_c = cos(spin)
 		ground = 1000
-		for (var/list/end in ends)
-			var/list/at = limb_turned(end[1] - waist[1], end[2] - waist[2], spin)
-			ground = min(ground, at[2] + waist[2])
+		for (var/list/end as anything in ends)
+			var/ed_y = (end[2] - waist_y) * sp_c - (end[1] - waist_x) * sp_s + waist_y
+			if (ed_y < ground)
+				ground = ed_y
 	ground += (J.foot_y - ground) * P["float"]
 	var/matrix/whole = matrix()
-	whole.Translate(-waist[1], -waist[2])
-	whole.Turn(spin)
-	whole.Translate(waist[1], waist[2] - ground)
-	whole.Scale(1 + P["squash"] * 0.6, 1 - P["squash"])
-	whole.Translate(0, J.foot_y + P["hop"])
+	whole.Translate(-waist_x, -waist_y)
+	if (has_spin)
+		whole.Turn(spin)
+	whole.Translate(waist_x, waist_y - ground)
+	if (squash)
+		whole.Scale(1 + squash * 0.6, 1 - squash)
+	whole.Translate(0, J.foot_y + hop)
 	out["body"] = whole
 	return out
 
@@ -748,8 +1081,27 @@ var/global/list/limb_moves_kept = null
 	if (unseen)
 		if (mode == LIMBS_ROUTINE)
 			pose = target // the routine keeps its time
+			pose_key = null
 			return
 		catch_up()
+	var/was_loop = loop_running
+	if (!hung)
+		if (!only)
+			loop_running = FALSE
+			moving_until = world.time + time
+		else
+			moving_until = max(moving_until, world.time + time)
+		var/list/from_u = pose
+		if (abs(from_u["spin"]) >= 360)
+			from_u = pose.Copy()
+			from_u["spin"] %= 360
+		if (has_active_betweens())
+			tell("strike", list(from_u, target, time, kind, only))
+		move_now = list(from_u, target, time, kind, world.time)
+		if (pose != target)
+			pose = target
+			pose_key = null
+		return
 	// Before this move's animates, so the pieces start it with their new pictures:
 	// a whole-body move restarts every piece; half of one only when the rest stands still.
 	if (!only || (!loop_running && world.time >= moving_until))
@@ -760,42 +1112,123 @@ var/global/list/limb_moves_kept = null
 	else
 		moving_until = max(moving_until, world.time + time)
 	var/list/from = pose
+	var/spun = abs(from["spin"]) >= 360
 	// A finished flip starts the next move from upright instead of unwinding.
-	if (abs(from["spin"]) >= 360)
+	if (spun)
 		from = pose.Copy()
 		from["spin"] %= 360
-	tell("strike", list(from, target, time, kind, only))
+	if (has_active_betweens())
+		tell("strike", list(from, target, time, kind, only))
 	move_now = list(from, target, time, kind, world.time)
-	if (!hung)
-		pose = target // nobody sees the pieces: hang() puts them right
+	// Hold step: every piece is already at target.
+	if (!only && !was_loop && !spun && from == target && struck.len)
+		if (!from["hop"] && shadow_shown)
+			sync_shadow(FALSE)
 		return
-	var/key = move_key(from, target, kind)
+	var/from_key = (!spun && from == pose && !isnull(pose_key)) ? pose_key : limb_pose_key(from)
+	var/target_key = from == target ? from_key : limb_pose_key(target)
+	var/holder = pose_holder_key(from, target)
 	var/list/tracks
-	if (key)
+	if (holder)
+		var/key = "[holder][from_key]>[target_key] [kind]"
 		var/list/kept = limb_kept_moves()
 		tracks = kept[key] || (kept[key] = work_out_move(from, target, kind))
 	else
 		tracks = work_out_move(from, target, kind)
-	for (var/part in pieces)
-		var/obj/effect/limb_piece/P = pieces[part]
-		if ((part == "r_held" && !holds["r"]) || (part == "l_held" && !holds["l"]))
-			struck[part] = 0 // an empty hand: note_holds() places what it takes up
+	var/watching = !by && core_hooks().limb_tracks_watched()
+	var/only_upper = only == "upper"
+	var/merged_head = cut_up && outfit?.headgear
+	for (var/part in active_pieces)
+		var/obj/effect/limb_piece/P = active_pieces[part]
+		if (only && limb_upper(P.joint) != only_upper)
 			continue
-		if (!hem && (part == "r_skirt" || part == "l_skirt"))
-			struck[part] = 0
+		var/list/track = tracks[P.joint]
+		if (!track)
 			continue
-		if (!only || limb_upper(P.joint) == (only == "upper"))
-			play_track(P, part, tracks[P.joint], time, kind)
-	if (only == "upper")
+		var/tlen = track.len
+		var/list/last_stretch = track[tlen]
+		var/matrix/goal = last_stretch[1]
+		var/matrix/now = struck[part]
+		if (tlen == 1 && now && (now == goal || (now.a == goal.a && now.b == goal.b && now.c == goal.c && now.d == goal.d && now.e == goal.e && now.f == goal.f)))
+			continue
+		if (tlen == 1)
+			switch (kind)
+				if ("line")
+					animate(P, transform = goal, time = time)
+				if ("in")
+					animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_IN)
+				if ("out")
+					animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_OUT)
+				else
+					animate(P, transform = goal, time = time, easing = SINE_EASING)
+		else
+			var/list/stretch = track[1]
+			animate(P, transform = stretch[1], time = time * stretch[2])
+			for (var/i = 2 to tlen)
+				stretch = track[i]
+				animate(transform = stretch[1], time = time * stretch[2])
+		struck[part] = goal
+		if (watching)
+			on_track_played(part, track, time, kind)
+			if (part == "torso" && cut_up)
+				on_track_played("fill", track, time, kind)
+			else if (part == "head" && merged_head)
+				on_track_played("gear", track, time, kind)
+	if (!holds["r"])
+		struck["r_held"] = 0
+	if (!holds["l"])
+		struck["l_held"] = 0
+	if (!hem)
+		struck["r_skirt"] = 0
+		struck["l_skirt"] = 0
+	if (only_upper)
 		pose = target
+		pose_key = target_key
 		return
-	play_track(body, "body", tracks["body"], time, kind)
-	if (from["hop"] || target["hop"])
-		animate(shadow, alpha = target["hop"] > 3 ? 90 : 0, transform = matrix() * max(0.5, 1 - target["hop"] * 0.012), time = time)
+	var/list/btrack = tracks["body"]
+	if (btrack)
+		var/btlen = btrack.len
+		var/list/blast = btrack[btlen]
+		var/matrix/bgoal = blast[1]
+		var/matrix/bnow = struck["body"]
+		if (!(btlen == 1 && bnow && (bnow == bgoal || (bnow.a == bgoal.a && bnow.b == bgoal.b && bnow.c == bgoal.c && bnow.d == bgoal.d && bnow.e == bgoal.e && bnow.f == bgoal.f))))
+			if (btlen == 1)
+				switch (kind)
+					if ("line")
+						animate(body, transform = bgoal, time = time)
+					if ("in")
+						animate(body, transform = bgoal, time = time, easing = QUAD_EASING | EASE_IN)
+					if ("out")
+						animate(body, transform = bgoal, time = time, easing = QUAD_EASING | EASE_OUT)
+					else
+						animate(body, transform = bgoal, time = time, easing = SINE_EASING)
+			else
+				var/list/bstretch = btrack[1]
+				animate(body, transform = bstretch[1], time = time * bstretch[2])
+				for (var/i = 2 to btlen)
+					bstretch = btrack[i]
+					animate(transform = bstretch[1], time = time * bstretch[2])
+			struck["body"] = bgoal
+			if (watching)
+				on_track_played("body", btrack, time, kind)
+	var/from_hop = from["hop"]
+	var/target_hop = target["hop"]
+	if (target_hop > 3)
+		sync_shadow(TRUE)
+		animate(shadow, alpha = 90, transform = matrix() * max(0.5, 1 - target_hop * 0.012), time = time)
+	else if (from_hop || target_hop)
+		if (shadow_shown)
+			animate(shadow, alpha = 0, transform = matrix() * max(0.5, 1 - target_hop * 0.012), time = time)
+	else if (shadow_shown)
+		sync_shadow(FALSE)
 	if (from["x"] != target["x"] || from["y"] != target["y"])
 		animate(src, pixel_w = target["x"], pixel_z = target["y"], time = time)
-	layer = base_layer + pose_depth(target) * 0.0001
+	if (!direct_vis)
+		var/want_layer = base_layer + pose_depth(target) * 0.0001
+		if (layer != want_layer)
+			layer = want_layer
 	pose = target
+	pose_key = target_key
 
 /// Returns a text that is the same for two moves that look the same, or null when this one can't be shared.
 /obj/effect/limb_rig/proc/move_key(list/from, list/target, kind)
@@ -819,9 +1252,18 @@ var/global/list/limb_moves_kept = null
 	animate(src)
 	pixel_w = pose["x"]
 	pixel_z = pose["y"]
-	animate(shadow)
-	shadow.alpha = pose["hop"] > 3 ? 90 : 0
-	layer = base_layer + pose_depth(pose) * 0.0001
+	if (pose["hop"] > 3)
+		sync_shadow(TRUE)
+		animate(shadow)
+		shadow.alpha = 90
+	else if (shadow_shown)
+		animate(shadow)
+		shadow.alpha = 0
+		sync_shadow(FALSE)
+	if (!direct_vis)
+		var/want_layer = base_layer + pose_depth(pose) * 0.0001
+		if (layer != want_layer)
+			layer = want_layer
 
 /// Works out joint name = list of list(transform, share of the time) for a move from one pose to another.
 /obj/effect/limb_rig/proc/work_out_move(list/from, list/target, kind)
@@ -829,17 +1271,31 @@ var/global/list/limb_moves_kept = null
 
 /// Returns how many steps a move is worked out in.
 /proc/limb_move_steps(list/from, list/target, kind)
-	var/widest = abs(target["spin"] - from["spin"])
-	for (var/s in list("r", "l"))
-		widest = max(widest, abs(target["[s]_arm"] - from["[s]_arm"]), abs(target["[s]_arm"] + target["[s]_elbow"] - from["[s]_arm"] - from["[s]_elbow"]))
-		widest = max(widest, abs(target["[s]_leg"] - from["[s]_leg"]), abs(target["[s]_leg"] + target["[s]_knee"] - from["[s]_leg"] - from["[s]_knee"]))
+	var/widest = max(
+		abs(target["spin"] - from["spin"]),
+		abs(target["r_arm"] - from["r_arm"]),
+		abs(target["r_arm"] + target["r_elbow"] - from["r_arm"] - from["r_elbow"]),
+		abs(target["l_arm"] - from["l_arm"]),
+		abs(target["l_arm"] + target["l_elbow"] - from["l_arm"] - from["l_elbow"]),
+		abs(target["r_leg"] - from["r_leg"]),
+		abs(target["r_leg"] + target["r_knee"] - from["r_leg"] - from["r_knee"]),
+		abs(target["l_leg"] - from["l_leg"]),
+		abs(target["l_leg"] + target["l_knee"] - from["l_leg"] - from["l_knee"]))
 	return max(kind == "line" ? 1 : 4, round(widest / LIMB_TWEEN_DEGREES) + 1)
 
 /// Returns the pose so far along a move, 0 to 1.
 /proc/limb_pose_between(list/from, list/target, t)
 	. = list()
-	for (var/k in limb_pose_numbers())
-		.[k] = from[k] + (target[k] - from[k]) * t
+	for (var/k in from)
+		var/a = from[k]
+		var/b = target[k]
+		if (a || b)
+			.[k] = a + (b - a) * t
+	for (var/k in target)
+		if (!(k in from))
+			var/b = target[k]
+			if (b)
+				.[k] = b * t
 
 /// Returns joint name = transform after each step of a move.
 /obj/effect/limb_rig/proc/move_stages(list/from, list/target, kind, steps)
@@ -854,8 +1310,10 @@ var/global/list/limb_moves_kept = null
 	var/list/tracks = list()
 	var/list/last = stages[steps]
 	for (var/joint in last)
+		if (joint == "fill")
+			continue
 		var/list/track = list()
-		if (limb_goes_straight(first[joint], stages, joint, kind))
+		if (limb_goes_straight(first[joint], stages, joint, kind, 1, steps))
 			track += list(list(last[joint], 1))
 		else
 			// As few straight stretches as follow the curve.
@@ -863,40 +1321,79 @@ var/global/list/limb_moves_kept = null
 			var/done = 0
 			while (done < steps)
 				var/upto = steps
-				while (upto > done + 1 && !limb_goes_straight(at, stages.Copy(done + 1, upto + 1), joint, "line"))
+				while (upto > done + 1 && !limb_goes_straight(at, stages, joint, "line", done + 1, upto))
 					upto--
 				var/list/stage = stages[upto]
 				at = stage[joint]
 				track += list(list(at, (upto - done) / steps))
 				done = upto
 		tracks[joint] = track
+	if (tracks["torso"])
+		tracks["fill"] = tracks["torso"]
 	return tracks
 
-/// Returns TRUE when a piece's path is so nearly straight, or its turn so small, that one eased movement shows it.
-/proc/limb_goes_straight(matrix/first, list/stages, joint, kind)
-	var/list/end = stages[stages.len]
+/// Returns TRUE when a piece's path across stages[from_idx..to_idx] is so nearly straight, or its turn so small, that one eased movement shows it.
+/proc/limb_goes_straight(matrix/first, list/stages, joint, kind, from_idx = 1, to_idx = 0)
+	if (!to_idx)
+		to_idx = stages.len
+	var/list/end = stages[to_idx]
 	var/matrix/last = end[joint]
 	if (!first || !last)
 		return FALSE
-	for (var/i = 1 to stages.len - 1)
-		var/list/stage = stages[i]
+	var/span = to_idx - from_idx + 1
+	if (span <= 1)
+		return TRUE
+	var/fa = first.a
+	var/fb = first.b
+	var/fc = first.c
+	var/fd = first.d
+	var/fe = first.e
+	var/ff = first.f
+	var/da = last.a - fa
+	var/db = last.b - fb
+	var/dc = last.c - fc
+	var/dd = last.d - fd
+	var/de = last.e - fe
+	var/df = last.f - ff
+	var/linear = kind == "line"
+	for (var/i = 1 to span - 1)
+		var/list/stage = stages[from_idx + i - 1]
 		var/matrix/M = stage[joint]
-		var/t = limb_ease(i / stages.len, kind)
+		var/t = linear ? (i / span) : limb_ease(i / span, kind)
 		// The parts of a piece reach 16 pixels from its middle.
-		if (abs(first.c + (last.c - first.c) * t - M.c) + 16 * (abs(first.a + (last.a - first.a) * t - M.a) + abs(first.b + (last.b - first.b) * t - M.b)) > LIMB_STRAY)
+		if (abs(fc + dc * t - M.c) + 16 * (abs(fa + da * t - M.a) + abs(fb + db * t - M.b)) > LIMB_STRAY)
 			return FALSE
-		if (abs(first.f + (last.f - first.f) * t - M.f) + 16 * (abs(first.d + (last.d - first.d) * t - M.d) + abs(first.e + (last.e - first.e) * t - M.e)) > LIMB_STRAY)
+		if (abs(ff + df * t - M.f) + 16 * (abs(fd + dd * t - M.d) + abs(fe + de * t - M.e)) > LIMB_STRAY)
 			return FALSE
 	return TRUE
 
 /// Moves one piece through its transforms, unless it is where it should be already.
 /obj/effect/limb_rig/proc/play_track(atom/movable/P, part, list/track, time, kind)
-	var/list/stretch = track[track.len]
+	var/tlen = track.len
+	var/list/stretch = track[tlen]
 	var/matrix/goal = stretch[1]
-	if (track.len == 1 && limb_same_matrix(struck[part], goal))
+	var/matrix/now = struck[part]
+	if (tlen == 1 && now && (now == goal || (now.a == goal.a && now.b == goal.b && now.c == goal.c && now.d == goal.d && now.e == goal.e && now.f == goal.f)))
 		return
-	limb_play(P, track, time, kind)
+	if (tlen == 1)
+		switch (kind)
+			if ("line")
+				animate(P, transform = goal, time = time)
+			if ("in")
+				animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_IN)
+			if ("out")
+				animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_OUT)
+			else
+				animate(P, transform = goal, time = time, easing = SINE_EASING)
+	else
+		var/list/first_stretch = track[1]
+		animate(P, transform = first_stretch[1], time = time * first_stretch[2])
+		for (var/i = 2 to tlen)
+			first_stretch = track[i]
+			animate(transform = first_stretch[1], time = time * first_stretch[2])
 	struck[part] = goal
+	if (!by && core_hooks().limb_tracks_watched())
+		on_track_played(part, track, time, kind)
 
 /// Returns TRUE when two transforms are the same. The first may be missing.
 /proc/limb_same_matrix(matrix/now, matrix/goal)
@@ -926,20 +1423,48 @@ var/global/list/limb_moves_kept = null
 	animate(P)
 	P.transform = at
 	struck[part] = at
+	if (!by && core_hooks().limb_tracks_watched())
+		on_piece_placed(part, at)
 
 /// Puts every piece at the last pose at once, after a turn.
 /obj/effect/limb_rig/proc/settle()
 	if (hung)
 		var/list/at = pose_matrices(pose)
-		for (var/part in pieces)
-			var/obj/effect/limb_piece/P = pieces[part]
-			place_piece(P, part, at[P.joint])
-		place_piece(body, "body", at["body"])
+		var/watching = !by && core_hooks().limb_tracks_watched()
+		var/merged_head = cut_up && outfit?.headgear
+		for (var/part in active_pieces)
+			var/obj/effect/limb_piece/P = active_pieces[part]
+			var/matrix/M = at[P.joint]
+			if (!M)
+				continue
+			animate(P)
+			P.transform = M
+			struck[part] = M
+			if (watching)
+				on_piece_placed(part, M)
+				if (part == "torso" && cut_up)
+					on_piece_placed("fill", M)
+				else if (part == "head" && merged_head)
+					on_piece_placed("gear", M)
+		if (!holds["r"])
+			struck["r_held"] = 0
+		if (!holds["l"])
+			struck["l_held"] = 0
+		if (!hem)
+			struck["r_skirt"] = 0
+			struck["l_skirt"] = 0
+		var/matrix/B = at["body"]
+		animate(body)
+		body.transform = B
+		struck["body"] = B
+		if (watching)
+			on_piece_placed("body", B)
 	moving_until = 0
 	loop_running = FALSE
 	move_now = null
 	show_due_cuts()
-	tell("settle")
+	if (has_active_betweens())
+		tell("settle")
 
 // ---- What the limbs do ----
 
@@ -951,6 +1476,7 @@ var/global/list/limb_moves_kept = null
 	mode = new_mode
 	grip = hold
 	wrist = new_wrist
+	holder_key_prefix = null
 	held_again()
 
 /// Brings the limbs to rest and drops the rig a little later, unless something moves them first.
@@ -1067,9 +1593,13 @@ var/global/list/limb_moves_kept = null
 				if (run == me)
 					rest()
 				return
+			var/seen_now = watched()
 			for (var/obj/effect/limb_rig/R in rigs())
 				var/list/seen = R.steps[i]
-				R.note_seen()
+				if (!seen_now)
+					R.unseen = TRUE
+				else if (R.unseen)
+					R.catch_up()
 				if (R.unseen)
 					R.face_due = seen[3] || R.face_due
 				else if (seen[3] && seen[3] != R.facing)
