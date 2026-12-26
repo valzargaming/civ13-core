@@ -1919,6 +1919,8 @@ var/global/list/free_view_avg_colours = null
 
 /// Removes this view's picture(s) of A immediately.
 /datum/free_view/proc/hide_thing(atom/A)
+	if (ismob(A))
+		person_out(A)
 	var/list/note = settled[A.loc]
 	if (note)
 		note -= A
@@ -1940,6 +1942,8 @@ var/global/list/free_view_avg_colours = null
 /datum/free_view/proc/show_thing(atom/A)
 	if (!owner || !owner.mob || QDELETED(A) || shown[A])
 		return
+	if (ismob(A))
+		person_back(A)
 	var/list/angles = leg_angles()
 	var/off = off_quarter(bearing_now())
 	var/way = way_drawn(A, off || angles.len > 1 || owner.view_squash != 1)

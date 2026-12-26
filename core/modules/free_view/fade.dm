@@ -140,10 +140,14 @@
 		if (!(blanks && blanks[M]))
 			if (fades_out(I))
 				fade_to(I, 255)
+			else
+				person_back(M)
 		else if (!fades_out(I) && moves_with_storey(M, M.loc, -1))
 			fade_to(I, 0, TRUE)
 			if (I.vis_contents.len)
 				aim_person(M, I)
+		else
+			person_out(M)
 
 /// Diffs raised pieces on a tile when its cut level changes, fading storeys that enter or leave.
 /datum/free_view/proc/swap_pieces(list/had, list/pieces, list/same, was, cut, list/gone)

@@ -424,8 +424,12 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 /datum/free_view/proc/fv_is_door_atom(atom/A)
 	return FALSE
 
+/// Returns TRUE while door atom A should be drawn shut in its wall (defaults to A.density).
+/datum/free_view/proc/fv_door_looks_shut(atom/A)
+	return A.density
+
 /datum/free_view/proc/fv_is_open_door(atom/A)
-	return fv_is_door_atom(A) && !A.density
+	return fv_is_door_atom(A) && !fv_door_looks_shut(A)
 
 /datum/free_view/proc/fv_is_window_frame(atom/A)
 	return FALSE
@@ -1640,14 +1644,38 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			scanned[N] = 1
 	raised_from = null
 
-/// Notifies every tilted viewer that door A opened or shut so side-viewed doors update immediately.
+/// Notifies every tilted viewer that door A opened or shut so it and its wall redraw immediately.
 /proc/free_views_door_moved(atom/A)
-	var/turf/T = map_turn_atom_turf(A)
-	if (!T)
-		return
 	for (var/client/C in core_hooks().free_view_clients())
 		if (C.view_squash != 1 && C.free_view)
-			C.free_view.door_moved(T)
+			C.free_view.door_show(A)
+
+/// Redraws door A and the walls around it immediately in the tick it opens or closes.
+/datum/free_view/proc/door_show(atom/A)
+	var/turf/T = map_turn_atom_turf(A)
+	if (!T || !scanned[T])
+		return
+	door_moved(T)
+	if (!owner || !centre || T.z != centre.z || !solids[A] || raised_for != order_key())
+		return
+	var/list/angles = leg_angles()
+	var/each = leg_each(angles)
+	var/list/fresh = list()
+	var/list/gone = list()
+	// The door first: its blank must be older than the wall that takes its place (door_wall_anew()).
+	solid_look(A, TILT_SHAPE_DOOR, sides_seen(), solids, angles, each, raised_sets_for(angles), fresh, gone, FALSE)
+	owner.images -= gone
+	owner.images += fresh
+	var/list/hidden = fv_los_hidden()
+	var/list/round_it = list()
+	for (var/turf/N in list(T, get_step(T, NORTH), get_step(T, SOUTH), get_step(T, EAST), get_step(T, WEST)))
+		if (!N)
+			continue
+		var/list/had = raised[N]
+		if (had && had[TILT_REC_KEY] != TILT_UNSEEN && (!hidden || fv_tile_sight(N, hidden) != TILT_UNSEEN))
+			round_it += N
+	if (round_it.len)
+		look_raised(round_it, reach, angles, each)
 
 /// Invalidates the wall around newly-shut door A so the wall is redrawn after A's blank override.
 /datum/free_view/proc/door_wall_anew(atom/A, list/gone)
@@ -2279,7 +2307,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			shows.color = opening.color
 	else
 		shows.icon = opening.icon
-		shows.icon_state = opening.density ? fv_door_closed_state(opening) : opening.icon_state
+		shows.icon_state = fv_door_looks_shut(opening) ? fv_door_closed_state(opening) : opening.icon_state
 		shows.color = opening.color
 	shows.plane = FLOAT_PLANE
 	shows.layer = FLOAT_LAYER

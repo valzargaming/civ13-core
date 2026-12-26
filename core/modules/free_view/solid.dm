@@ -491,7 +491,7 @@ var/global/list/tilt_seat_cache = null // lazy: chair/stool slices
 /datum/free_view/proc/door_in_wall(atom/A)
 	var/turf/T = map_turn_atom_turf(A)
 	var/s = max(0, fv_storey_of(A))
-	if (!A.density || !fv_has_reader() || tilt_cut(T) <= s)
+	if (!fv_door_looks_shut(A) || !fv_has_reader() || tilt_cut(T) <= s)
 		return FALSE
 	for (var/way in free_view_cardinals())
 		var/list/parts = site_parts(get_step(T, way))
@@ -663,7 +663,7 @@ var/global/list/tilt_seat_cache = null // lazy: chair/stool slices
 	else
 		key += ",0"
 	if (shape == TILT_SHAPE_DOOR)
-		key += ",[A.density],[door_in_wall(A)],[door_way(A)],[fv_has_reader() ? fv_storey_of(A) > round(tilt_cut(map_turn_atom_turf(A))) : 0]"
+		key += ",[A.density],[fv_door_looks_shut(A)],[door_in_wall(A)],[door_way(A)],[fv_has_reader() ? fv_storey_of(A) > round(tilt_cut(map_turn_atom_turf(A))) : 0]"
 	var/extra_k = fv_solid_extra_key(A, shape)
 	if (extra_k)
 		key += extra_k
