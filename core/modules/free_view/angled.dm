@@ -13,9 +13,10 @@
 #define PERSON_QUICK 2
 #define PERSON_BUSY 70 // max tick_usage percent before deferring crowd aiming
 #define PERSON_LEAST 8 // minimum mobs aimed per tick regardless of tick_usage
+#define PERSON_OUT "out" // in person_sources: viewer cannot see this mob and its picture is empty
 
 /datum/free_view
-	var/list/person_sources = null // mob = render_target string or direct_vis view atom
+	var/list/person_sources = null // mob = render_target string, direct_vis view atom, or PERSON_OUT
 	var/person_way = null // last aimed "[person_bearing()] [quarter]"
 	var/person_turning = FALSE // TRUE when the view was turning at the last aim pass
 	var/person_run = 0 // generation counter for async crowd passes
@@ -82,7 +83,7 @@
 /datum/free_view/proc/aim_people()
 	set waitfor = FALSE
 	var/turning = (turn_time > 0 && world.time < turn_start + turn_time) || !!leg_timer || abs(map_turn_fold(goal - bearing_now())) > 0.5
-	var/way = "[person_bearing()] [quarter]"
+	var/way = "[person_bearing()] [quarter] [owner && owner.mob ? owner.mob.see_invisible : 0]"
 	if (way == person_way && (person_busy || looks % 3))
 		return
 	person_way = way
@@ -119,8 +120,40 @@
 					fv_sync_mob_rigs(L)
 	person_busy = FALSE
 
+/// Returns TRUE when mob L is hidden from this viewer (invisible, behind LOS wall, or blanked by loft/storey).
+/datum/free_view/proc/person_hidden(mob/L)
+	var/mob/M = owner ? owner.mob : null
+	if (!M || L == M)
+		return FALSE
+	if (L.invisibility > M.see_invisible)
+		return TRUE
+	var/list/los = fv_los_hidden()
+	if (los && los[L])
+		return TRUE
+	var/list/loft = fv_loft_blanked()
+	return !!(loft && loft[L])
+
+/// Empties the picture of mob L while out of this viewer's sight so direct_vis limbs do not float in air.
+/datum/free_view/proc/person_out(mob/L)
+	var/image/I = creatures ? creatures[L] : null
+	if (!I || fades[I] || person_sources[L] == PERSON_OUT)
+		return
+	person_sources[L] = PERSON_OUT
+	I.overlays = null
+	I.vis_contents = null
+	if (owner)
+		fv_person_left_between(L, owner.ckey)
+
+/// Restores mob L's picture once it returns into this viewer's sight.
+/datum/free_view/proc/person_back(mob/L)
+	if (creatures && creatures[L] && person_sources[L] == PERSON_OUT)
+		aim_person(L, creatures[L])
+
 /// Points image I of mob L at L's current bearing view (direct_vis when safe, else render_source).
 /datum/free_view/proc/aim_person(mob/L, image/I, list/active_clients = null, top_d = null)
+	if (!fades[I] && person_hidden(L))
+		person_out(L)
+		return
 	var/bearing = person_bearing()
 	var/datum/core_hooks/H = core_hooks()
 	if (!active_clients)
@@ -205,3 +238,4 @@
 #undef PERSON_QUICK
 #undef PERSON_BUSY
 #undef PERSON_LEAST
+#undef PERSON_OUT
