@@ -2999,6 +2999,17 @@ var/global/smoke_failed = FALSE
 	smoke_check(tbl.unsent_icons().len == 0 && tbl.unsent_appearances().len == 0 && tbl.needs_reset(), "discord_appearance_table mark_sent clears delta cursors and needs_reset detects cap overflow")
 	tbl.reset()
 	smoke_check(!tbl.needs_reset() && !tbl.app_rows.len && !tbl.icon_rows.len, "discord_appearance_table reset clears all rows")
+	var/smoke_icon_path = replacetext("['tests/smoke/smoke_tile.dmi']", "\\", "/")
+	var/smoke_prefix = copytext(smoke_icon_path, 1, min(length(smoke_icon_path), 6) + 1)
+	tbl.standard_icon_prefix = list("icons/", smoke_prefix)
+	var/pref_id = tbl.icon_index('tests/smoke/smoke_tile.dmi')
+	smoke_check(pref_id == 1 && tbl.icon_rows[1]["source"] == smoke_icon_path, "discord_appearance_table accepts list standard_icon_prefix (got path=[smoke_icon_path] source=[tbl.icon_rows[1]["source"]])")
+	tbl.reset()
+	tbl.standard_icon_prefix = list("icons/", "other/")
+	var/non_pref_id = tbl.icon_index('tests/smoke/smoke_tile.dmi')
+	smoke_check(non_pref_id == 1 && isnull(tbl.icon_rows[1]["source"]), "discord_appearance_table rejects paths outside list standard_icon_prefix")
+	tbl.standard_icon_prefix = null
+	tbl.reset()
 
 	var/datum/discord_activity/smoke/act = new
 	var/mob/smoke_traveller/act_mob = new(locate(1, 3, 1))
