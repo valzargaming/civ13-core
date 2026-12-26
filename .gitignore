@@ -5,3 +5,4 @@
 compile.log
 byond.zip
 __pycache__/
+tools/native_ops/bin/
