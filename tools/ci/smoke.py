@@ -80,12 +80,16 @@ def compiled_clean(text, code):
     return code == 0 and re.search(r'\b0 errors?, 0 warnings?', text) is not None
 
 
-def run_build_and_boot(work, compiler, daemon, dme_name, dmb_name, result_name, log_name, label):
+def run_compile(work, compiler, dme_name, label):
     build = subprocess.run([str(compiler), '-max_errors', '0', dme_name], cwd=work,
                            capture_output=True, text=True, timeout=300)
     print(build.stdout + build.stderr, flush=True)
     if not compiled_clean(build.stdout + build.stderr, build.returncode):
         raise SystemExit(f'{label} build failed')
+
+
+def run_build_and_boot(work, compiler, daemon, dme_name, dmb_name, result_name, log_name, label):
+    run_compile(work, compiler, dme_name, label)
     command = [str(daemon), dmb_name, '-trusted', '-log', log_name]
     if os.name == 'nt':
         command += ['-invisible', '-close']
@@ -121,6 +125,8 @@ def main():
 
         compiler = args.byond_bin / ('dm.exe' if os.name == 'nt' else 'DreamMaker')
         daemon = args.byond_bin / ('dd.exe' if os.name == 'nt' else 'DreamDaemon')
+        run_compile(work, compiler, 'core_base.dme', 'core_base.dme')
+        run_compile(work, compiler, 'core_timers.dme', 'core_timers.dme')
         run_build_and_boot(work, compiler, daemon, 'smoke.dme', 'smoke.dmb', 'smoke_result.txt', 'runtime.log', 'Smoke test')
         run_build_and_boot(
             work, compiler, daemon, 'smoke_storey.dme', 'smoke_storey.dmb',

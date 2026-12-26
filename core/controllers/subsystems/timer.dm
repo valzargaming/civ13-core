@@ -22,6 +22,10 @@
 	var/hash = null
 	// The timer subsystem's round when it was queued: it never fires in the round that queued it.
 	var/queued_round = 0
+	// 1-based position inside the binary min-heap (0 when not in heap, e.g. deferred).
+	var/heap_index = 0
+	// Monotonic sequence number for deterministic FIFO tie-breaking on equal fire_time.
+	var/seq = 0
 
 /datum/subsystem/timer
 	name = "Timers"
@@ -30,16 +34,20 @@
 	flags = SS_NO_INIT
 	// Everything waits on timers, so nothing stops them.
 	failure_limit = 0
-	// Waiting timers, soonest first.
+	// Waiting timers, binary min-heap (soonest first, FIFO on equal fire_time).
 	var/list/queue = null
+	// Timers queued while fire() is active; flushed into the heap on yield or completion.
+	var/list/deferred_queue = null
 	// id -> timer.
 	var/list/by_id = null
 	// timer_key() -> timer, for TIMER_UNIQUE.
 	var/list/by_hash = null
 	var/next_id = 0
+	var/next_seq = 0
 	// Part of every id, so an id that was saved with its owner never names a timer of a later start.
 	var/id_tag = null
 	var/rounds = 0
+	var/tmp/firing = FALSE
 
 /// What makes two unique timers the same: target, proc and arguments.
 /proc/timer_key(datum/callback/C)
@@ -119,51 +127,287 @@
 	for (var/datum/timer/T in source._timers?.Copy())
 		remove(T.id)
 
-/// Puts T into the queue after every timer due at or before it.
-/datum/subsystem/timer/proc/enqueue(datum/timer/T)
+/// Strict ordering comparator for the binary min-heap (soonest fire_time first, FIFO by seq on ties).
+/datum/subsystem/timer/proc/_timer_before(datum/timer/A, datum/timer/B)
+	return A.fire_time < B.fire_time || (A.fire_time == B.fire_time && A.seq < B.seq)
+
+/// Sifts the timer at idx up to restore the min-heap invariant.
+/datum/subsystem/timer/proc/_sift_up(idx)
+	var/datum/timer/item = queue[idx]
+	var/ft = item.fire_time
+	var/sq = item.seq
+	while (idx > 1)
+		var/parent_idx = idx >> 1
+		var/datum/timer/parent = queue[parent_idx]
+		var/pft = parent.fire_time
+		if (ft > pft || (ft == pft && sq >= parent.seq))
+			break
+		queue[idx] = parent
+		parent.heap_index = idx
+		idx = parent_idx
+	queue[idx] = item
+	item.heap_index = idx
+
+/// Sifts the timer at idx down to restore the min-heap invariant.
+/datum/subsystem/timer/proc/_sift_down(idx)
+	var/len = queue.len
+	if (idx > len)
+		return
+	var/datum/timer/item = queue[idx]
+	var/ft = item.fire_time
+	var/sq = item.seq
+	var/half = len >> 1
+	while (idx <= half)
+		var/child_idx = idx << 1
+		var/datum/timer/child = queue[child_idx]
+		var/cft = child.fire_time
+		var/csq = child.seq
+		var/right_idx = child_idx + 1
+		if (right_idx <= len)
+			var/datum/timer/right = queue[right_idx]
+			var/rft = right.fire_time
+			if (rft < cft || (rft == cft && right.seq < csq))
+				child_idx = right_idx
+				child = right
+				cft = rft
+				csq = right.seq
+		if (cft > ft || (cft == ft && csq >= sq))
+			break
+		queue[idx] = child
+		child.heap_index = idx
+		idx = child_idx
+	queue[idx] = item
+	item.heap_index = idx
+
+/datum/subsystem/timer/proc/_sort_timers_by_seq(list/L, low, high)
+	if (low >= high)
+		return
+	var/datum/timer/mid_timer = L[(low + high) >> 1]
+	var/pivot = mid_timer.seq
+	var/i = low
+	var/j = high
+	while (i <= j)
+		var/datum/timer/ti = L[i]
+		while (ti.seq < pivot)
+			i++
+			ti = L[i]
+		var/datum/timer/tj = L[j]
+		while (tj.seq > pivot)
+			j--
+			tj = L[j]
+		if (i <= j)
+			if (i != j)
+				L[i] = tj
+				L[j] = ti
+			i++
+			j--
+	if (low < j)
+		_sort_timers_by_seq(L, low, j)
+	if (i < high)
+		_sort_timers_by_seq(L, i, high)
+
+/// Re-keys active timers in relative seq order so next_seq stays within exact 32-bit float integers (<= 2^24 - 1).
+/datum/subsystem/timer/proc/_rekey_sequences()
+	var/list/all_timers = list()
+	if (queue)
+		all_timers += queue
+	if (deferred_queue)
+		all_timers += deferred_queue
+	var/n = all_timers.len
+	if (!n)
+		next_seq = 0
+		return
+	if (n > 1)
+		_sort_timers_by_seq(all_timers, 1, n)
+	for (var/i in 1 to n)
+		var/datum/timer/T = all_timers[i]
+		T.seq = i
+	next_seq = n
+
+/// Moves all timers deferred during fire() into the binary min-heap.
+/datum/subsystem/timer/proc/_flush_deferred()
+	if (!length(deferred_queue))
+		deferred_queue = null
+		return
 	LAZYINITLIST(queue)
+	var/list/Q = queue
+	var/list/pending = deferred_queue
+	deferred_queue = null
+	for (var/datum/timer/T in pending)
+		var/idx = Q.len + 1
+		Q.len = idx
+		var/ft = T.fire_time
+		var/sq = T.seq
+		while (idx > 1)
+			var/parent_idx = idx >> 1
+			var/datum/timer/parent = Q[parent_idx]
+			var/pft = parent.fire_time
+			if (ft > pft || (ft == pft && sq >= parent.seq))
+				break
+			Q[idx] = parent
+			parent.heap_index = idx
+			idx = parent_idx
+		Q[idx] = T
+		T.heap_index = idx
+
+/// Puts T into the heap (or deferred_queue while firing) in (fire_time, seq) order.
+/datum/subsystem/timer/proc/enqueue(datum/timer/T)
 	T.queued_round = rounds
-	var/low = 1
-	var/high = queue.len
-	while (low <= high)
-		var/mid = round((low + high) / 2)
-		var/datum/timer/other = queue[mid]
-		if (other.fire_time <= T.fire_time)
-			low = mid + 1
-		else
-			high = mid - 1
-	queue.Insert(low, T)
+	if (!T.seq)
+		if (next_seq >= 16777215)
+			_rekey_sequences()
+		T.seq = ++next_seq
+	if (firing)
+		T.heap_index = 0
+		LAZYADD(deferred_queue, T)
+		return
+	LAZYINITLIST(queue)
+	var/list/Q = queue
+	var/idx = Q.len + 1
+	Q.len = idx
+	var/ft = T.fire_time
+	var/sq = T.seq
+	while (idx > 1)
+		var/parent_idx = idx >> 1
+		var/datum/timer/parent = Q[parent_idx]
+		var/pft = parent.fire_time
+		if (ft > pft || (ft == pft && sq >= parent.seq))
+			break
+		Q[idx] = parent
+		parent.heap_index = idx
+		idx = parent_idx
+	Q[idx] = T
+	T.heap_index = idx
 
 /datum/subsystem/timer/proc/remove(id)
 	var/datum/timer/T = by_id && istext(id) ? by_id[id] : null
 	if (!T)
 		return FALSE
 	forget(T)
-	if (queue)
-		queue -= T
+	var/idx = T.heap_index
+	T.heap_index = 0
+	var/list/Q = queue
+	if (idx > 0 && Q && idx <= Q.len && Q[idx] == T)
+		var/last_idx = Q.len
+		if (idx == last_idx)
+			Q.len--
+		else
+			var/datum/timer/item = Q[last_idx]
+			var/len = last_idx - 1
+			Q.len = len
+			var/ft = item.fire_time
+			var/sq = item.seq
+			var/moved_up = FALSE
+			if (idx > 1)
+				var/parent_idx = idx >> 1
+				var/datum/timer/parent = Q[parent_idx]
+				var/pft = parent.fire_time
+				if (ft < pft || (ft == pft && sq < parent.seq))
+					moved_up = TRUE
+					Q[idx] = parent
+					parent.heap_index = idx
+					idx = parent_idx
+					while (idx > 1)
+						parent_idx = idx >> 1
+						parent = Q[parent_idx]
+						pft = parent.fire_time
+						if (ft > pft || (ft == pft && sq >= parent.seq))
+							break
+						Q[idx] = parent
+						parent.heap_index = idx
+						idx = parent_idx
+			if (!moved_up)
+				var/half = len >> 1
+				while (idx <= half)
+					var/child_idx = idx << 1
+					var/datum/timer/child = Q[child_idx]
+					var/cft = child.fire_time
+					var/csq = child.seq
+					var/right_idx = child_idx + 1
+					if (right_idx <= len)
+						var/datum/timer/right = Q[right_idx]
+						var/rft = right.fire_time
+						if (rft < cft || (rft == cft && right.seq < csq))
+							child_idx = right_idx
+							child = right
+							cft = rft
+							csq = right.seq
+					if (cft > ft || (cft == ft && csq >= sq))
+						break
+					Q[idx] = child
+					child.heap_index = idx
+					idx = child_idx
+			Q[idx] = item
+			item.heap_index = idx
+	else if (deferred_queue)
+		LAZYREMOVE(deferred_queue, T)
 	return TRUE
 
 /datum/subsystem/timer/fire(resumed)
 	rounds++
+	firing = TRUE
 	// A little ahead, so a rounding error in fire_time doesn't cost a timer a whole tick.
 	var/now = world.time + world.tick_lag * 0.1
-	while (length(queue))
-		var/datum/timer/T = queue[1]
-		// Timers queued in this round sort after every older one that is due, so the first ends the round.
+	var/list/Q = queue
+	while (length(Q))
+		var/datum/timer/T = Q[1]
+		// Timers queued in this round sort after every older one that is due, so stop before them.
 		if (T.fire_time > now || T.queued_round == rounds)
-			return
-		queue.Cut(1, 2)
+			break
+		var/last_idx = Q.len
+		T.heap_index = 0
+		if (last_idx == 1)
+			Q.len = 0
+		else
+			var/datum/timer/item = Q[last_idx]
+			var/len = last_idx - 1
+			Q.len = len
+			if (len == 1)
+				Q[1] = item
+				item.heap_index = 1
+			else
+				var/ft = item.fire_time
+				var/sq = item.seq
+				var/idx = 1
+				var/half = len >> 1
+				while (idx <= half)
+					var/child_idx = idx << 1
+					var/datum/timer/child = Q[child_idx]
+					var/cft = child.fire_time
+					var/csq = child.seq
+					var/right_idx = child_idx + 1
+					if (right_idx <= len)
+						var/datum/timer/right = Q[right_idx]
+						var/rft = right.fire_time
+						if (rft < cft || (rft == cft && right.seq < csq))
+							child_idx = right_idx
+							child = right
+							cft = rft
+							csq = right.seq
+					if (cft > ft || (cft == ft && csq >= sq))
+						break
+					Q[idx] = child
+					child.heap_index = idx
+					idx = child_idx
+				Q[idx] = item
+				item.heap_index = idx
 		if (!(T.flags & TIMER_LOOP) || !T.callback.valid())
 			forget(T)
 		else
 			T.fire_time = world.time + T.wait
+			T.seq = 0
 			enqueue(T)
 		try
 			T.callback.InvokeAsync()
 		catch (var/exception/E)
 			core_hooks().caught_error(E, "Timer [T.callback.delegate]")
 		if (MC_TICK_CHECK)
+			firing = FALSE
+			_flush_deferred()
 			return
+		Q = queue
+	firing = FALSE
+	_flush_deferred()
 
 /// Calls callback after wait deciseconds. Returns the timer's id, or null.
 /proc/addtimer(datum/callback/callback, wait = 0, flags = 0)

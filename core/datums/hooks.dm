@@ -186,3 +186,15 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /// Tells the game's staff something they must act on.
 /datum/core_hooks/proc/alert_staff(message)
 	log_core(message)
+
+/// Captures BYOND proc profiling and optionally sendmaps profiling as JSON strings.
+/// Leaving include_sendmaps FALSE avoids starting sendmaps profiling implicitly on PROFILE_REFRESH.
+/datum/core_hooks/proc/profile_snapshot(include_sendmaps = FALSE)
+	return list(
+		"procs" = world.Profile(PROFILE_REFRESH, null, "json"),
+		"sendmaps" = include_sendmaps ? world.Profile(PROFILE_REFRESH, "sendmaps", "json") : null,
+	)
+
+/// Convenience wrapper for core_hooks().profile_snapshot(include_sendmaps).
+/proc/core_profile_snapshot(include_sendmaps = FALSE)
+	return core_hooks().profile_snapshot(include_sendmaps)
