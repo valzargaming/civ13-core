@@ -86,17 +86,21 @@
 /proc/limb_turned(x, y, degrees)
 	return list(x * cos(degrees) + y * sin(degrees), y * cos(degrees) - x * sin(degrees))
 
-/// Returns a transform that takes the joint at x, y to the point target, turned by degrees.
-/proc/limb_joint_matrix(x, y, list/target, degrees, scale_x = 1, scale_y = 1)
+/// Returns a transform that takes the joint at x, y to tx, ty, turned by degrees.
+/proc/limb_joint_matrix_xy(x, y, tx, ty, degrees, scale_x = 1, scale_y = 1)
 	if (!degrees)
-		return matrix(scale_x, 0, target[1] - scale_x * x, 0, scale_y, target[2] - scale_y * y)
+		return matrix(scale_x, 0, tx - scale_x * x, 0, scale_y, ty - scale_y * y)
 	var/c = cos(degrees)
 	var/s = sin(degrees)
 	var/a = c * scale_x
 	var/b = s * scale_y
 	var/d = -s * scale_x
 	var/e = c * scale_y
-	return matrix(a, b, target[1] - a * x - b * y, d, e, target[2] - d * x - e * y)
+	return matrix(a, b, tx - a * x - b * y, d, e, ty - d * x - e * y)
+
+/// Returns a transform that takes the joint at x, y to the point target, turned by degrees.
+/proc/limb_joint_matrix(x, y, list/target, degrees, scale_x = 1, scale_y = 1)
+	return limb_joint_matrix_xy(x, y, target[1], target[2], degrees, scale_x, scale_y)
 
 /// Where a body's joints are, in pixels from the middle of its icon, for somebody facing SOUTH. The base
 /// suits the 32 by 32 human of SS13-family games. A game with other bodies makes a subtype and returns one

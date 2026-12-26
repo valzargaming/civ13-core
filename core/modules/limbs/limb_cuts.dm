@@ -13,17 +13,21 @@
 #define LIMB_OUTFITS_KEPT 400
 /// Most outfits cut in one round. The server never frees a picture it has made, and each is about 5 kB.
 #define LIMB_OUTFITS_MOST 5000
-/// Tenths of a second an outfit is worn on moving limbs before it is cut.
+/// Tenths of a second an outfit is worn on moving limbs before it is cut (shorter when actively shown on a turned view).
 #define LIMB_OUTFIT_WORN 20
+#define LIMB_OUTFIT_WORN_URGENT 5
 /// Tenths of a second new pieces are sent to the players before they are shown, so that no limb is missing meanwhile.
 #define LIMB_OUTFIT_SENT 15
 /// How full a tick, in percent, may be before cutting yields to the next tick (and lower cap before packing/fcopy_rsc).
 #define LIMB_OUTFIT_BUSY 45
+#define LIMB_OUTFIT_URGENT_BUSY 75
 #define LIMB_OUTFIT_PACK_BUSY 30
+#define LIMB_FOUR_WAYS_KEPT 500
 
 /// Look of a dressed body = its /datum/limb_outfit.
 var/global/list/limb_outfits = null
-/// Outfits still to be cut (priority 1: base limb cuts), and outfits waiting for between-quarter cuts (priority 2).
+/// Outfits still to be cut (priority 0: actively viewed base cuts, priority 1: background base cuts, priority 2: between-quarter cuts).
+var/global/list/limb_outfits_urgent = null
 var/global/list/limb_outfits_due = null
 var/global/list/limb_betweens_due = null
 var/global/limb_cutting = 0
@@ -41,9 +45,10 @@ var/global/limb_outfits_cut = 0
 	var/mask_icon = null
 	var/datum/limb_joints/joints = null
 	var/hem = 0
-	/// When somebody first moved in it, and whether it is waiting to be cut.
+	/// When somebody first moved in it, and whether it is waiting to be cut (and prioritized for an active viewer).
 	var/worn_since = 0
 	var/due = FALSE
+	var/urgent = FALSE
 	/// The pieces, each a state of its own name, and when every player has had time to fetch them.
 	var/icon = null
 	var/ready = 0
@@ -97,16 +102,23 @@ var/global/limb_outfits_cut = 0
 /datum/limb_outfit/proc/is_ready()
 	return icon && world.time >= ready
 
-/// Has this outfit cut if it has been worn for long enough.
-/datum/limb_outfit/proc/want()
-	if (icon || whole || world.time < worn_since + LIMB_OUTFIT_WORN)
+/// Has this outfit cut if it has been worn for long enough. urgent prioritizes actively viewed rigs ahead of background cuts.
+/datum/limb_outfit/proc/want(is_urgent = FALSE)
+	if (icon || whole || world.time < worn_since + (is_urgent ? LIMB_OUTFIT_WORN_URGENT : LIMB_OUTFIT_WORN))
 		return
-	if (!due)
+	if (is_urgent)
+		if (!urgent)
+			urgent = TRUE
+			if (due)
+				LAZYREMOVE(limb_outfits_due, src)
+			due = TRUE
+			LAZYADD(limb_outfits_urgent, src)
+	else if (!due)
 		due = TRUE
 		LAZYADD(limb_outfits_due, src)
 	limb_cut_due()
 
-/// Cuts the outfits that are due one after the other, a little in each tick. Base cuts finish before between-quarter cuts so crowds leave alpha masks quickly.
+/// Cuts the outfits that are due one after the other, a little in each tick. Actively viewed base cuts finish first, then background base cuts, then between-quarter cuts.
 /proc/limb_cut_due()
 	set waitfor = FALSE
 	// Left over from a run that broke off: begin another.
@@ -114,14 +126,27 @@ var/global/limb_outfits_cut = 0
 		return
 	limb_cutting = world.time || 1
 	sleep(world.tick_lag)
-	while (length(limb_outfits_due) || length(limb_betweens_due))
-		if (length(limb_outfits_due))
-			var/datum/limb_outfit/O = limb_outfits_due[1]
-			limb_outfits_due.Cut(1, 2)
-			limb_cut_pause()
+	while (length(limb_outfits_urgent) || length(limb_outfits_due) || length(limb_betweens_due))
+		if (length(limb_outfits_urgent) || length(limb_outfits_due))
+			var/datum/limb_outfit/O
+			var/is_urgent = FALSE
+			if (length(limb_outfits_urgent))
+				O = limb_outfits_urgent[1]
+				limb_outfits_urgent.Cut(1, 2)
+				is_urgent = TRUE
+			else
+				O = limb_outfits_due[1]
+				limb_outfits_due.Cut(1, 2)
+			if (is_urgent)
+				if (world.tick_usage > LIMB_OUTFIT_URGENT_BUSY)
+					limb_cutting = world.time || 1
+					sleep(world.tick_lag)
+			else
+				limb_cut_pause(LIMB_OUTFIT_BUSY, 2)
 			if (!O.icon && !O.whole)
-				O.whole = !O.cut()
+				O.whole = !O.cut(is_urgent)
 			O.due = FALSE
+			O.urgent = FALSE
 			if (!O.whole && length(O.between_due) && !(O in limb_betweens_due))
 				LAZYADD(limb_betweens_due, O)
 			continue
@@ -131,58 +156,68 @@ var/global/limb_outfits_cut = 0
 			var/degrees = B.between_due[1]
 			B.between_due.Cut(1, 2)
 			if (!B.between?["[degrees]"])
-				limb_cut_pause()
+				limb_cut_pause(LIMB_OUTFIT_PACK_BUSY, 30)
 				B.cut_between(degrees)
-			if (length(B.between_due) && !(B in limb_betweens_due))
-				LAZYADD(limb_betweens_due, B)
+			if (length(B.between_due))
+				if (!(B in limb_betweens_due))
+					LAZYADD(limb_betweens_due, B)
+			else
+				B.pixels = null
 		else if (B.whole)
 			B.between_due = null
+			B.pixels = null
 	limb_cutting = 0
 
 /// Waits for a tick with headroom when background cutting is running and this tick is already busy (accounting for map_cpu).
-/proc/limb_cut_pause(limit = LIMB_OUTFIT_BUSY)
+/proc/limb_cut_pause(limit = LIMB_OUTFIT_BUSY, max_waits = 6)
 	if (!limb_cutting)
 		return
 	var/waits = 0
-	while (world.tick_usage > min(limit, max(15, 85 - world.map_cpu)) && ++waits <= 6)
+	while (world.tick_usage > min(limit, max(15, 85 - world.map_cpu)) && ++waits <= max_waits)
 		limb_cutting = world.time || 1
 		sleep(world.tick_lag)
 	limb_cutting = world.time || 1
 
 /// Draws this outfit into one picture and cuts it along every mask. Returns TRUE when that is done.
-/datum/limb_outfit/proc/cut()
+/datum/limb_outfit/proc/cut(is_urgent = FALSE)
 	if (limb_outfits_cut >= LIMB_OUTFITS_MOST)
 		return FALSE
 	var/mutable_appearance/all = look
 	var/mutable_appearance/no_skirt = bare
-	var/icon/flat = limb_drawn_flat(all.icon, all.overlays, joints.icon_size)
-	var/icon/arms = no_skirt ? limb_drawn_flat(no_skirt.icon, no_skirt.overlays, joints.icon_size) : flat
+	var/icon/flat = limb_drawn_flat(all.icon, all.overlays, joints.icon_size, is_urgent)
+	var/icon/arms = no_skirt ? limb_drawn_flat(no_skirt.icon, no_skirt.overlays, joints.icon_size, is_urgent) : flat
 	var/mutable_appearance/no_hanging = plain
-	var/icon/clothes = no_hanging ? limb_drawn_flat(no_hanging.icon, no_hanging.overlays, joints.icon_size) : flat
+	var/icon/clothes = no_hanging ? limb_drawn_flat(no_hanging.icon, no_hanging.overlays, joints.icon_size, is_urgent) : flat
 	if (!flat || !arms || !clothes)
 		return FALSE
 	var/list/icon/parts = list()
 	// Merge fill underneath torso: both are always adjacent in limb_order(), share joint "torso", and never shade.
-	var/icon/fill_icon = fill(flat, clothes)
 	var/icon/torso_icon = icon(flat)
 	torso_icon.Blend(mask("torso"), ICON_MULTIPLY)
+	var/icon/fill_icon = fill(flat, clothes, torso_icon)
 	torso_icon.Blend(fill_icon, ICON_UNDERLAY)
 	parts["torso"] = torso_icon
-	limb_cut_pause()
-	for (var/part in list("head", "r_upper", "r_fore", "l_upper", "l_fore", "r_thigh", "r_shin", "l_thigh", "l_shin", "l_skirt", "r_skirt"))
+	if (!is_urgent)
+		limb_cut_pause(LIMB_OUTFIT_BUSY, 2)
+	var/static/list/cut_parts = null
+	if (!cut_parts)
+		cut_parts = list("head", "r_upper", "r_fore", "l_upper", "l_fore", "r_thigh", "r_shin", "l_thigh", "l_shin", "l_skirt", "r_skirt")
+	for (var/part in cut_parts)
 		if (!hem && (part == "l_skirt" || part == "r_skirt"))
 			continue
 		var/icon/piece = icon((part == "r_fore" || part == "l_fore") ? arms : flat)
 		piece.Blend(mask(part), ICON_MULTIPLY)
 		parts[part] = piece
-		limb_cut_pause()
+		if (!is_urgent)
+			limb_cut_pause(LIMB_OUTFIT_BUSY, 2)
 	var/has_underlays = length(all.underlays) > 0
-	var/icon/on_head = has_underlays ? limb_drawn_flat(null, all.underlays, joints.icon_size) : null
+	var/icon/on_head = has_underlays ? limb_drawn_flat(null, all.underlays, joints.icon_size, is_urgent) : null
 	if (on_head)
 		// Hair and hats share joint "head", are always adjacent in limb_order(), and never shade.
 		parts["head"].Blend(on_head, ICON_OVERLAY)
 	// Put together in one go: other work on icons in between can leave a half filled one broken ("bad icon operation").
-	limb_cut_pause(LIMB_OUTFIT_PACK_BUSY)
+	if (!is_urgent)
+		limb_cut_pause(LIMB_OUTFIT_PACK_BUSY, 4)
 	var/icon/made = new
 	for (var/part in parts)
 		made.Insert(parts[part], part)
@@ -198,12 +233,16 @@ var/global/limb_outfits_cut = 0
 /// Returns what shows of the trunk, side on, when the near arm leaves its place: the clothes just in front of it, and
 /// at the arm's own edge what hangs on the back there, a pack or a cloak, which would come away from the back otherwise.
 /// clothes is the body without what hangs at one spot, so that a lantern does not show twice.
-/datum/limb_outfit/proc/fill(icon/flat, icon/clothes = flat)
+/datum/limb_outfit/proc/fill(icon/flat, icon/clothes = flat, icon/trunk = null)
 	var/icon/piece = icon(clothes)
 	piece.Blend(mask("fill"), ICON_MULTIPLY)
-	var/icon/trunk = icon(flat)
-	trunk.Blend(mask("torso"), ICON_MULTIPLY)
-	for (var/way in list(EAST, WEST))
+	if (!trunk)
+		trunk = icon(flat)
+		trunk.Blend(mask("torso"), ICON_MULTIPLY)
+	var/static/list/side_ways = null
+	if (!side_ways)
+		side_ways = list(EAST, WEST)
+	for (var/way in side_ways)
 		var/near = way == EAST ? "r" : "l"
 		var/icon/ahead = icon(clothes, "", way)
 		ahead.Shift(turn(way, 180), joints.fill_shift)
@@ -241,7 +280,7 @@ var/global/list/limb_masks_kept = null
 
 /// Draws body and the pictures worn on it into one icon for all four ways. Returns null when there is nothing to draw
 /// or it would not look the same. Without a body the pictures have to be size pixels wide and high.
-/proc/limb_drawn_flat(body, list/pictures, size)
+/proc/limb_drawn_flat(body, list/pictures, size, is_urgent = FALSE)
 	var/icon/flat = body ? limb_four_ways(body, "") : null
 	if (body && !flat)
 		return null
@@ -284,7 +323,8 @@ var/global/list/limb_masks_kept = null
 			flat.Blend(I, ICON_OVERLAY, 1 + x, 1 + y)
 		else
 			flat = I
-		limb_cut_pause()
+		if (!is_urgent)
+			limb_cut_pause(LIMB_OUTFIT_BUSY, 2)
 	return flat
 
 /// Returns TRUE for a picture that can be drawn into another: no filters, no turn, no way of its own.
@@ -310,8 +350,37 @@ var/global/list/limb_states_kept = null
 		limb_states_kept[key] = icon_states(file)
 	return "[state]" in limb_states_kept[key]
 
+/// Cached four-way base icons for static resource files ("file|state" = /icon or FALSE for animated states).
+var/global/list/limb_four_ways_cache = null
+
 /// Returns this picture with one for each way, also when it has the same for all of them, or null when it moves.
 /proc/limb_four_ways(from, state)
+	var/fkey = (!istype(from, /icon) && isfile(from)) ? "[from]" : null
+	if (fkey)
+		LAZYINITLIST(limb_four_ways_cache)
+		var/ckey = "[fkey]|[state]"
+		var/cached = limb_four_ways_cache[ckey]
+		if (!isnull(cached))
+			return cached ? icon(cached) : null
+		if (limb_four_ways_cache.len >= LIMB_FOUR_WAYS_KEPT)
+			limb_four_ways_cache.Cut(1, LIMB_FOUR_WAYS_KEPT / 2)
+		var/icon/I = icon(from, state)
+		var/icon/test = icon(I)
+		test.DrawBox("#ffffff", 1, 1, 1, 1)
+		if (test.GetPixel(1, 1, "", SOUTH, 2))
+			limb_four_ways_cache[ckey] = FALSE
+			return null
+		if (test.GetPixel(1, 1, "", NORTH))
+			limb_four_ways_cache[ckey] = I
+			return icon(I)
+		var/icon/four = new
+		var/static/list/four_dirs = null
+		if (!four_dirs)
+			four_dirs = list(SOUTH, NORTH, EAST, WEST)
+		for (var/way in four_dirs)
+			four.Insert(I, "", dir = way)
+		limb_four_ways_cache[ckey] = four
+		return icon(four)
 	var/icon/I = icon(from, state)
 	var/icon/test = icon(I)
 	test.DrawBox("#ffffff", 1, 1, 1, 1)
@@ -320,7 +389,10 @@ var/global/list/limb_states_kept = null
 	if (test.GetPixel(1, 1, "", NORTH))
 		return I
 	var/icon/four = new
-	for (var/way in list(SOUTH, NORTH, EAST, WEST))
+	var/static/list/four_dirs = null
+	if (!four_dirs)
+		four_dirs = list(SOUTH, NORTH, EAST, WEST)
+	for (var/way in four_dirs)
 		four.Insert(I, "", dir = way)
 	return four
 
@@ -360,9 +432,10 @@ var/global/list/limb_states_kept = null
 	var/mob/wearer = owner
 	var/obj/effect/limb_source/sent = null
 	while (owner && outfit == O && !O.whole && !O.is_ready())
-		var/seen = watched()
+		var/viewed = is_picture && hung && looked >= 0
+		var/seen = viewed || watched()
 		if (seen)
-			O.want()
+			O.want(viewed)
 		if (O.icon && !sent && seen)
 			// Drawn to a hidden picture that nothing uses.
 			sent = new(null)
@@ -385,23 +458,24 @@ var/global/list/limb_states_kept = null
 // the pieces to stop or for the start of the next move.
 /// Gives the pieces their own pictures, so that nothing has to be cut out while they move.
 /obj/effect/limb_rig/proc/show_cuts()
-	if (world.time < moving_until || loop_running)
+	if (loop_running || (world.time < moving_until && !(is_picture && !direct_vis)))
 		cuts_due = TRUE
 		return
 	show_cuts_now()
 
 /// Shows cuts that waited for the pieces to stop, if they are still wanted.
-/obj/effect/limb_rig/proc/show_due_cuts()
+/obj/effect/limb_rig/proc/show_due_cuts(notify = TRUE)
 	if (!cuts_due)
 		return
 	cuts_due = FALSE
 	if (owner && outfit && outfit.icon && outfit.is_ready())
-		show_cuts_now()
+		show_cuts_now(notify)
 
 /// Swaps the pieces for new ones with the cut pictures at once (or configures them in-place on a fresh rig never shown masked).
-/obj/effect/limb_rig/proc/show_cuts_now()
+/obj/effect/limb_rig/proc/show_cuts_now(notify = TRUE)
 	cuts_due = FALSE
 	cut_up = TRUE
+	struck_exact = FALSE
 	var/list/hidden = hidden_pictures()
 	if (owner && hidden.len)
 		owner.vis_contents -= hidden
@@ -431,6 +505,10 @@ var/global/list/limb_states_kept = null
 		P.icon_state = part
 	sync_pieces()
 	on_cut_state_changed(TRUE)
+	if (notify && is_picture && !direct_vis && can_direct() && owner && !direct_notifying)
+		direct_notifying = TRUE
+		owner.limbs_view_changed()
+		direct_notifying = FALSE
 
 /// Puts a new piece in place of one, with its look and where its last move ends, and returns it.
 /obj/effect/limb_rig/proc/fresh_piece(part)
@@ -451,6 +529,7 @@ var/global/list/limb_states_kept = null
 /obj/effect/limb_rig/proc/show_masks()
 	cuts_due = FALSE
 	was_masked = TRUE
+	struck_exact = FALSE
 	if (direct_vis)
 		to_direct(FALSE)
 	ensure_sources()
@@ -476,6 +555,9 @@ var/global/list/limb_states_kept = null
 #undef LIMB_OUTFITS_KEPT
 #undef LIMB_OUTFITS_MOST
 #undef LIMB_OUTFIT_WORN
+#undef LIMB_OUTFIT_WORN_URGENT
 #undef LIMB_OUTFIT_SENT
 #undef LIMB_OUTFIT_BUSY
+#undef LIMB_OUTFIT_URGENT_BUSY
 #undef LIMB_OUTFIT_PACK_BUSY
+#undef LIMB_FOUR_WAYS_KEPT

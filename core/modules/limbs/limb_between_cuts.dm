@@ -7,8 +7,9 @@
 
 /// Tenths of a second such pictures are sent to the players before they are shown.
 #define LIMB_BETWEEN_SENT 15
-/// Lower tick_usage cap before packing/uploading the compiled between-quarter icon resource.
-#define LIMB_BETWEEN_PACK_BUSY 30
+/// Lower tick_usage caps so optional between-quarter cutting never spikes busy turn ticks.
+#define LIMB_BETWEEN_BUSY 30
+#define LIMB_BETWEEN_PACK_BUSY 25
 
 /datum/limb_outfit
 	/// Degrees between two quarters = list(icon with a state "piece-way" for each way of the first quarter, when every player has had time to fetch it).
@@ -42,15 +43,24 @@
 		return
 	var/list/parts = icon_states(icon)
 	var/list/finished = list()
-	pixels = list()
-	for (var/way in list(SOUTH, EAST, NORTH, WEST))
+	// Decode the compressed outfit resource once instead of 48+ times inside pixels_of().
+	var/icon/src_icon = icon(icon)
+	if (!pixels)
+		pixels = list()
+	var/w1 = cos(degrees)
+	var/w2 = sin(degrees)
+	var/reach = tan(90 - degrees)
+	var/static/list/cardinals = null
+	if (!cardinals)
+		cardinals = list(SOUTH, EAST, NORTH, WEST)
+	for (var/way in cardinals)
 		var/next = turn(way, 90)
 		var/list/pictures = list()
 		for (var/part in parts)
 			if (part == "gear")
 				continue // on the head
-			limb_cut_pause()
-			var/icon/piece = between_picture(part, way, next, degrees)
+			limb_cut_pause(LIMB_BETWEEN_BUSY, 30)
+			var/icon/piece = between_picture(part, way, next, degrees, src_icon, w1, w2, reach)
 			finished["[part]-[way]"] = piece
 			pictures[part] = piece
 		// The whole body too, for somebody who stands still.
@@ -70,13 +80,14 @@
 			else
 				body = icon(piece)
 		finished["whole-[way]"] = body
-		limb_cut_pause()
+		limb_cut_pause(LIMB_BETWEEN_BUSY, 30)
 	// Put together in one go, as in cut().
-	limb_cut_pause(LIMB_BETWEEN_PACK_BUSY)
+	limb_cut_pause(LIMB_BETWEEN_PACK_BUSY, 30)
 	var/icon/made = new
 	for (var/state in finished)
 		made.Insert(finished[state], state)
-	pixels = null
+	if (!length(between_due))
+		pixels = null
 	limb_outfits_cut++
 	LAZYSET(between, "[degrees]", list(fcopy_rsc(made), world.time + LIMB_BETWEEN_SENT))
 
@@ -87,38 +98,61 @@
 	return i <= 5 && part != "r_held" && part != "l_held" ? "#e1e1e1" : null
 
 /// Returns the pixels of a piece seen from one way, as list(first column, last column, colour, colour, ...) for each row from the bottom up, or null for an empty row.
-/datum/limb_outfit/proc/pixels_of(part, way)
+/datum/limb_outfit/proc/pixels_of(part, way, icon/src_icon = null)
 	var/key = "[part] [way]"
-	. = pixels[key]
-	if (.)
-		return
+	if (pixels)
+		. = pixels[key]
+		if (.)
+			return
 	. = list()
 	var/size = joints.icon_size
-	var/icon/I = icon(icon, part, way)
 	var/list/box = list(1, 1, size, size)
+	var/icon/I = null
 	if (part == "l_skirt" || part == "r_skirt")
 		// From the side each half is a whole skirt.
-		I.Blend(icon(icon, part == "l_skirt" ? "r_skirt" : "l_skirt", way), ICON_UNDERLAY)
-	else if (part == "head" && has_headgear)
-		// Hair and hats are already baked into head and may extend past the head mask box.
-		box = list(1, 1, size, size)
+		var/base = src_icon || icon
+		I = icon(base, part, way)
+		I.Blend(icon(base, part == "l_skirt" ? "r_skirt" : "l_skirt", way), ICON_UNDERLAY)
 	else
-		box = mask_box(part, way)
-	for (var/y = 1 to size)
-		var/list/row = null
-		if (y >= box[2] && y <= box[4])
-			for (var/x = box[1] to box[3])
-				var/colour = I.GetPixel(x, y)
-				if (colour)
-					if (!row)
-						row = list(x, x)
-					while (row.len - 1 < x - row[1] + 1) // a hole in the row
-						row += null
-					row += colour
-					row[2] = x
-		. += list(row)
-	pixels[key] = .
-	limb_cut_pause()
+		if (!src_icon)
+			I = icon(icon, part, way)
+		if (!(part == "head" && has_headgear))
+			box = mask_box(part, way)
+	var/x1 = box[1]
+	var/y1 = box[2]
+	var/x2 = box[3]
+	var/y2 = box[4]
+	if (I)
+		for (var/y = 1 to size)
+			var/list/row = null
+			if (y >= y1 && y <= y2)
+				for (var/x = x1 to x2)
+					var/colour = I.GetPixel(x, y)
+					if (colour)
+						if (!row)
+							row = list(x, x)
+						while (row.len - 1 < x - row[1] + 1) // a hole in the row
+							row += null
+						row += colour
+						row[2] = x
+			. += list(row)
+	else
+		for (var/y = 1 to size)
+			var/list/row = null
+			if (y >= y1 && y <= y2)
+				for (var/x = x1 to x2)
+					var/colour = src_icon.GetPixel(x, y, part, way)
+					if (colour)
+						if (!row)
+							row = list(x, x)
+						while (row.len - 1 < x - row[1] + 1) // a hole in the row
+							row += null
+						row += colour
+						row[2] = x
+			. += list(row)
+	if (pixels)
+		pixels[key] = .
+	limb_cut_pause(LIMB_BETWEEN_BUSY, 30)
 
 /// Mask, piece and way = list(left, bottom, right, top) of what shows through it.
 var/global/list/limb_mask_boxes = null
@@ -163,15 +197,16 @@ var/global/list/limb_blank_icons = null
 		. = I
 
 /// Returns the picture of a piece seen from degrees past the quarter where it shows way one, on the way to the next, where it shows way two.
-/datum/limb_outfit/proc/between_picture(part, one, two, degrees)
+/datum/limb_outfit/proc/between_picture(part, one, two, degrees, icon/src_icon = null, w1 = null, w2 = null, reach = null)
 	var/size = joints.icon_size
 	var/icon/made = icon(limb_blank_icon(mask_icon))
-	var/list/first = pixels_of(part, one)
-	var/list/second = pixels_of(part, two)
-	var/w1 = cos(degrees)
-	var/w2 = sin(degrees)
-	// The picture that is nearer shows more of the way round, or the eye of the other one would come on top of its own two.
-	var/reach = tan(90 - degrees)
+	var/list/first = pixels_of(part, one, src_icon)
+	var/list/second = pixels_of(part, two, src_icon)
+	if (isnull(w1))
+		w1 = cos(degrees)
+		w2 = sin(degrees)
+		// The picture that is nearer shows more of the way round, or the eye of the other one would come on top of its own two.
+		reach = tan(90 - degrees)
 	var/axis1 = (one & (EAST | WEST)) ? 0 : joints.middle
 	var/axis2 = (two & (EAST | WEST)) ? 0 : joints.middle
 	var/half = size / 2
@@ -188,26 +223,38 @@ var/global/list/limb_blank_icons = null
 		var/r1 = w1 * a
 		var/r2 = w2 * b
 		var/R = sqrt(r1 * r1 + r2 * r2)
+		var/inv_R = 1 / R
+		var/a_inv_R = a * inv_R
+		var/b_inv_R = b * inv_R
+		var/inv_aa = 1 / (a * a)
+		var/reach_inv_bb = reach / (b * b)
 		// The middle of the row from the middle of the icon.
 		var/mid1 = A ? (A[1] + A[2] - 1) / 2 - half : axis1
 		var/mid2 = B ? (B[1] + B[2] - 1) / 2 - half : axis2
 		var/at = w1 * (mid1 - axis1) + w2 * (mid2 - axis2)
-		var/from = max(1, round(at - R + half, 1) + 1)
-		var/upto = min(size, max(round(at + R + half, 1), round(at + half, 1) + 1))
+		var/half_at = half + at
+		var/from = max(1, round(half_at - R, 1) + 1)
+		var/upto = min(size, max(round(half_at + R, 1), round(half_at, 1) + 1))
+		var/A1 = A ? A[1] : 0
+		var/A2 = A ? A[2] : 0
+		var/B1 = B ? B[1] : 0
+		var/B2 = B ? B[2] : 0
+		var/mid1_h = mid1 + half
+		var/mid2_h = mid2 + half
 		var/run_from = 0
 		var/run_colour = null
 		for (var/x = from to upto + 1)
 			var/colour = null
 			if (x <= upto)
 				// Where this column cuts the ellipse: twice, and the nearer spot shows.
-				var/p = clamp((x - 0.5 - half - at) / R, -1, 1)
+				var/p = clamp((x - 0.5 - half_at) * inv_R, -1, 1)
 				var/q = sqrt(1 - p * p)
-				var/x1 = a * (p * r1 - q * r2) / R
-				var/x2 = b * (p * r2 + q * r1) / R
-				if (A && (!B || reach * x2 / (b * b) >= -x1 / (a * a)))
-					colour = A[3 + clamp(round(mid1 + x1 + half) + 1, A[1], A[2]) - A[1]]
+				var/x1 = a_inv_R * (p * r1 - q * r2)
+				var/x2 = b_inv_R * (p * r2 + q * r1)
+				if (A && (!B || reach_inv_bb * x2 >= -x1 * inv_aa))
+					colour = A[3 + clamp(round(mid1_h + x1) + 1, A1, A2) - A1]
 				else
-					colour = B[3 + clamp(round(mid2 + x2 + half) + 1, B[1], B[2]) - B[1]]
+					colour = B[3 + clamp(round(mid2_h + x2) + 1, B1, B2) - B1]
 			if (colour == run_colour)
 				continue
 			if (run_colour)
@@ -217,4 +264,5 @@ var/global/list/limb_blank_icons = null
 	return made
 
 #undef LIMB_BETWEEN_SENT
+#undef LIMB_BETWEEN_BUSY
 #undef LIMB_BETWEEN_PACK_BUSY

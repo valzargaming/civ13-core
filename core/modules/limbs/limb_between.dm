@@ -157,7 +157,7 @@
 				break
 			until = max(until, world.time + LIMB_BETWEEN_PATIENCE / 2)
 		else
-			O.want()
+			O.want(TRUE)
 			if (O.due)
 				until = world.time + LIMB_BETWEEN_PATIENCE // in line behind others
 		var/list/made = O.between?["[past]"]
@@ -358,14 +358,19 @@
 /obj/effect/limb_rig
 	/// The views between two quarters: the first rig has them.
 	var/tmp/list/betweens = null // owned
+	/// Count of non-paused limb_between views owned by this main rig (O(1) fast path for has_active_betweens).
+	var/tmp/active_betweens = 0
 	/// Set while this rig does something the views between are not to follow.
 	var/tmp/quiet = FALSE
 
 /// Returns TRUE when at least one non-paused limb_between listens to this rig.
 /obj/effect/limb_rig/proc/has_active_betweens()
 	var/obj/effect/limb_rig/main = by ? owner?.limb_rig : src
-	if (!main || !main.betweens || quiet)
+	if (!main || !main.active_betweens || !main.betweens || quiet)
 		return FALSE
+	if (main.betweens.len == 1)
+		var/obj/effect/limb_between/V = main.betweens[1]
+		return !V.paused && (V.first == src || V.second == src)
 	for (var/obj/effect/limb_between/V as anything in main.betweens)
 		if (!V.paused && (V.first == src || V.second == src))
 			return TRUE
@@ -392,6 +397,8 @@
 	for (var/obj/effect/limb_between/V as anything in betweens)
 		if (!V.paused && V.by == degrees && (V.top == top || limb_only_looker(V.lookers, who)))
 			drop_other_betweens(who, V)
+			V.first.fallback_until = 0
+			V.second.fallback_until = 0
 			if (V.top != top)
 				V.turn_top(top)
 			if (direct && V.can_direct())
@@ -427,13 +434,18 @@
 				break
 	if (reuse)
 		drop_other_betweens(who, reuse)
+		first.fallback_until = 0
+		second.fallback_until = 0
 		reuse.lookers = limb_note_looker(null, who)
 		reuse.retarget(first, second, degrees, top, icon, direct)
 		return reuse
 	drop_other_betweens(who, null)
+	first.fallback_until = 0
+	second.fallback_until = 0
 	var/obj/effect/limb_between/V = new(null, src, first, second, degrees, top, icon, direct)
 	V.lookers = limb_note_looker(null, who)
 	LAZYADD(betweens, V)
+	active_betweens++
 	V.take_up()
 	if (direct && V.can_direct())
 		V.to_direct(TRUE)
@@ -485,9 +497,11 @@
 	var/tmp/by = 0
 	var/tmp/past = 0
 	var/tmp/top = 0
-	/// How much of a place across counts from each of the two.
+	/// How much of a place across counts from each of the two, and their squares.
 	var/tmp/w1 = 1
 	var/tmp/w2 = 0
+	var/tmp/ww1 = 1
+	var/tmp/ww2 = 0
 	var/tmp/datum/limb_outfit/outfit = null
 	/// Current cut-between icon resource on the pieces.
 	var/tmp/between_icon = null
@@ -499,8 +513,12 @@
 	var/tmp/list/pieces = null // owned
 	/// Active visible pieces currently in body.vis_contents, ordered by limb_order(side.facing).
 	var/tmp/list/active_pieces = null
+	/// TRUE when active_pieces includes any game-specific piece outside limb_standard_parts().
+	var/tmp/has_extra_pieces = FALSE
 	/// Piece name = the transform it was last sent to, or null.
 	var/tmp/list/struck = null
+	/// TRUE when active_pieces and body currently match struck for the latest poses, allowing static-joint skips.
+	var/tmp/struck_exact = FALSE
 	/// Cached pose keys from the last strike() to halve limb_pose_key() calls.
 	var/tmp/list/last_first_pose = null
 	var/tmp/last_first_key = null
@@ -532,6 +550,8 @@
 	top = turned
 	w1 = cos(past)
 	w2 = sin(past)
+	ww1 = w1 * w1
+	ww2 = w2 * w2
 	name = rig.name
 	looked = world.time
 	outfit = one.outfit
@@ -563,6 +583,8 @@
 
 /obj/effect/limb_between/Destroy(force = FALSE)
 	if (main)
+		if (!paused)
+			main.active_betweens = max(0, main.active_betweens - 1)
 		LAZYREMOVE(main.betweens, src)
 		if (main.owner)
 			main.owner.vis_contents -= src
@@ -592,6 +614,8 @@
 		return
 	paused = TRUE
 	paused_at = world.time
+	if (main)
+		main.active_betweens = max(0, main.active_betweens - 1)
 	heard_first.Cut()
 	heard_second.Cut()
 	if (!direct_vis && main?.owner)
@@ -599,7 +623,10 @@
 
 /// Retargets this view in-place to a new angle and quarter pair without atom allocation or deletion.
 /obj/effect/limb_between/proc/retarget(obj/effect/limb_rig/one, obj/effect/limb_rig/two, degrees, turned, icon/made, direct = FALSE)
-	paused = FALSE
+	if (paused)
+		paused = FALSE
+		if (main)
+			main.active_betweens++
 	first = one
 	second = two
 	by = degrees
@@ -607,10 +634,13 @@
 	top = turned
 	w1 = cos(past)
 	w2 = sin(past)
+	ww1 = w1 * w1
+	ww2 = w2 * w2
 	looked = world.time
 	heard_first.Cut()
 	heard_second.Cut()
 	struck.Cut()
+	struck_exact = FALSE
 	last_first_pose = null
 	last_first_key = null
 	last_second_pose = null
@@ -656,12 +686,14 @@
 	var/list/before_first = null
 	var/list/before_part = null
 	var/list/tail = null
+	has_extra_pieces = FALSE
 	for (var/part in pieces)
 		if (std[part])
 			continue
 		var/obj/effect/limb_piece/P = pieces[part]
 		if (!piece_active(part, P))
 			continue
+		has_extra_pieces = TRUE
 		next_active[part] = P
 		if (P.insert_before == "FIRST")
 			LAZYADD(before_first, P)
@@ -698,7 +730,15 @@
 	if (tail)
 		vis += tail
 	active_pieces = next_active
-	body.vis_contents = vis
+	var/list/cur_vis = body.vis_contents
+	var/same_vis = cur_vis.len == vis.len
+	if (same_vis)
+		for (var/i = 1 to vis.len)
+			if (cur_vis[i] != vis[i])
+				same_vis = FALSE
+				break
+	if (!same_vis)
+		body.vis_contents = vis
 
 /// Attaches or detaches shadow on vis_contents so non-hopping mobs carry zero idle shadow atoms.
 /obj/effect/limb_between/proc/sync_shadow(show)
@@ -786,11 +826,13 @@
 		else
 			pause()
 			return
-	for (var/obj/effect/limb_rig/R in list(first, second))
-		R.needed = world.time
-		// Nobody has to be sent a side that no player looks from any more.
-		if ((R.by || R.is_picture) && R.hung && world.time > R.looked + LIMB_BETWEEN_KEPT)
-			R.hang(FALSE)
+	first.needed = world.time
+	// Nobody has to be sent a side that no player looks from any more.
+	if ((first.by || first.is_picture) && first.hung && world.time > first.looked + LIMB_BETWEEN_KEPT)
+		first.hang(FALSE)
+	second.needed = world.time
+	if ((second.by || second.is_picture) && second.hung && world.time > second.looked + LIMB_BETWEEN_KEPT)
+		second.hang(FALSE)
 
 /// Notes what one of the two rigs has done, and does the same once both have.
 /obj/effect/limb_between/proc/hear(obj/effect/limb_rig/from, what, list/how)
@@ -801,6 +843,55 @@
 			heard_first.Cut()
 			heard_second.Cut()
 			settle()
+	// Fast path for the common case where the second rig completes a single paired event on the same tick.
+	if (from == second && heard_first.len == 1 && !heard_second.len)
+		var/list/one = heard_first[1]
+		heard_first.Cut()
+		if (one[1] != what)
+			if (one[1] == "dress" || what == "dress")
+				if (!dress())
+					return
+			face()
+			settle()
+			return
+		switch (what)
+			if ("held")
+				hold()
+			if ("dress")
+				dress()
+			if ("face")
+				face()
+			if ("settle")
+				settle()
+			if ("strike")
+				strike(one[2], how)
+			if ("loop")
+				loop(one[2], how)
+		return
+	if (from == first && heard_second.len == 1 && !heard_first.len)
+		var/list/two = heard_second[1]
+		heard_second.Cut()
+		if (two[1] != what)
+			if (two[1] == "dress" || what == "dress")
+				if (!dress())
+					return
+			face()
+			settle()
+			return
+		switch (what)
+			if ("held")
+				hold()
+			if ("dress")
+				dress()
+			if ("face")
+				face()
+			if ("settle")
+				settle()
+			if ("strike")
+				strike(how, two[2])
+			if ("loop")
+				loop(how, two[2])
+		return
 	if (from == first)
 		heard_first += list(list(what, how))
 	else
@@ -813,6 +904,9 @@
 		if (one[1] != two[1])
 			heard_first.Cut()
 			heard_second.Cut()
+			if (one[1] == "dress" || two[1] == "dress")
+				if (!dress())
+					return
 			face()
 			settle()
 			return
@@ -846,100 +940,129 @@
 		return
 	var/list/one = first.move_now
 	var/list/two = second.move_now
-	if (!one || !two || one[5] != two[5] || world.time >= one[5] + one[3])
+	if (!one || !two || one[5] != two[5] || one[3] <= 0 || world.time >= one[5] + one[3])
 		settle()
 		return
-	// On from where the move has got to, evenly: what is left of an eased one is nearly that.
-	var/done = limb_ease((world.time - one[5]) / one[3], one[4])
+	var/u = clamp((world.time - one[5]) / one[3], 0, 1)
 	var/left = one[5] + one[3] - world.time
-	var/full_steps = max(limb_move_steps(one[1], one[2], "line"), limb_move_steps(two[1], two[2], "line"))
-	if (done >= 0.95)
+	var/kind = one[4]
+	if (u >= 0.95 || (one[1] == one[2] && two[1] == two[2]))
 		var/list/end_at = blend_cached(first.pose_matrices(one[2]), second.pose_matrices(two[2]))
 		place_all(end_at)
 		place_at(one[2], two[2])
 		return
-	if (full_steps <= 1)
-		// Single-stretch move: linearly interpolate cached start/end blended matrices directly (zero work_out_pose / blend / sqrt).
-		var/list/start_at = blend_cached(first.pose_matrices(one[1]), second.pose_matrices(two[1]))
-		var/list/end_at = blend_cached(first.pose_matrices(one[2]), second.pose_matrices(two[2]))
-		if (done <= 0.05)
-			place_all(start_at)
-			place_at(one[1], two[1])
-		else
-			for (var/part in active_pieces)
-				var/obj/effect/limb_piece/P = active_pieces[part]
-				var/matrix/M1 = start_at[P.joint]
-				var/matrix/M2 = end_at[P.joint]
-				if (!M1 || !M2)
-					continue
-				var/matrix/cur = M1 == M2 ? M1 : matrix(M1.a + (M2.a - M1.a) * done, M1.b + (M2.b - M1.b) * done, M1.c + (M2.c - M1.c) * done, M1.d + (M2.d - M1.d) * done, M1.e + (M2.e - M1.e) * done, M1.f + (M2.f - M1.f) * done)
-				animate(P)
-				P.transform = cur
+	// Sample directly along the cached full-move tracks so angle changes never run uncached work_out_pose / blend / limb_tracks.
+	var/list/start_at = blend_cached(first.pose_matrices(one[1]), second.pose_matrices(two[1]))
+	var/list/tracks = resolve_move_tracks(list(one[1], one[2], one[3], kind, null), list(two[1], two[2], two[3], kind, null), TRUE)
+	var/eased_u = limb_ease(u, kind)
+	var/total_time = one[3]
+	for (var/part in active_pieces)
+		var/obj/effect/limb_piece/P = active_pieces[part]
+		var/list/track = tracks[P.joint]
+		var/matrix/M0 = start_at[P.joint]
+		if (!track || !M0)
+			continue
+		var/tlen = track.len
+		var/matrix/goal = track[tlen][1]
+		if (tlen == 1)
+			var/matrix/cur = (M0 == goal || eased_u <= 0.01) ? M0 : matrix(M0.a + (goal.a - M0.a) * eased_u, M0.b + (goal.b - M0.b) * eased_u, M0.c + (goal.c - M0.c) * eased_u, M0.d + (goal.d - M0.d) * eased_u, M0.e + (goal.e - M0.e) * eased_u, M0.f + (goal.f - M0.f) * eased_u)
+			animate(P)
+			P.transform = cur
+			if (cur == goal || (abs(cur.a - goal.a) <= 0.0005 && abs(cur.b - goal.b) <= 0.0005 && abs(cur.c - goal.c) <= 0.03 && abs(cur.d - goal.d) <= 0.0005 && abs(cur.e - goal.e) <= 0.0005 && abs(cur.f - goal.f) <= 0.03))
 				struck[part] = cur
-			var/matrix/B1 = start_at["body"]
-			var/matrix/B2 = end_at["body"]
-			if (B1 && B2)
-				var/matrix/bcur = B1 == B2 ? B1 : matrix(B1.a + (B2.a - B1.a) * done, B1.b + (B2.b - B1.b) * done, B1.c + (B2.c - B1.c) * done, B1.d + (B2.d - B1.d) * done, B1.e + (B2.e - B1.e) * done, B1.f + (B2.f - B1.f) * done)
-				animate(body)
-				body.transform = bcur
+				continue
+			animate(P, transform = goal, time = left)
+			struck[part] = goal
+		else
+			var/acc = 0
+			var/matrix/prev_M = M0
+			var/idx = tlen
+			for (var/j = 1 to tlen)
+				var/list/seg = track[j]
+				if (acc + seg[2] > u || j == tlen)
+					idx = j
+					break
+				acc += seg[2]
+				prev_M = seg[1]
+			var/list/cur_seg = track[idx]
+			var/dt = cur_seg[2]
+			var/local_t = dt > 0 ? clamp((u - acc) / dt, 0, 1) : 1
+			var/matrix/next_M = cur_seg[1]
+			var/matrix/cur = (prev_M == next_M || local_t >= 1) ? next_M : matrix(prev_M.a + (next_M.a - prev_M.a) * local_t, prev_M.b + (next_M.b - prev_M.b) * local_t, prev_M.c + (next_M.c - prev_M.c) * local_t, prev_M.d + (next_M.d - prev_M.d) * local_t, prev_M.e + (next_M.e - prev_M.e) * local_t, prev_M.f + (next_M.f - prev_M.f) * local_t)
+			animate(P)
+			P.transform = cur
+			var/rem = max(0, (acc + dt - u) * total_time)
+			var/started = FALSE
+			if (rem > 0.01 && !limb_same_matrix(cur, next_M))
+				animate(P, transform = next_M, time = rem)
+				started = TRUE
+			for (var/j = idx + 1 to tlen)
+				var/list/seg = track[j]
+				if (!started)
+					animate(P, transform = seg[1], time = total_time * seg[2])
+					started = TRUE
+				else
+					animate(transform = seg[1], time = total_time * seg[2])
+			struck[part] = started ? goal : cur
+	var/list/btrack = tracks["body"]
+	var/matrix/B0 = start_at["body"]
+	if (btrack && B0)
+		var/btlen = btrack.len
+		var/matrix/bgoal = btrack[btlen][1]
+		if (btlen == 1)
+			var/matrix/bcur = (B0 == bgoal || eased_u <= 0.01) ? B0 : matrix(B0.a + (bgoal.a - B0.a) * eased_u, B0.b + (bgoal.b - B0.b) * eased_u, B0.c + (bgoal.c - B0.c) * eased_u, B0.d + (bgoal.d - B0.d) * eased_u, B0.e + (bgoal.e - B0.e) * eased_u, B0.f + (bgoal.f - B0.f) * eased_u)
+			animate(body)
+			body.transform = bcur
+			if (bcur == bgoal || (abs(bcur.a - bgoal.a) <= 0.0005 && abs(bcur.b - bgoal.b) <= 0.0005 && abs(bcur.c - bgoal.c) <= 0.03 && abs(bcur.d - bgoal.d) <= 0.0005 && abs(bcur.e - bgoal.e) <= 0.0005 && abs(bcur.f - bgoal.f) <= 0.03))
 				struck["body"] = bcur
-			animate(src)
-			pixel_w = w1 * (one[1]["x"] + (one[2]["x"] - one[1]["x"]) * done) + w2 * (two[1]["x"] + (two[2]["x"] - two[1]["x"]) * done)
-			pixel_z = w1 * (one[1]["y"] + (one[2]["y"] - one[1]["y"]) * done) + w2 * (two[1]["y"] + (two[2]["y"] - two[1]["y"]) * done)
-			var/now_hop = one[1]["hop"] + (one[2]["hop"] - one[1]["hop"]) * done
-			if (now_hop > 3)
-				sync_shadow(TRUE)
-				animate(shadow)
-				shadow.alpha = 90
-			else if (shadow_shown)
-				animate(shadow)
-				shadow.alpha = 0
-				sync_shadow(FALSE)
-		for (var/part in active_pieces)
-			var/obj/effect/limb_piece/P = active_pieces[part]
-			var/matrix/goal = end_at[P.joint]
-			if (!goal)
-				continue
-			var/matrix/now = struck[part]
-			if (now && (now == goal || (now.a == goal.a && now.b == goal.b && now.c == goal.c && now.d == goal.d && now.e == goal.e && now.f == goal.f)))
-				continue
-			animate(P, transform = goal, time = left)
-			struck[part] = goal
-		var/matrix/bgoal = end_at["body"]
-		if (bgoal)
-			var/matrix/bnow = struck["body"]
-			if (!(bnow && (bnow == bgoal || (bnow.a == bgoal.a && bnow.b == bgoal.b && bnow.c == bgoal.c && bnow.d == bgoal.d && bnow.e == bgoal.e && bnow.f == bgoal.f))))
+			else
 				animate(body, transform = bgoal, time = left)
 				struck["body"] = bgoal
-		finish_strike_body(one[1], one[2], two[2], left)
-		return
-	var/list/now_one = limb_pose_between(one[1], one[2], done)
-	var/list/now_two = limb_pose_between(two[1], two[2], done)
-	place_all(blend(first.work_out_pose(now_one), second.work_out_pose(now_two)))
-	place_at(now_one, now_two)
-	var/steps = max(limb_move_steps(now_one, one[2], "line"), limb_move_steps(now_two, two[2], "line"))
-	if (steps <= 1)
-		// Fast single-stretch tail tween: avoids move_key / move_stages / limb_tracks and prevents fractional mid-move cache pollution.
-		var/list/end_at = blend_cached(first.pose_matrices(one[2]), second.pose_matrices(two[2]))
-		for (var/part in active_pieces)
-			var/obj/effect/limb_piece/P = active_pieces[part]
-			var/matrix/goal = end_at[P.joint]
-			if (!goal)
-				continue
-			var/matrix/now = struck[part]
-			if (now && (now == goal || (now.a == goal.a && now.b == goal.b && now.c == goal.c && now.d == goal.d && now.e == goal.e && now.f == goal.f)))
-				continue
-			animate(P, transform = goal, time = left)
-			struck[part] = goal
-		var/matrix/bgoal = end_at["body"]
-		if (bgoal)
-			var/matrix/bnow = struck["body"]
-			if (!(bnow && (bnow == bgoal || (bnow.a == bgoal.a && bnow.b == bgoal.b && bnow.c == bgoal.c && bnow.d == bgoal.d && bnow.e == bgoal.e && bnow.f == bgoal.f))))
-				animate(body, transform = bgoal, time = left)
-				struck["body"] = bgoal
-		finish_strike_body(now_one, one[2], two[2], left)
-		return
-	strike(list(now_one, one[2], left, "line", null), list(now_two, two[2], left, "line", null), FALSE)
+		else
+			var/bacc = 0
+			var/matrix/bprev = B0
+			var/bidx = btlen
+			for (var/j = 1 to btlen)
+				var/list/bseg = btrack[j]
+				if (bacc + bseg[2] > u || j == btlen)
+					bidx = j
+					break
+				bacc += bseg[2]
+				bprev = bseg[1]
+			var/list/bcur_seg = btrack[bidx]
+			var/bdt = bcur_seg[2]
+			var/blocal = bdt > 0 ? clamp((u - bacc) / bdt, 0, 1) : 1
+			var/matrix/bnext = bcur_seg[1]
+			var/matrix/bcur = (bprev == bnext || blocal >= 1) ? bnext : matrix(bprev.a + (bnext.a - bprev.a) * blocal, bprev.b + (bnext.b - bprev.b) * blocal, bprev.c + (bnext.c - bprev.c) * blocal, bprev.d + (bnext.d - bprev.d) * blocal, bprev.e + (bnext.e - bprev.e) * blocal, bprev.f + (bnext.f - bprev.f) * blocal)
+			animate(body)
+			body.transform = bcur
+			var/brem = max(0, (bacc + bdt - u) * total_time)
+			var/bstarted = FALSE
+			if (brem > 0.01 && !limb_same_matrix(bcur, bnext))
+				animate(body, transform = bnext, time = brem)
+				bstarted = TRUE
+			for (var/j = bidx + 1 to btlen)
+				var/list/bseg = btrack[j]
+				if (!bstarted)
+					animate(body, transform = bseg[1], time = total_time * bseg[2])
+					bstarted = TRUE
+				else
+					animate(transform = bseg[1], time = total_time * bseg[2])
+			struck["body"] = bstarted ? bgoal : bcur
+	animate(src)
+	pixel_w = w1 * (one[1]["x"] + (one[2]["x"] - one[1]["x"]) * u) + w2 * (two[1]["x"] + (two[2]["x"] - two[1]["x"]) * u)
+	pixel_z = w1 * (one[1]["y"] + (one[2]["y"] - one[1]["y"]) * u) + w2 * (two[1]["y"] + (two[2]["y"] - two[1]["y"]) * u)
+	var/now_hop = one[1]["hop"] + (one[2]["hop"] - one[1]["hop"]) * u
+	if (now_hop > 3)
+		sync_shadow(TRUE)
+		animate(shadow)
+		shadow.alpha = 90
+	else if (shadow_shown)
+		animate(shadow)
+		shadow.alpha = 0
+		sync_shadow(FALSE)
+	finish_strike_body(one[1], one[2], two[2], left)
+	struck_exact = TRUE
 
 // ---- Looks ----
 
@@ -961,6 +1084,7 @@
 		qdel(P)
 		found = TRUE
 	if (found)
+		struck_exact = FALSE
 		take_up()
 
 /// Takes up a change of what is worn or held. Returns FALSE when that ends this view.
@@ -969,6 +1093,7 @@
 		filters = first.filters
 		if (direct_vis && length(filters))
 			to_direct(FALSE)
+		struck_exact = FALSE
 		hold()
 		return TRUE
 	var/mob/M = main.owner
@@ -1056,6 +1181,7 @@
 			struck[part] = null
 		else if (isnull(struck[part]) && !first.loop_running)
 			// Just taken up.
+			struck_exact = FALSE
 			var/list/now = pose_matrices()
 			if (now[P.joint])
 				animate(P)
@@ -1085,16 +1211,14 @@
 			return hand_x(s, facing)
 	return across ? 0 : middle
 
-/// Cached blended poses keyed by immutable quarter pose lists (A -> B -> "past facing joints"), bounded to 400 outer entries.
+/// Cached blended poses keyed by immutable quarter pose lists (A -> B -> "past f1 f2 joints hem holds"), bounded to 600 outer entries.
 var/global/list/limb_between_poses_kept = null
 
-/// Returns blend(A, B), cached when A and B are shared immutable quarter poses without skirts or held items.
+/// Returns blend(A, B), cached by shared immutable quarter pose lists (including skirts and held items).
 /obj/effect/limb_between/proc/blend_cached(list/A, list/B)
-	if (first.hem || length(side.holds))
-		return blend(A, B)
 	LAZYINITLIST(limb_between_poses_kept)
-	if (limb_between_poses_kept.len > 400)
-		limb_between_poses_kept.Cut(1, 200)
+	if (limb_between_poses_kept.len > 600)
+		limb_between_poses_kept.Cut(1, 300)
 	var/list/others = limb_between_poses_kept[A]
 	if (!others)
 		others = list()
@@ -1103,7 +1227,7 @@ var/global/list/limb_between_poses_kept = null
 	if (!kept)
 		kept = list()
 		others[B] = kept
-	var/key = "[past] [first.facing] [first.joints.type]"
+	var/key = "[past] [first.facing] [second.facing] [first.joints.type] [first.hem ? 1 : 0][side.holds["r"] ? 1 : 0][side.holds["l"] ? 1 : 0]"
 	. = kept[key]
 	if (!.)
 		. = blend(A, B)
@@ -1120,8 +1244,6 @@ var/global/list/limb_between_poses_kept = null
 	var/f2 = second.facing
 	var/m1 = J.joint_x("middle", null, f1)
 	var/m2 = J.joint_x("middle", null, f2)
-	var/ww1 = w1 * w1
-	var/ww2 = w2 * w2
 	. = list()
 	var/static/list/sides = null
 	if (!sides)
@@ -1186,8 +1308,6 @@ var/global/list/limb_between_poses_kept = null
 /// Returns the transform of a piece whose joint is at height y and whose far end at y2: from where the joint is seen from here to where that end is.
 /obj/effect/limb_between/proc/blend_part(matrix/A, matrix/B, x1, x2, y, y2, m1, m2)
 	var/x = w1 * (x1 - m1) + w2 * (x2 - m2)
-	var/ww1 = w1 * w1
-	var/ww2 = w2 * w2
 	var/ax1 = A.a * x1 + A.c - m1
 	var/bx2 = B.a * x2 + B.c - m2
 	var/ad1 = A.d * x1 + A.f
@@ -1225,6 +1345,7 @@ var/global/list/limb_between_poses_kept = null
 	animate(body)
 	body.transform = at["body"]
 	struck["body"] = at["body"]
+	struck_exact = TRUE
 
 /// Puts the whole body where it stands from its spot in a pose, seen from the one quarter and from the other.
 /obj/effect/limb_between/proc/place_at(list/P1, list/P2)
@@ -1269,27 +1390,20 @@ var/global/list/limb_between_moves_kept = null
 		if (layer != want_layer)
 			layer = want_layer
 
-/// Moves the pieces as the two rigs do. Each of one and two is list(from, to, time, easing, half of the body or null).
-/obj/effect/limb_between/proc/strike(list/one, list/two, cache_tracks = TRUE)
-	var/time = one[3]
+/// Looks up or computes the blended piecewise tracks for a move between one and two, caching when holder keys allow.
+/obj/effect/limb_between/proc/resolve_move_tracks(list/one, list/two, cache_tracks = TRUE)
 	var/kind = one[4]
-	var/only = one[5]
-	// Hold step: both rigs stayed on the exact same pose reference and pieces are already placed.
-	if (!only && one[1] == one[2] && two[1] == two[2] && struck.len)
-		if (!one[1]["hop"] && shadow_shown)
-			sync_shadow(FALSE)
-		return
 	var/list/tracks = null
 	var/key = null
-	var/more = null
+	var/more = FALSE
 	if (cache_tracks)
 		var/h1 = first.pose_holder_key(one[1], one[2])
 		var/h2 = h1 ? second.pose_holder_key(two[1], two[2]) : null
 		if (h2)
 			var/p1a = one[1] == last_first_pose ? last_first_key : limb_pose_key(one[1])
-			var/p1b = one[2] == one[1] ? p1a : (one[2] == first.pose && !isnull(first.pose_key) ? first.pose_key : limb_pose_key(one[2]))
+			var/p1b = one[2] == one[1] ? p1a : (one[2] == first.pose_key_for && !isnull(first.pose_key) ? first.pose_key : limb_pose_key(one[2]))
 			var/p2a = two[1] == one[1] ? p1a : (two[1] == last_second_pose ? last_second_key : limb_pose_key(two[1]))
-			var/p2b = two[2] == one[2] ? p1b : (two[2] == two[1] ? p2a : limb_pose_key(two[2]))
+			var/p2b = two[2] == one[2] ? p1b : (two[2] == two[1] ? p2a : (two[2] == second.pose_key_for && !isnull(second.pose_key) ? second.pose_key : limb_pose_key(two[2])))
 			last_first_pose = one[2]
 			last_first_key = p1b
 			last_second_pose = two[2]
@@ -1307,7 +1421,81 @@ var/global/list/limb_between_moves_kept = null
 		tracks = limb_tracks(blend_cached(first.pose_matrices(one[1]), second.pose_matrices(two[1])), stages, kind)
 		if (more)
 			limb_kept_between_moves()[key] = tracks
+	return tracks
+
+/// Moves the pieces as the two rigs do. Each of one and two is list(from, to, time, easing, half of the body or null).
+/obj/effect/limb_between/proc/strike(list/one, list/two, cache_tracks = TRUE)
+	var/time = one[3]
+	var/kind = one[4]
+	var/only = one[5]
+	// Hold step: both rigs stayed on the exact same pose reference and pieces are already placed.
+	if (!only && struck_exact && one[1] == one[2] && two[1] == two[2] && one[1] == last_first_pose && two[1] == last_second_pose && struck.len)
+		if (!one[1]["hop"] && shadow_shown)
+			sync_shadow(FALSE)
+		return
+	var/prev_first = last_first_pose
+	var/prev_second = last_second_pose
+	var/list/tracks = resolve_move_tracks(one, two, cache_tracks)
 	var/only_upper = only == "upper"
+	if (only)
+		struck_exact = FALSE
+	var/list/moving = (!only && struck_exact && one[1] == prev_first && two[1] == prev_second && !has_extra_pieces) ? limb_tracks_moving?[tracks] : null
+	if (moving)
+		for (var/joint in moving)
+			if (joint == "body")
+				carry(body, "body", tracks["body"], time, kind)
+				continue
+			var/obj/effect/limb_piece/P = active_pieces[joint]
+			var/list/track = tracks[joint]
+			if (!track)
+				continue
+			var/tlen = track.len
+			var/list/last_stretch = track[tlen]
+			var/matrix/goal = last_stretch[1]
+			if (P)
+				var/matrix/now = struck[joint]
+				if (!(tlen == 1 && now && (now == goal || (abs(now.a - goal.a) <= 0.0005 && abs(now.b - goal.b) <= 0.0005 && abs(now.c - goal.c) <= 0.03 && abs(now.d - goal.d) <= 0.0005 && abs(now.e - goal.e) <= 0.0005 && abs(now.f - goal.f) <= 0.03))))
+					if (tlen == 1)
+						switch (kind)
+							if ("line")
+								animate(P, transform = goal, time = time)
+							if ("in")
+								animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_IN)
+							if ("out")
+								animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_OUT)
+							else
+								animate(P, transform = goal, time = time, easing = SINE_EASING)
+					else
+						var/list/stretch = track[1]
+						animate(P, transform = stretch[1], time = time * stretch[2])
+						for (var/i = 2 to tlen)
+							stretch = track[i]
+							animate(transform = stretch[1], time = time * stretch[2])
+					struck[joint] = goal
+			if (joint == "head")
+				var/obj/effect/limb_piece/G = active_pieces["gear"]
+				if (G)
+					var/matrix/gnow = struck["gear"]
+					if (!(tlen == 1 && gnow && (gnow == goal || (abs(gnow.a - goal.a) <= 0.0005 && abs(gnow.b - goal.b) <= 0.0005 && abs(gnow.c - goal.c) <= 0.03 && abs(gnow.d - goal.d) <= 0.0005 && abs(gnow.e - goal.e) <= 0.0005 && abs(gnow.f - goal.f) <= 0.03))))
+						if (tlen == 1)
+							switch (kind)
+								if ("line")
+									animate(G, transform = goal, time = time)
+								if ("in")
+									animate(G, transform = goal, time = time, easing = QUAD_EASING | EASE_IN)
+								if ("out")
+									animate(G, transform = goal, time = time, easing = QUAD_EASING | EASE_OUT)
+								else
+									animate(G, transform = goal, time = time, easing = SINE_EASING)
+						else
+							var/list/gstretch = track[1]
+							animate(G, transform = gstretch[1], time = time * gstretch[2])
+							for (var/i = 2 to tlen)
+								gstretch = track[i]
+								animate(transform = gstretch[1], time = time * gstretch[2])
+						struck["gear"] = goal
+		finish_strike_body(one[1], one[2], two[2], time)
+		return
 	for (var/part in active_pieces)
 		var/obj/effect/limb_piece/P = active_pieces[part]
 		if (only && limb_upper(P.joint) != only_upper)
@@ -1319,7 +1507,7 @@ var/global/list/limb_between_moves_kept = null
 		var/list/last_stretch = track[tlen]
 		var/matrix/goal = last_stretch[1]
 		var/matrix/now = struck[part]
-		if (tlen == 1 && now && (now == goal || (now.a == goal.a && now.b == goal.b && now.c == goal.c && now.d == goal.d && now.e == goal.e && now.f == goal.f)))
+		if (tlen == 1 && now && (now == goal || (abs(now.a - goal.a) <= 0.0005 && abs(now.b - goal.b) <= 0.0005 && abs(now.c - goal.c) <= 0.03 && abs(now.d - goal.d) <= 0.0005 && abs(now.e - goal.e) <= 0.0005 && abs(now.f - goal.f) <= 0.03)))
 			continue
 		if (tlen == 1)
 			switch (kind)
@@ -1346,6 +1534,8 @@ var/global/list/limb_between_moves_kept = null
 		return
 	carry(body, "body", tracks["body"], time, kind)
 	finish_strike_body(one[1], one[2], two[2], time)
+	if (!only)
+		struck_exact = TRUE
 
 /// Moves one piece through its transforms, unless it is where it should be already.
 /obj/effect/limb_between/proc/carry(atom/movable/P, part, list/track, time, kind)
@@ -1355,7 +1545,7 @@ var/global/list/limb_between_moves_kept = null
 	var/list/stretch = track[tlen]
 	var/matrix/goal = stretch[1]
 	var/matrix/now = struck[part]
-	if (tlen == 1 && now && (now == goal || (now.a == goal.a && now.b == goal.b && now.c == goal.c && now.d == goal.d && now.e == goal.e && now.f == goal.f)))
+	if (tlen == 1 && now && (now == goal || (abs(now.a - goal.a) <= 0.0005 && abs(now.b - goal.b) <= 0.0005 && abs(now.c - goal.c) <= 0.03 && abs(now.d - goal.d) <= 0.0005 && abs(now.e - goal.e) <= 0.0005 && abs(now.f - goal.f) <= 0.03)))
 		return
 	if (tlen == 1)
 		switch (kind)
@@ -1400,17 +1590,22 @@ var/global/list/limb_between_loops = null
 		kept[key] = tracks
 	var/only = one[4]
 	var/only_upper = only == "upper"
+	struck_exact = FALSE
 	for (var/part in active_pieces)
 		var/obj/effect/limb_piece/P = active_pieces[part]
 		if (only && limb_upper(P.joint) != only_upper)
 			continue
 		if (!tracks[1][P.joint])
 			continue
-		limb_loop(P, tracks, P.joint, one[2], one[3])
-		struck[part] = null
+		if (limb_loop(P, tracks, P.joint, one[2], one[3]))
+			struck[part] = null
+		else
+			struck[part] = tracks[one[2] + 1][P.joint]
 	if (!only_upper)
-		limb_loop(body, tracks, "body", one[2], one[3])
-		struck["body"] = null
+		if (limb_loop(body, tracks, "body", one[2], one[3]))
+			struck["body"] = null
+		else
+			struck["body"] = tracks[one[2] + 1]["body"]
 	if (shadow_shown)
 		animate(shadow, alpha = 0, time = 1)
 		sync_shadow(FALSE)

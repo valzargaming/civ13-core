@@ -83,6 +83,7 @@ var/global/list/limb_gait_tracks = null
 	if (busy)
 		pose = half_pose(arms, "upper")
 	pose_key = null
+	pose_key_for = null
 
 /// Returns the key of its round the gait is at.
 /obj/effect/limb_rig/proc/gait_phase()
@@ -94,12 +95,16 @@ var/global/list/limb_gait_tracks = null
 	if (!only || (!loop_running && world.time >= moving_until))
 		show_due_cuts()
 	loop_running = TRUE
+	struck_exact = FALSE
+	struck_pose = null
 	move_now = null
 	if (has_active_betweens())
 		tell("loop", list(tracks, phase, time, only))
 	if (!hung)
 		return
 	var/watching = !by && core_hooks().limb_tracks_watched()
+	if (watching && direct_vis)
+		to_direct(FALSE)
 	var/only_upper = only == "upper"
 	var/merged_head = cut_up && outfit?.headgear
 	for (var/part in active_pieces)
@@ -108,38 +113,67 @@ var/global/list/limb_gait_tracks = null
 			continue
 		if (!tracks[1][P.joint])
 			continue
-		limb_loop(P, tracks, P.joint, phase, time)
-		struck[part] = null
-		if (watching)
-			on_piece_looped(part, tracks, P.joint, phase, time)
-			if (part == "torso" && cut_up)
-				on_piece_looped("fill", tracks, P.joint, phase, time)
-			else if (part == "head" && merged_head)
-				on_piece_looped("gear", tracks, P.joint, phase, time)
+		if (limb_loop(P, tracks, P.joint, phase, time))
+			struck[part] = null
+			if (watching)
+				on_piece_looped(part, tracks, P.joint, phase, time)
+				if (part == "torso" && cut_up)
+					on_piece_looped("fill", tracks, P.joint, phase, time)
+				else if (part == "head" && merged_head)
+					on_piece_looped("gear", tracks, P.joint, phase, time)
+		else
+			var/matrix/M = tracks[phase + 1][P.joint]
+			struck[part] = M
+			if (watching)
+				on_piece_placed(part, M)
+				if (part == "torso" && cut_up)
+					on_piece_placed("fill", M)
+				else if (part == "head" && merged_head)
+					on_piece_placed("gear", M)
 	if (!only_upper)
-		limb_loop(body, tracks, "body", phase, time)
-		struck["body"] = null
-		if (watching)
-			on_piece_looped("body", tracks, "body", phase, time)
+		if (limb_loop(body, tracks, "body", phase, time))
+			struck["body"] = null
+			if (watching)
+				on_piece_looped("body", tracks, "body", phase, time)
+		else
+			var/matrix/BM = tracks[phase + 1]["body"]
+			struck["body"] = BM
+			if (watching)
+				on_piece_placed("body", BM)
 
 /// Runs one piece round its keys for as long as it lasts, from the key phase.
 /obj/effect/limb_rig/proc/loop_piece(atom/movable/P, part, list/tracks, joint, phase, time)
-	limb_loop(P, tracks, joint, phase, time)
-	struck[part] = null // never where it was last sent
-	if (!by && core_hooks().limb_tracks_watched())
-		on_piece_looped(part, tracks, joint, phase, time)
+	if (limb_loop(P, tracks, joint, phase, time))
+		struck[part] = null // never where it was last sent
+		if (!by && core_hooks().limb_tracks_watched())
+			on_piece_looped(part, tracks, joint, phase, time)
+	else
+		var/matrix/M = tracks[phase + 1][joint]
+		struck[part] = M
+		if (!by && core_hooks().limb_tracks_watched())
+			on_piece_placed(part, M)
 
-/// Runs a piece round the transforms of its joint for as long as it lasts, from the key phase.
+/// Runs a piece round the transforms of its joint for as long as it lasts, from the key phase. Returns FALSE when the joint is constant across every key and only needed a snap.
 /proc/limb_loop(atom/movable/P, list/tracks, joint, phase, time)
 	var/list/at = tracks[phase + 1]
+	var/matrix/M0 = at[joint]
+	var/same = TRUE
+	for (var/i = 1 to tracks.len)
+		var/matrix/Mi = tracks[i][joint]
+		if (!limb_same_matrix(M0, Mi))
+			same = FALSE
+			break
 	animate(P)
-	P.transform = at[joint]
+	P.transform = M0
+	if (same)
+		return FALSE
 	for (var/i = 1 to tracks.len)
 		at = tracks[(phase + i) % tracks.len + 1]
 		if (i == 1)
 			animate(P, transform = at[joint], time = time, loop = -1)
 		else
 			animate(transform = at[joint], time = time)
+	return TRUE
 
 /// Waits for the last step, then ends the walk.
 /obj/effect/limb_rig/proc/walk_on(me)
