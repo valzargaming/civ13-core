@@ -324,16 +324,36 @@ function modeMatchesFilter(mode) {
   return true;
 }
 
-async function copyAddress(value, statusEl) {
+async function copyAddress(value, statusEl, buttonEl) {
+  let ok = false;
   try {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       await navigator.clipboard.writeText(value);
-    } else {
-      throw new Error('clipboard unavailable');
+      ok = true;
     }
+  } catch { /* fall through to textarea fallback */ }
+  if (!ok) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      ta.style.left = '-9999px';
+      document.body.append(ta);
+      ta.select();
+      ok = document.execCommand('copy');
+      ta.remove();
+    } catch { ok = false; }
+  }
+  if (ok) {
     statusEl.textContent = 'Copied';
+    if (buttonEl) {
+      buttonEl.textContent = 'Copied';
+      setTimeout(() => { if (buttonEl.textContent === 'Copied') buttonEl.textContent = 'Copy address'; }, 2400);
+    }
     setTimeout(() => { if (statusEl.textContent === 'Copied') statusEl.textContent = ''; }, 2400);
-  } catch {
+  } else {
     statusEl.textContent = 'Select address to copy';
   }
 }
@@ -360,12 +380,14 @@ function buildModeCard(mode) {
       actions.push(el('a', { className: 'btn-link plain', href: mode.join_url, textContent: 'BYOND' }));
     }
   } else if (mode.kind === 'page') {
-    actions.push(el('a', { className: 'btn-link', href: withQuery(mode.href), textContent: `Open ${mode.name}` }));
+    actions.push(el('a', { className: 'btn-link', href: withQuery(mode.href, { view: null, mode: null, game: null }), textContent: `Open ${mode.name}` }));
   } else {
     if (mode.join_url) {
       const status = el('span', { className: 'mode-copy-status', role: 'status', 'aria-live': 'polite' });
+      const copyBtn = el('button', { type: 'button', className: 'plain', textContent: 'Copy address' });
+      copyBtn.addEventListener('click', () => copyAddress(mode.join_url, status, copyBtn));
       actions.push(el('a', { className: 'btn-link', href: mode.join_url, textContent: 'Join in BYOND' }));
-      actions.push(el('button', { type: 'button', className: 'plain', textContent: 'Copy address', onClick: () => copyAddress(mode.join_url, status) }));
+      actions.push(copyBtn);
       actions.push(status);
     }
   }
@@ -395,7 +417,7 @@ async function enterMode(modeId, { fresh = false, tab = 'live' } = {}) {
   const mode = modes.find(m => m.id === modeId);
   if (!mode) return;
   if (mode.kind === 'page') {
-    location.href = withQuery(mode.href);
+    location.href = withQuery(mode.href, { view: null, mode: null, game: null });
     return;
   }
   if (mode.kind !== 'live') return;
@@ -617,7 +639,7 @@ if (gameSelect) {
     const next = modes.find(m => m.id === gameSelect.value);
     if (!next) return;
     if (next.kind === 'page') {
-      location.href = withQuery(next.href);
+      location.href = withQuery(next.href, { view: null, mode: null, game: null });
       return;
     }
     if (next.id === activeGame?.id) return;
@@ -647,7 +669,7 @@ loadModes({ preserveSelection: false }).then(ok => {
   if (requestedMode) {
     const match = modes.find(m => m.id === requestedMode);
     if (match?.kind === 'page') {
-      location.href = withQuery(match.href);
+      location.href = withQuery(match.href, { view: null, mode: null, game: null });
       return;
     }
     if (match?.kind === 'live') {

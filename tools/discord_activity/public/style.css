@@ -189,8 +189,8 @@ canvas.stale { opacity: .35; }
 #inspector { flex: none; display: flex; flex-direction: column; border-bottom: 1px solid var(--line); background: var(--bg-elev); }
 #inspector-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 6px; }
 #inspector-bar button { min-height: 30px; padding: 0 8px; font-size: 13px; }
-#inspector-tabs { flex: 1; min-width: 0; display: flex; gap: 3px; }
-#inspector-tabs button { flex: 1; min-width: 0; color: var(--text); background: var(--bg-elev); border-color: var(--line-strong); padding: 0 6px; }
+#inspector-tabs { flex: 1 1 100%; order: 1; min-width: 0; display: flex; gap: 3px; }
+#inspector-tabs button { flex: 1; min-width: max-content; color: var(--text); background: var(--bg-elev); border-color: var(--line-strong); padding: 0 8px; }
 #inspector-tabs button[aria-selected="true"] { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); font-weight: 600; }
 #inspector-panel { max-height: 38vh; overflow: auto; padding: 6px 8px 8px; font-size: 13px; }
 #inspector.collapsed #inspector-bar { justify-content: space-between; }
@@ -267,7 +267,7 @@ input:focus-visible { outline: 2px solid #ffd985; outline-offset: 1px; }
 .mod-btn[data-state="once"] { color: #211c16; background: #d9b45b; border-color: #ffd985; font-weight: 600; }
 .mod-btn[data-state="lock"] { color: #211c16; background: #ffd985; border-color: #fff0c2; font-weight: 700; box-shadow: inset 0 0 0 1px #211c16; }
 #pad { display: none; }
-#acts { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); align-content: start; gap: 4px; }
+#acts { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); align-content: start; gap: 4px; }
 #acts button { display: flex; align-items: center; justify-content: space-between; gap: 2px; min-width: 0; min-height: 30px; padding: 0 6px; font-size: 13px; }
 #acts .extra { display: none; }
 #acts button[aria-pressed="true"] { color: #211c16; background: #d9b45b; border-color: #ffd985; font-weight: 600; }
@@ -282,11 +282,11 @@ body:not(.playing) #loud { display: none; }
 #stage > #play { place-self: end center; z-index: 1; margin-bottom: 7cqh; min-width: 180px; min-height: 52px; font-size: 20px; font-weight: 600; box-shadow: 0 2px 12px #000a; }
 
 /* While a character is played the bar at the top is a menu, so that the view has the whole height. */
-.playing:not(.planning):not(.hubbing) header { display: none; }
-.playing.top-open:not(.planning):not(.hubbing) header { position: fixed; z-index: 950; right: 8px; bottom: 8px; display: grid; justify-content: stretch; align-items: stretch; gap: 10px; width: 284px; padding: 12px; background: var(--bg-elev); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow); }
-.top-open:not(.planning):not(.hubbing) nav, .top-open:not(.planning):not(.hubbing) #character { display: grid; gap: 8px; }
-.top-open:not(.planning):not(.hubbing) #character label { justify-content: space-between; }
-.top-open:not(.planning):not(.hubbing) h1 { order: -1; }
+.playing:not(.planning):not(.hubbing):not(.lobby) header { display: none; }
+.playing.top-open:not(.planning):not(.hubbing):not(.lobby) header { position: fixed; z-index: 950; right: 8px; bottom: 8px; display: grid; justify-content: stretch; align-items: stretch; gap: 10px; width: 284px; padding: 12px; background: var(--bg-elev); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow); }
+.top-open:not(.planning):not(.hubbing):not(.lobby) nav, .top-open:not(.planning):not(.hubbing):not(.lobby) #character { display: grid; gap: 8px; }
+.top-open:not(.planning):not(.hubbing):not(.lobby) #character label { justify-content: space-between; }
+.top-open:not(.planning):not(.hubbing):not(.lobby) h1 { order: -1; }
 
 @media (pointer: coarse) {
   #pad { flex: none; display: grid; grid-template-columns: repeat(3, 46px); gap: 3px; touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -303,7 +303,7 @@ body:not(.playing) #loud { display: none; }
   #acts [data-press="combat stance"] { grid-column: span 2; }
   .playing #open-top { display: block; place-self: start; z-index: 2; width: 44px; min-height: 44px; margin: 6px; padding: 0; font-size: 20px; }
   #view-zoom { min-width: 44px; min-height: 44px; }
-  .playing.top-open:not(.planning):not(.hubbing) header { top: calc(var(--edge) + 56px); left: 6px; right: auto; bottom: auto; }
+  .playing.top-open:not(.planning):not(.hubbing):not(.lobby) header { top: calc(var(--edge) + 56px); left: 6px; right: auto; bottom: auto; }
 }
 @media (max-aspect-ratio: 1/1) {
   main { flex-direction: column; }
