@@ -178,3 +178,7 @@ var/global/datum/limb_joints/limb_joints_shared = null
 /// on_track_played(), on_piece_placed() and on_piece_looped().
 /datum/core_hooks/proc/limb_tracks_watched()
 	return FALSE
+
+/// TRUE while any client is actively rendering from V's render_target (prevents pausing or unhanging V while watched).
+/datum/core_hooks/proc/limb_view_watched(atom/movable/V)
+	return FALSE
