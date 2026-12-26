@@ -14,12 +14,12 @@ var/global/datum/subsystem/env_radiation/SSenv_radiation
 #ifdef SPACEMAN_DMM
 	set SpacemanDMM_return_type = /datum/subsystem/env_radiation
 #endif
-	if (SSenv_radiation)
+	if (SSenv_radiation && !QDELETED(SSenv_radiation))
 		return SSenv_radiation
 	var/datum/scheduler/M = scheduler()
-	if (M)
+	if (M && M.subsystems)
 		var/datum/subsystem/env_radiation/found = M.get(/datum/subsystem/env_radiation)
-		if (found)
+		if (found && !QDELETED(found))
 			SSenv_radiation = found
 			if (!SSenv_radiation.initialized)
 				SSenv_radiation.Initialize()
@@ -155,6 +155,7 @@ var/global/datum/subsystem/env_radiation/SSenv_radiation
 	return TRUE
 
 /datum/subsystem/env_radiation/fire(resumed = FALSE)
+	SHOULD_NOT_SLEEP(TRUE)
 	if (core_hooks().save_in_progress() || core_hooks().load_in_progress())
 		return
 	if (!needs_tick())

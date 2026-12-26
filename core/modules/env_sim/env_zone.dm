@@ -47,7 +47,7 @@
 	var/sealed = TRUE
 	var/active = FALSE
 	var/ambient_profile_id = null
-	// Conserved gas species (kmol / env_sim molar units) and gas temperature in Kelvin.
+	// Conserved gas species (moles) and gas temperature in Kelvin.
 	var/mol_o2 = 0
 	var/mol_n2 = 0
 	var/mol_co2 = 0

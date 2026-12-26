@@ -485,7 +485,7 @@
 				NZ.revision = srev + 1
 			if (!NZ.ambient_profile_id && sprof)
 				NZ.ambient_profile_id = sprof
-			if (!isnull(sgrav) && isnull(NZ.gravity_override))
+			if (!isnull(sgrav) && isnull(NZ.gravity_override) && length(new_zones) == 1)
 				NZ.gravity_override = sgrav
 			var/add_total = (so2 + sn2 + sco2 + stox) * frac
 			if (add_total > 0)

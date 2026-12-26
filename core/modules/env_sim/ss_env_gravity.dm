@@ -9,12 +9,12 @@ var/global/datum/subsystem/env_gravity/SSenv_gravity
 #ifdef SPACEMAN_DMM
 	set SpacemanDMM_return_type = /datum/subsystem/env_gravity
 #endif
-	if (SSenv_gravity)
+	if (SSenv_gravity && !QDELETED(SSenv_gravity))
 		return SSenv_gravity
 	var/datum/scheduler/M = scheduler()
-	if (M)
+	if (M && M.subsystems)
 		var/datum/subsystem/env_gravity/found = M.get(/datum/subsystem/env_gravity)
-		if (found)
+		if (found && !QDELETED(found))
 			SSenv_gravity = found
 			if (!SSenv_gravity.initialized)
 				SSenv_gravity.Initialize()
@@ -140,6 +140,7 @@ var/global/datum/subsystem/env_gravity/SSenv_gravity
 	return moved_count
 
 /datum/subsystem/env_gravity/fire(resumed = FALSE)
+	SHOULD_NOT_SLEEP(TRUE)
 	if (core_hooks().save_in_progress() || core_hooks().load_in_progress())
 		return
 	if (!resumed)
