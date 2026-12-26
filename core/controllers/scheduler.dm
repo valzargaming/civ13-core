@@ -74,6 +74,7 @@ var/global/datum/scheduler/scheduler_instance = null
 	var/tmp/cost_average = 0
 	var/tmp/init_seconds = 0
 	var/tmp/failures = 0
+	var/tmp/overruns = 0
 
 /// Sets the subsystem up once, before anything fires. Returns SS_INIT_SUCCESS, SS_INIT_FAILURE or SS_INIT_NO_NEED.
 /datum/subsystem/proc/Initialize()
@@ -111,7 +112,10 @@ var/global/datum/scheduler/scheduler_instance = null
 		core_hooks().caught_error(E, "Scheduler: [name]")
 	if (fire_started != world.time)
 		before = world.tick_usage // it slept, so what this tick used says nothing about it
-	cost += max(0, world.tick_usage - before)
+	var/delta = max(0, world.tick_usage - before)
+	cost += delta
+	if (fire_started == world.time && ((state != SS_PAUSING && delta > max(0, scheduler_share_limit - before)) || world.tick_usage > scheduler_tick_limit))
+		overruns++
 	told_stuck = FALSE
 	if (failed)
 		failures++
@@ -140,7 +144,8 @@ var/global/datum/scheduler/scheduler_instance = null
 		return "[name]: stopped"
 	if (flags & SS_NO_FIRE)
 		return "[name]: no fire"
-	return "[name]: [round(cost_average, 0.1)]% of a tick, fired [times_fired] times"
+	var/extra = overruns > 0 ? " (overruns: [overruns])" : ""
+	return "[name]: [round(cost_average, 0.1)]% of a tick, fired [times_fired] times[extra]"
 
 /datum/scheduler
 	// Subsystems by priority, highest first.

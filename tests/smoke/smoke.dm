@@ -2931,6 +2931,171 @@ var/global/smoke_failed = FALSE
 	buf_ss.id = null
 	buf_ss.mode = null
 
+	// Milestone 1: Binary min-heap timers (200-timer ordering, FIFO ties, mid/tail/deferred deltimer,
+	// TIMER_LOOP self-cancel, TIMER_UNIQUE + TIMER_OVERRIDE, qdel cleanup, next_seq wrap).
+	var/datum/subsystem/timer/heap_ss = new
+	var/list/heap_ids = new/list(200)
+	smoke_heap_log = list()
+	for (var/hi in 1 to 200)
+		var/hw = ((hi * 37) % 20) + 1
+		heap_ids[hi] = heap_ss.add(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_heap_record), "[hw]|[hi]"), hw, 0)
+	var/heap_ok = (heap_ss.queue.len == 200)
+	if (heap_ok)
+		for (var/hk in 1 to heap_ss.queue.len)
+			var/datum/timer/ht = heap_ss.queue[hk]
+			if (ht.heap_index != hk)
+				heap_ok = FALSE
+				break
+			if (hk > 1 && heap_ss._timer_before(ht, heap_ss.queue[hk >> 1]))
+				heap_ok = FALSE
+				break
+	smoke_check(heap_ok, "200-timer binary min-heap maintains heap_index and ordering on scrambled inserts")
+
+	// Cancel tail, mid-heap (two positions to exercise both sift_up and sift_down), and verify invariant.
+	var/del_tail_id = heap_ss.queue[heap_ss.queue.len].id
+	var/del_mid1_id = heap_ss.queue[100].id
+	var/del_mid2_id = heap_ss.queue[37].id
+	smoke_check(heap_ss.remove(del_tail_id) && heap_ss.remove(del_mid1_id) && heap_ss.remove(del_mid2_id) && !heap_ss.remove(del_mid1_id), "heap remove cancels tail and mid-heap timers")
+	var/heap_after_del_ok = (heap_ss.queue.len == 197)
+	if (heap_after_del_ok)
+		for (var/hk in 1 to heap_ss.queue.len)
+			var/datum/timer/ht = heap_ss.queue[hk]
+			if (ht.heap_index != hk)
+				heap_after_del_ok = FALSE
+				break
+			if (hk > 1 && heap_ss._timer_before(ht, heap_ss.queue[hk >> 1]))
+				heap_after_del_ok = FALSE
+				break
+	smoke_check(heap_after_del_ok, "200-timer heap invariant and heap_index stay valid after tail and mid-heap deletes")
+
+	// Drain all 197 remaining timers and verify non-decreasing wait and FIFO sequence within equal waits.
+	for (var/datum/timer/ht in heap_ss.queue)
+		ht.fire_time -= 25 * world.tick_lag
+	var/saved_share_for_heap = scheduler_share_limit
+	scheduler_share_limit = 100000
+	heap_ss.fire(FALSE)
+	var/order_ok = (smoke_heap_log.len == 197)
+	var/prev_w = -1
+	var/prev_seq = -1
+	for (var/entry in smoke_heap_log)
+		var/sep = findtext(entry, "|")
+		var/cw = text2num(copytext(entry, 1, sep))
+		var/ci = text2num(copytext(entry, sep + 1))
+		if (cw < prev_w || (cw == prev_w && ci <= prev_seq))
+			order_ok = FALSE
+			break
+		prev_w = cw
+		prev_seq = ci
+	smoke_check(order_ok && !length(heap_ss.queue) && isnull(heap_ss.by_id), "binary min-heap drains in strict fire_time and FIFO tie-break order")
+
+	// TIMER_LOOP self-cancel inside fire() (when loop timer sits in deferred_queue).
+	var/datum/smoke_heap_loop/self_loop = new
+	self_loop.stop_at = 3
+	self_loop.host = heap_ss
+	self_loop.timer_id = heap_ss.add(CALLBACK(self_loop, TYPE_PROC_REF(/datum/smoke_heap_loop, tick)), 1, TIMER_LOOP)
+	for (var/round_i in 1 to 4)
+		for (var/datum/timer/ht in heap_ss.queue)
+			ht.fire_time = world.time
+		heap_ss.fire(FALSE)
+	smoke_check(self_loop.fires == 3 && !length(heap_ss.queue) && isnull(heap_ss.deferred_queue) && (!heap_ss.by_id || !heap_ss.by_id[self_loop.timer_id]), "TIMER_LOOP self-cancel inside callback removes deferred re-enqueue cleanly")
+
+	// Also test public addtimer/deltimer TIMER_LOOP self-cancel through timer_subsystem().
+	var/datum/smoke_heap_loop/pub_loop = new
+	pub_loop.stop_at = 2
+	pub_loop.use_public = TRUE
+	pub_loop.timer_id = addtimer(CALLBACK(pub_loop, TYPE_PROC_REF(/datum/smoke_heap_loop, tick)), world.tick_lag, TIMER_LOOP)
+	for (var/round_i in 1 to 3)
+		sleep(world.tick_lag)
+		timer_subsystem().fire(FALSE)
+	smoke_check(pub_loop.fires == 2 && isnull(timeleft(pub_loop.timer_id)), "public addtimer/deltimer TIMER_LOOP self-cancel stops cleanly")
+
+	// Regression: TIMER_LOOP re-enqueue gets a fresh monotonic seq so an earlier oneshot at the same fire_time runs first.
+	smoke_heap_log = list()
+	var/fifo_loop_id = heap_ss.add(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_heap_record), "loop"), world.tick_lag, TIMER_LOOP)
+	heap_ss.add(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_heap_record), "oneshot"), world.tick_lag * 2, 0)
+	sleep(world.tick_lag)
+	heap_ss.fire(FALSE)
+	sleep(world.tick_lag)
+	heap_ss.fire(FALSE)
+	heap_ss.remove(fifo_loop_id)
+	smoke_check(smoke_heap_log.len == 3 && smoke_heap_log[1] == "loop" && smoke_heap_log[2] == "oneshot" && smoke_heap_log[3] == "loop", "TIMER_LOOP re-enqueue preserves FIFO ordering behind earlier oneshot at equal fire_time")
+
+	// Same-round deferral, deferred deltimer, deferred TIMER_UNIQUE + TIMER_OVERRIDE, and qdel during fire().
+	var/datum/smoke_heap_defer_target/defer_host = new
+	defer_host.ss = heap_ss
+	heap_ss.add(CALLBACK(defer_host, TYPE_PROC_REF(/datum/smoke_heap_defer_target, trigger)), 1, 0)
+	heap_ss.queue[1].fire_time = world.time
+	heap_ss.fire(FALSE)
+	smoke_check(!heap_ss.firing && isnull(heap_ss.deferred_queue) && defer_host.fired == 0 && length(heap_ss.queue) == 2 && defer_host.kept_override_id && defer_host.kept_defer_id, "timers queued during fire() defer to next round and support deferred deltimer, TIMER_OVERRIDE, and qdel")
+	for (var/datum/timer/ht in heap_ss.queue)
+		ht.fire_time = world.time
+	heap_ss.fire(FALSE)
+	scheduler_share_limit = saved_share_for_heap
+	smoke_check(defer_host.fired == 2 && defer_host.last_tag == "same-key" && !length(heap_ss.queue), "deferred timers flush into heap and execute with override semantics")
+	qdel(defer_host)
+
+	// Float32 next_seq wrap guard (> 16777215) preserves relative seq order and heap invariant.
+	var/datum/timer/wrap_pre = null
+	var/pre_id = heap_ss.add(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_heap_record), "wrap_pre"), 10, 0)
+	wrap_pre = heap_ss.by_id[pre_id]
+	var/pre_old_seq = wrap_pre.seq
+	heap_ss.next_seq = 16777214
+	var/wrap_id1 = heap_ss.add(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_heap_record), "wrap_1"), 10, 0)
+	var/wrap_id2 = heap_ss.add(CALLBACK(GLOBAL_PROC, GLOBAL_PROC_REF(smoke_heap_record), "wrap_2"), 10, 0)
+	var/datum/timer/wt1 = heap_ss.by_id[wrap_id1]
+	var/datum/timer/wt2 = heap_ss.by_id[wrap_id2]
+	smoke_check(pre_old_seq > 0 && heap_ss.next_seq <= 10 && wrap_pre.seq < wt1.seq && wt1.seq < wt2.seq && heap_ss.queue[1] == wrap_pre, "next_seq wrap guard re-keys active timers in relative seq order")
+	heap_ss.remove(pre_id)
+	heap_ss.remove(wrap_id1)
+	heap_ss.remove(wrap_id2)
+
+	// Milestone 1: core_profile_snapshot(FALSE) vs core_profile_snapshot(TRUE) + PROFILE_STOP cleanup.
+	var/list/snap_proc_only = core_profile_snapshot(FALSE)
+	smoke_check(islist(snap_proc_only) && istext(snap_proc_only["procs"]) && isnull(snap_proc_only["sendmaps"]), "core_profile_snapshot(FALSE) returns procs JSON and omits sendmaps")
+	world.Profile(PROFILE_START)
+	world.Profile(PROFILE_START, "sendmaps")
+	var/list/snap_both = core_profile_snapshot(TRUE)
+	world.Profile(PROFILE_STOP)
+	world.Profile(PROFILE_STOP, "sendmaps")
+	smoke_check(islist(snap_both) && istext(snap_both["procs"]) && istext(snap_both["sendmaps"]) && islist(json_decode(snap_both["procs"])) && islist(json_decode(snap_both["sendmaps"])), "core_profile_snapshot(TRUE) captures both procs and sendmaps JSON cleanly")
+
+	// Milestone 1: Scheduler overrun counter vs cooperative MC_TICK_CHECK yield.
+	var/saved_tick_lim = scheduler_tick_limit
+	var/saved_share_lim = scheduler_share_limit
+	sleep(1)
+	var/base_u = world.tick_usage
+	scheduler_share_limit = base_u + 5
+	scheduler_tick_limit = base_u + 40
+	var/datum/subsystem/smoke_yield_probe/yield_probe = new
+	yield_probe.name = "Smoke yield"
+	yield_probe.state = SS_RUNNING
+	yield_probe.ignite(FALSE)
+	smoke_check(yield_probe.state == SS_PAUSED && yield_probe.overruns == 0 && !findtext(yield_probe.stat_entry(), "(overruns:"), "cooperative MC_TICK_CHECK yield within tick_limit does not increment overruns")
+
+	sleep(1)
+	base_u = world.tick_usage
+	scheduler_share_limit = base_u + 5
+	scheduler_tick_limit = base_u + 40
+	var/datum/subsystem/smoke_overrun_probe/overrun_probe = new
+	overrun_probe.name = "Smoke overrun"
+	overrun_probe.target_usage = base_u + 10
+	overrun_probe.state = SS_RUNNING
+	overrun_probe.ignite(FALSE)
+	smoke_check(overrun_probe.overruns == 1 && findtext(overrun_probe.stat_entry(), "(overruns: 1)"), "unpaused share-budget breach increments overruns and displays in stat_entry")
+
+	sleep(1)
+	base_u = world.tick_usage
+	scheduler_share_limit = base_u + 15
+	scheduler_tick_limit = base_u + 5
+	var/datum/subsystem/smoke_yield_probe/limit_probe = new
+	limit_probe.name = "Smoke limit"
+	limit_probe.state = SS_RUNNING
+	limit_probe.ignite(FALSE)
+	smoke_check(limit_probe.overruns == 1, "exceeding scheduler_tick_limit on exit increments overruns even after pause")
+
+	scheduler_tick_limit = saved_tick_lim
+	scheduler_share_limit = saved_share_lim
+
 /datum/smoke_http_client_transport
 	var/calls = 0
 	var/last_method = null
@@ -3096,3 +3261,67 @@ var/global/smoke_failed = FALSE
 
 /datum/core_hooks/smoke_scratch/persistence_scratch_dir()
 	return scratch_dir
+
+var/global/list/smoke_heap_log = null
+
+/proc/smoke_heap_record(tag)
+	LAZYADD(smoke_heap_log, tag)
+
+/datum/smoke_heap_loop
+	var/datum/subsystem/timer/host = null
+	var/use_public = FALSE
+	var/timer_id = null
+	var/fires = 0
+	var/stop_at = 3
+
+/datum/smoke_heap_loop/proc/tick()
+	fires++
+	if (fires >= stop_at && timer_id)
+		if (use_public)
+			deltimer(timer_id)
+		else
+			host.remove(timer_id)
+
+/datum/smoke_heap_defer_target
+	var/datum/subsystem/timer/ss = null
+	var/fired = 0
+	var/last_tag = null
+	var/kept_defer_id = null
+	var/kept_override_id = null
+
+/datum/smoke_heap_defer_target/proc/record(tag)
+	fired++
+	last_tag = tag
+
+/datum/smoke_heap_defer_target/proc/trigger()
+	// 1) Queue a deferred timer and keep it
+	kept_defer_id = ss.add(CALLBACK(src, PROC_REF(record), "deferred-kept"), 1, 0)
+	// 2) Queue a deferred timer and cancel it immediately while firing == TRUE
+	var/cancelled_id = ss.add(CALLBACK(src, PROC_REF(record), "deferred-cancelled"), 1, 0)
+	ss.remove(cancelled_id)
+	// 3) Queue a unique timer and override it with identical timer_key while firing == TRUE
+	var/uk1 = ss.add(CALLBACK(src, PROC_REF(record), "same-key"), 5, TIMER_UNIQUE)
+	var/uk2 = ss.add(CALLBACK(src, PROC_REF(record), "same-key"), 1, TIMER_UNIQUE | TIMER_OVERRIDE)
+	if (uk1 != uk2 && !ss.by_id?[uk1])
+		kept_override_id = uk2
+	// 4) Attach a timer to a disposable datum and qdel it while firing == TRUE
+	var/datum/smoke_ear/temp_target = new
+	ss.add(CALLBACK(temp_target, TYPE_PROC_REF(/datum/smoke_ear, count), 1), 1, 0)
+	qdel(temp_target)
+
+/datum/subsystem/smoke_yield_probe
+	name = null
+
+/datum/subsystem/smoke_yield_probe/fire(resumed)
+	while (world.tick_usage <= scheduler_share_limit)
+		continue
+	if (MC_TICK_CHECK)
+		return
+
+/datum/subsystem/smoke_overrun_probe
+	name = null
+	var/target_usage = 0
+
+/datum/subsystem/smoke_overrun_probe/fire(resumed)
+	while (world.tick_usage < target_usage)
+		continue
