@@ -524,3 +524,56 @@ test('forwards profile proxy safely when profile_origin is configured', async ()
     profileServer.close();
   }
 });
+
+test('supports hotel_root config, validation, and --hotel-root CLI override', async () => {
+  const good = { application_id: APP, public_key: PUBLIC, group_root: 'a', devtools: 'b' };
+  assert.equal(checkConfig(good).hotel_root, null);
+  assert.throws(() => checkConfig({ ...good, hotel_root: '' }), /hotel_root must be a folder/);
+  assert.throws(() => checkConfig({ ...good, hotel_root: 123 }), /hotel_root must be a folder/);
+  assert.deepEqual(parseCliArgs(['--config', 'c.json', '--hotel', 'delphine', '--hotel-root', 'D:/Hotel']).overrides, {
+    hotel: 'delphine',
+    hotel_root: 'D:/Hotel',
+  });
+
+  const pluginDir = await mkdtemp(path.join(os.tmpdir(), 'civ13-core-hotel-root-'));
+  const separateRoot = await mkdtemp(path.join(os.tmpdir(), 'civ13-core-hotel-data-'));
+  try {
+    await mkdir(path.join(pluginDir, 'hotel'), { recursive: true });
+    await writeFile(path.join(pluginDir, 'hotel', 'index.html'), '<html>hotel</html>');
+    await writeFile(
+      path.join(pluginDir, 'hotel.mjs'),
+      `export class Hotel {
+  constructor(game, files, land, root) { Object.assign(this, { game, files, land, root }); }
+  async answer() { return [200, { root: this.root, land: this.land, gameRoot: this.game.root }]; }
+}`,
+    );
+    const app = await createApp(
+      {
+        port: 0,
+        application_id: APP,
+        public_key: PUBLIC,
+        group_root: tempRoot,
+        hotel: 'delphine',
+        hotel_root: separateRoot,
+        servers: [SERVER],
+        plugin_dir: pluginDir,
+      },
+      { decodeDmi: mockDecodeDmi, ingameRender: 'export {};', profileOrigin: null },
+    );
+    const base = await listenApp(app);
+    try {
+      const res = await fetch(`${base}/api/hotel/start`, { headers: signedHeaders() });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), {
+        root: path.join(separateRoot, 'delphine'),
+        land: 'delphine',
+        gameRoot: separateRoot,
+      });
+    } finally {
+      await closeApp(app);
+    }
+  } finally {
+    await rm(pluginDir, { recursive: true, force: true });
+    await rm(separateRoot, { recursive: true, force: true });
+  }
+});
