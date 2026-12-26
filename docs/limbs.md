@@ -104,7 +104,7 @@ The movements are lists of poses, shared by every game and named in these files:
 | `limb_moves_everyday.dm` | Gestures, and handling things: `throw`, `pick up`, `eat`, `open door`, `pull lever` |
 | `limb_moves_furniture.dm` | Drawers, shelves, ovens, `weave`, `spin thread`, `pump handle` |
 | `limb_instruments.dm` | An instrument drawn where it is played instead of in one hand: `perform(new /datum/limb_routine/tune("strings", instrument, lie), 2.5)` |
-| `limb_moves_music.dm` | `play strings`, `play fiddle`, `play pipe`, `play drum` and the like; the dances of `limb_dance_names()` for `perform(new /datum/limb_routine/dance("jig"), beat)`; `limb_sit_pose` for `sit()` |
+| `limb_moves_music.dm` | Where an instrument is held and what its strokes are (`limb_music_place()`, `limb_music_poses()`); `play strings`, `play fiddle`, `play pipe`, `play drum` and the like; the dances of `limb_dance_names()` for `perform(new /datum/limb_routine/dance("jig"), beat)`; `limb_sit_pose` for `sit()` |
 | `limb_moves_work.dm` | Work: `chop`, `mine`, `dig`, `hammer`, `chisel`, `saw`, `till`, `reap`, `gather`, `grind`, `stir`, `sew`, `treat`, `haul`, `push` and more. Any act above can be work too |
 | `limb_ways.dm` | More gaits: `haul`, `tow`, `limp`, `wade`, `swim`, `stroll`, `panic run`. Return `limb_way_sizes()` from `limb_gaits()` to have them |
 

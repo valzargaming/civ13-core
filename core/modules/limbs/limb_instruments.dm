@@ -1,7 +1,8 @@
 // An instrument while it is played: drawn from its own picture, small, where a player holds it, instead of in one hand.
 //
 // R.perform(new /datum/limb_routine/tune("strings", lute, 45), 2.5) plays on and on, one stroke a beat, until something
-// else moves the limbs or can_go_on() says no. The strokes are limb_music_poses() (limb_moves_music.dm).
+// else moves the limbs or can_go_on() says no. The strokes are limb_music_poses(), and where the
+// instrument is comes from limb_music_place() (both in limb_moves_music.dm).
 
 /// Playing an instrument. A new round goes through its strokes once.
 /datum/limb_routine/tune
@@ -44,43 +45,6 @@
 
 /datum/limb_routine/tune/can_go_on(obj/effect/limb_rig/R)
 	return instrument && !instrument.gc_destroyed && instrument.loc == R.owner
-
-/// Returns where an instrument is while it is played: list(joint it goes with, x, y, degrees its far end points anticlockwise from
-/// the right, size), seen from the front or, when side is set, from its right side. Null for one that stays where it is.
-/proc/limb_music_place(kind, side)
-	switch (kind)
-		if ("fiddle")
-			return side ? list("torso", 6, 4, 8, 0.45) : list("torso", 7, 4, -4, 0.5)
-		if ("strings")
-			return side ? list("torso", 4, -2, 38, 0.55) : list("torso", 2, -2.5, 24, 0.62)
-		if ("harp")
-			return side ? list("torso", 5, 0, 0, 0.5) : list("torso", 1, -0.5, 0, 0.5)
-		if ("trumpet")
-			return side ? list("head", 11, 6.5, 6, 0.5) : list("head", 5, 5.5, -12, 0.5)
-		if ("fife")
-			return side ? list("head", 6, 6, 0, 0.35) : list("head", -6, 6, 176, 0.5)
-		if ("pipe")
-			return side ? list("head", 7, 3, -42, 0.45) : list("head", 0, 2, -90, 0.45)
-		if ("horn")
-			return side ? list("head", 10, 8, 14, 0.5) : list("head", 6, 7, 14, 0.5)
-		if ("whistle")
-			return side ? list("head", 6, 6.5, 0, 0.25) : list("head", 0, 5.5, 0, 0.25)
-		if ("drum")
-			return side ? list("torso", 6, -6, 0, 0.5) : list("torso", 0, -6.5, 0, 0.55)
-		if ("frame drum")
-			return side ? list("torso", 7, 0, 0, 0.45) : list("torso", 4, -0.5, 0, 0.5)
-	return null
-
-/// Returns what else a kind of music needs in the hands, as hand = list(length, degrees anticlockwise from the right, colour): a bow or drumsticks.
-/proc/limb_music_sticks(kind, side)
-	switch (kind)
-		if ("fiddle")
-			return list("r" = list(15, side ? 74 : 40, "#7a4a22"))
-		if ("kit")
-			return side ? list("r" = list(9, -18, "#caa468"), "l" = list(9, -18, "#caa468")) : list("r" = list(9, 214, "#caa468"), "l" = list(9, -34, "#caa468"))
-		if ("drum")
-			return side ? list("r" = list(7, -24, "#caa468"), "l" = list(7, -24, "#caa468")) : list("r" = list(7, -30, "#caa468"), "l" = list(7, 210, "#caa468"))
-	return list()
 
 /// Returns the tune being played, or null. Rigs for turned maps follow the first one.
 /obj/effect/limb_rig/person/proc/tune()

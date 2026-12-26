@@ -170,6 +170,11 @@ var/global/list/limb_strokes_kept = null
 			var/list/B = side ? limb_pose(ra = 96, re = 50, la = 158, le = 10, rl = 74, rk = -92, ll = 26, lk = -40) : limb_pose_mirrored(A)
 			A["steady"] = 2
 			B["steady"] = 2
+			// 0 and not null: strike() takes a change from null to 0 for a move of the whole body, which would end a climb the game draws itself.
+			A["x"] = 0
+			A["y"] = 0
+			B["x"] = 0
+			B["y"] = 0
 			return list(list(5, "ease", A), list(5, "ease", B))
 		if ("scrub")
 			return list(
