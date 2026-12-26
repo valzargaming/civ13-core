@@ -19,8 +19,39 @@
 // holds its talk keys, through the hooks below; the core keeps the keys, the roster lease with the
 // bot and the launcher's answers. Ported from Civ13's voice chat (code/modules/voice/voice_chat.dm).
 
+#ifndef DISCORD_VOICE_KEY_MIN
 #define DISCORD_VOICE_KEY_MIN 32
+#endif
+#ifndef DISCORD_VOICE_KEY_MAX
 #define DISCORD_VOICE_KEY_MAX 64
+#endif
+#ifndef DISCORD_VOICE_WHISPER_RANGE
+#define DISCORD_VOICE_WHISPER_RANGE 3
+#endif
+#ifndef DISCORD_VOICE_NORMAL_RANGE
+#define DISCORD_VOICE_NORMAL_RANGE 10
+#endif
+#ifndef DISCORD_VOICE_SHOUT_RANGE
+#define DISCORD_VOICE_SHOUT_RANGE 18
+#endif
+#ifndef DISCORD_VOICE_OCCLUDED_RANGE
+#define DISCORD_VOICE_OCCLUDED_RANGE 3
+#endif
+#ifndef DISCORD_VOICE_WALL_MUFFLE
+#define DISCORD_VOICE_WALL_MUFFLE 65
+#endif
+#ifndef DISCORD_VOICE_DEFAULT_VOLUME
+#define DISCORD_VOICE_DEFAULT_VOLUME 100
+#endif
+#ifndef DISCORD_VOICE_MIN_VOLUME
+#define DISCORD_VOICE_MIN_VOLUME 0
+#endif
+#ifndef DISCORD_VOICE_MAX_VOLUME
+#define DISCORD_VOICE_MAX_VOLUME 200
+#endif
+#ifndef DISCORD_VOICE_MATRIX_MAX
+#define DISCORD_VOICE_MATRIX_MAX 128
+#endif
 #define CORE_HAS_DISCORD_VOICE 1
 
 #ifndef PROC_REF
@@ -40,8 +71,18 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	return discord_voice_instance
 
 /datum/discord_voice
-	/// Tiles a voice carries.
-	var/range = 10
+	/// Tiles a normal voice carries.
+	var/range = DISCORD_VOICE_NORMAL_RANGE
+	/// Tiles a whispered voice carries.
+	var/whisper_range = DISCORD_VOICE_WHISPER_RANGE
+	/// Tiles a shouted voice carries.
+	var/shout_range = DISCORD_VOICE_SHOUT_RANGE
+	/// Tiles a muffled voice carries through walls when wall_muffle() opts in.
+	var/occluded_range = DISCORD_VOICE_OCCLUDED_RANGE
+	/// Opt-in: include speak mode, muffle, radio, self-mute/deaf, and in-game volume in state().
+	var/enable_voice_controls = FALSE
+	/// Opt-in: include the pairwise routing matrix in roster_body().
+	var/enable_voice_matrix = FALSE
 	/// Deciseconds a listener's in-sight list is reused.
 	var/state_cache = 5
 	/// Deciseconds between answered polls per voice key.
@@ -59,10 +100,14 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/tmp/list/keys_by_client = null // REF(client) -> voice key
 	var/tmp/list/of_age = null // voice key -> TRUE when its join link confirmed Discord's minimum age
 	var/tmp/list/poll_ids = null // poll id -> voice key
-	var/tmp/list/answers = null // voice key -> list("at", "gen", "hear")
+	var/tmp/list/answers = null // voice key -> list("at", "gen", "hear", ...)
 	var/tmp/list/poll_next = null // voice key -> world.time of the next answered poll
 	var/tmp/list/generations = null // voice key -> list("gen", "mob", "alive")
 	var/tmp/list/ids = null // ckey -> Discord user id, from the bot
+	var/tmp/list/modes_by_key = null // voice key -> "whisper" | "normal" | "shout"
+	var/tmp/list/self_mute_by_key = null // voice key -> TRUE
+	var/tmp/list/self_deaf_by_key = null // voice key -> TRUE
+	var/tmp/list/volume_by_key = null // voice key -> 0..200
 	var/tmp/last_roster = null
 	var/tmp/last_roster_at = -100000
 	var/tmp/roster_busy = FALSE
@@ -99,9 +144,21 @@ var/global/datum/discord_voice/discord_voice_instance = null
 /datum/discord_voice/proc/roster_world()
 	return null
 
-/// TRUE while C holds the key for action ("talk" or "team_talk").
+/// TRUE while C holds the key for action ("talk", "team_talk", or "radio_talk").
 /datum/discord_voice/proc/holding(client/C, action)
 	return FALSE
+
+/// Opt-in hook: muffle percentage (0-100) for a speaker within occluded_range not in direct sight, or 0 to block.
+/datum/discord_voice/proc/wall_muffle(mob/listener, mob/speaker)
+	return 0
+
+/// Opt-in hook: Discord id -> volume (0-100) for every voice player transmitting over a radio listener can receive.
+/datum/discord_voice/proc/radio_audible(mob/listener)
+	return list()
+
+/// Opt-in hook: adds game-specific radio fields (for example "radio_freq") to state()'s answer list for M.
+/datum/discord_voice/proc/radio_state(mob/M, list/answer)
+	return
 
 /// Sends a roster to the bot and returns its reply text, or null. Sleeps.
 /datum/discord_voice/proc/post(body)
@@ -153,15 +210,35 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/static/regex/snowflake = regex(@"^[1-9][0-9]{16,19}$")
 	return snowflake.Find(id) ? TRUE : FALSE
 
-/// 0-100: how loud a speaker this many tiles away sounds.
-/datum/discord_voice/proc/volume_at(distance)
-	if (!isnum(distance) || distance < 0 || distance > range)
+/// Proximity range in tiles for speak mode ("whisper", "normal", or "shout").
+/datum/discord_voice/proc/speak_range_tiles(mode)
+	switch (mode)
+		if ("whisper")
+			return whisper_range
+		if ("shout")
+			return shout_range
+	return range
+
+/// 0-100: how loud a speaker this many tiles away sounds within max_range.
+/datum/discord_voice/proc/volume_at(distance, max_range = null)
+	if (isnull(max_range))
+		max_range = range
+	if (!isnum(distance) || distance < 0 || !isnum(max_range) || max_range <= 0 || distance > max_range)
 		return 0
-	if (distance <= 2)
+	if (max_range == DISCORD_VOICE_NORMAL_RANGE)
+		if (distance <= 2)
+			return 100
+		if (distance <= 5)
+			return 75
+		if (distance <= 8)
+			return 50
+		return 30
+	var/frac = distance / max_range
+	if (frac <= 0.2)
 		return 100
-	if (distance <= 5)
+	if (frac <= 0.5)
 		return 75
-	if (distance <= 8)
+	if (frac <= 0.8)
 		return 50
 	return 30
 
@@ -215,6 +292,75 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	LAZYREMOVE(answers, key)
 	LAZYREMOVE(generations, key)
 	LAZYREMOVE(poll_next, key)
+	LAZYREMOVE(modes_by_key, key)
+	LAZYREMOVE(self_mute_by_key, key)
+	LAZYREMOVE(self_deaf_by_key, key)
+	LAZYREMOVE(volume_by_key, key)
+
+/// Returns the speak mode ("whisper", "normal", or "shout") for voice key.
+/datum/discord_voice/proc/mode_of(key)
+	var/mode = key && modes_by_key ? modes_by_key[key] : null
+	if (mode == "whisper" || mode == "shout")
+		return mode
+	return "normal"
+
+/// Sets the speak mode for voice key and clears its cached hearing answer.
+/datum/discord_voice/proc/set_mode(key, mode)
+	if (!key || !(mode in list("whisper", "normal", "shout")))
+		return FALSE
+	LAZYSET(modes_by_key, key, mode)
+	LAZYREMOVE(answers, key)
+	return TRUE
+
+/// Returns whether voice key is self-muted in game.
+/datum/discord_voice/proc/is_self_muted(key)
+	return key && self_mute_by_key && self_mute_by_key[key] ? TRUE : FALSE
+
+/// Sets self-mute state for voice key.
+/datum/discord_voice/proc/set_self_mute(key, muted)
+	if (!key)
+		return FALSE
+	if (muted)
+		LAZYSET(self_mute_by_key, key, TRUE)
+	else
+		LAZYREMOVE(self_mute_by_key, key)
+	LAZYREMOVE(answers, key)
+	return TRUE
+
+/// Returns whether voice key is self-deafened in game.
+/datum/discord_voice/proc/is_self_deafened(key)
+	return key && self_deaf_by_key && self_deaf_by_key[key] ? TRUE : FALSE
+
+/// Sets self-deafen state for voice key.
+/datum/discord_voice/proc/set_self_deaf(key, deaf)
+	if (!key)
+		return FALSE
+	if (deaf)
+		LAZYSET(self_deaf_by_key, key, TRUE)
+	else
+		LAZYREMOVE(self_deaf_by_key, key)
+	LAZYREMOVE(answers, key)
+	return TRUE
+
+/// Returns the player's in-game voice volume percentage (0-200).
+/datum/discord_voice/proc/volume_of(key)
+	if (!key || !volume_by_key || isnull(volume_by_key[key]))
+		return DISCORD_VOICE_DEFAULT_VOLUME
+	return volume_by_key[key]
+
+/// Sets the player's in-game voice volume percentage, clamped to 0-200.
+/datum/discord_voice/proc/set_in_game_volume(key, value)
+	if (!key || !isnum(value))
+		return FALSE
+	var/clamped = max(DISCORD_VOICE_MIN_VOLUME, min(DISCORD_VOICE_MAX_VOLUME, round(value)))
+	LAZYSET(volume_by_key, key, clamped)
+	LAZYREMOVE(answers, key)
+	return TRUE
+
+/// Returns the speak range in tiles for mob M based on its client's chosen mode.
+/datum/discord_voice/proc/mob_speak_range(mob/M)
+	var/key = M && M.client ? key_of(M.client) : null
+	return speak_range_tiles(mode_of(key))
 
 /// The voice key C joined with, or null.
 /datum/discord_voice/proc/key_of(client/C)
@@ -272,20 +418,91 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		entry["alive"] = alive
 	return entry["gen"]
 
-/// Discord id -> volume for every voice player listener can see.
-/datum/discord_voice/proc/audible(mob/listener)
-	. = list()
+/// Direct LOS hearing ("hear") and short-range muffled wall occlusion ("muffle") for listener.
+/datum/discord_voice/proc/audible_detailed(mob/listener)
+	var/list/hear_map = list()
+	var/list/muffle_map = list()
 	if (!can_hear(listener) || !isturf(listener.loc))
-		return
-	for (var/mob/M in hearers(range, listener)) // any storey: filtered by can_hear_storey below
+		return list("hear" = hear_map, "muffle" = muffle_map)
+	var/scan_range = (enable_voice_controls || length(modes_by_key)) ? max(range, shout_range) : range
+	for (var/mob/M in hearers(scan_range, listener)) // any storey: filtered by can_hear_storey below
 		if (M == listener || !can_hear_storey(listener, M) || !can_speak(M))
 			continue
 		var/id = speaker_id(M)
 		if (!id)
 			continue
-		var/volume = volume_at(get_dist(listener, M))
-		if (volume > .[id])
-			.[id] = volume
+		var/speaker_range = mob_speak_range(M)
+		var/dist = get_dist(listener, M)
+		if (dist > speaker_range)
+			continue
+		var/volume = volume_at(dist, speaker_range)
+		if (volume > hear_map[id])
+			hear_map[id] = volume
+	if (occluded_range > 0)
+		for (var/mob/M in orange(occluded_range, listener))
+			if (M == listener || !can_hear_storey(listener, M) || !can_speak(M))
+				continue
+			var/id = speaker_id(M)
+			if (!id || hear_map[id])
+				continue
+			var/speaker_range = mob_speak_range(M)
+			var/dist = get_dist(listener, M)
+			if (dist > speaker_range)
+				continue
+			var/muffle = wall_muffle(listener, M)
+			if (!isnum(muffle) || muffle <= 0)
+				continue
+			var/base_vol = volume_at(dist, speaker_range)
+			var/muffled_vol = max(15, round(base_vol * 0.45))
+			hear_map[id] = muffled_vol
+			muffle_map[id] = muffle
+	return list("hear" = hear_map, "muffle" = muffle_map)
+
+/// Discord id -> volume for every voice player listener can see.
+/datum/discord_voice/proc/audible(mob/listener)
+	return audible_detailed(listener)["hear"]
+
+/// Builds the bounded pairwise routing matrix:
+/// listener_id -> speaker_id -> list("gain" = 0..100, "muffle" = 0..100, "channel" = "p"|"r"|"t").
+/datum/discord_voice/proc/voice_matrix()
+	var/list/matrix = list()
+	if (!clients_by_key)
+		return matrix
+	var/list/members = list()
+	for (var/key in clients_by_key)
+		var/client/C = clients_by_key[key]
+		if (!eligible(C))
+			continue
+		var/id = voice_id(C)
+		if (!id)
+			continue
+		members += list(list("key" = key, "client" = C, "id" = id, "mob" = C.mob, "team" = can_hear(C.mob) ? team_of(C.mob) : null))
+		if (members.len >= DISCORD_VOICE_MATRIX_MAX)
+			break
+	for (var/list/L in members)
+		var/mob/lmob = L["mob"]
+		var/lid = L["id"]
+		if (!can_hear(lmob))
+			continue
+		var/lteam = L["team"]
+		var/list/detail = audible_detailed(lmob)
+		var/list/hear_map = detail["hear"]
+		var/list/muffle_map = detail["muffle"]
+		var/list/radio_map = radio_audible(lmob)
+		var/list/row = list()
+		for (var/list/S in members)
+			var/sid = S["id"]
+			if (sid == lid || !can_speak(S["mob"]))
+				continue
+			if (radio_map && radio_map[sid])
+				row[sid] = list("gain" = 100, "muffle" = 0, "channel" = "r")
+			else if (lteam && S["team"] == lteam && holding(S["client"], "team_talk"))
+				row[sid] = list("gain" = 100, "muffle" = 0, "channel" = "t")
+			else if (hear_map && hear_map[sid])
+				row[sid] = list("gain" = hear_map[sid], "muffle" = muffle_map && muffle_map[sid] ? muffle_map[sid] : 0, "channel" = "p")
+		if (length(row))
+			matrix[lid] = row
+	return matrix
 
 /// The launcher's answer for voice key, as JSON text.
 /datum/discord_voice/proc/state(key)
@@ -298,11 +515,29 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		return json_encode(waiting)
 	var/list/cached = answers ? answers[key] : null
 	if (!cached || world.time < cached["at"] || world.time >= cached["at"] + state_cache)
-		cached = list("at" = world.time, "gen" = generation(C), "hear" = audible(C.mob))
+		if (enable_voice_controls)
+			var/list/detail = audible_detailed(C.mob)
+			var/list/radio_hear = radio_audible(C.mob)
+			cached = list("at" = world.time, "gen" = generation(C), "hear" = detail["hear"], "muffle" = detail["muffle"], "radio_hear" = islist(radio_hear) ? radio_hear : list())
+		else
+			cached = list("at" = world.time, "gen" = generation(C), "hear" = audible(C.mob))
 		LAZYSET(answers, key, cached)
 	var/speak = can_speak(C.mob)
-	var/list/answer = list("v" = 1, "gen" = cached["gen"], "me" = id, "hear" = cached["hear"], "speak" = speak ? 1 : 0)
-	answer["talk"] = speak && holding(C, "talk") ? 1 : 0
+	var/list/answer = list("v" = 1, "gen" = cached["gen"], "me" = id, "hear" = cached["hear"])
+	if (enable_voice_controls)
+		answer["muffle"] = cached["muffle"]
+		answer["radio_hear"] = cached["radio_hear"]
+	answer["speak"] = speak ? 1 : 0
+	if (enable_voice_controls)
+		answer["mode"] = mode_of(key)
+		answer["talk"] = speak && holding(C, "talk") ? 1 : 0
+		answer["radio_talk"] = speak && holding(C, "radio_talk") ? 1 : 0
+		radio_state(C.mob, answer)
+		answer["self_mute"] = is_self_muted(key) ? 1 : 0
+		answer["self_deaf"] = is_self_deafened(key) ? 1 : 0
+		answer["in_game_volume"] = volume_of(key)
+	else
+		answer["talk"] = speak && holding(C, "talk") ? 1 : 0
 	if (token_url)
 		answer["token_url"] = token_url
 	var/team = team_of(C.mob)
@@ -349,6 +584,8 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/world_id = roster_world()
 	if (istext(world_id) && length(world_id))
 		payload["world"] = world_id
+	if (enable_voice_matrix)
+		payload["matrix"] = voice_matrix()
 	return json_encode(payload)
 
 /// TRUE when the roster changed or the keep-alive time has passed.

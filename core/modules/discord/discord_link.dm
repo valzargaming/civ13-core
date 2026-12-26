@@ -30,11 +30,26 @@ var/global/datum/discord_link/discord_link_instance = null
 	var/static/regex/guest = regex(@"^guestw?[0-9]*$")
 	return guest.Find(ckey(account)) ? TRUE : FALSE
 
+/// TRUE when id is a Discord snowflake (17-20 digits, non-zero first digit).
+/proc/is_discord_id(id)
+	if (!istext(id))
+		return FALSE
+	var/static/regex/snowflake = regex(@"^[1-9][0-9]{16,19}$")
+	return snowflake.Find(id) ? TRUE : FALSE
+
+/// TRUE when key is a Discord-only account identifier ("d:<17-20 digit snowflake>").
+/proc/is_discord_account_key(key)
+	if (!istext(key))
+		return FALSE
+	var/static/regex/pattern = regex(@"^d:[1-9][0-9]{16,19}$")
+	return pattern.Find(key) ? TRUE : FALSE
+
 /datum/discord_link
 	var/tmp/endpoint = null
 	var/tmp/key = null
 	// ckey -> Discord id, from the bot's link list.
 	var/tmp/list/links = null
+	var/tmp/approved_file_text = null
 	var/tmp/list/next_try = null // ckey -> world.time
 	var/tmp/list/busy = null
 
@@ -95,6 +110,92 @@ var/global/datum/discord_link/discord_link_instance = null
 /// The Discord id linked to account, or null.
 /datum/discord_link/proc/linked_id(account)
 	return links ? links[ckey(account)] : null
+
+/// Resolves a Discord snowflake (or "d:<id>" account key) to its linked BYOND ckey, or null.
+/datum/discord_link/proc/ckey_for_discord_id(discord_id)
+	if (!istext(discord_id) || !length(discord_id) || !islist(links))
+		return null
+	if (is_discord_account_key(discord_id))
+		discord_id = copytext(discord_id, 3)
+	else if (!is_discord_id(discord_id))
+		return null
+	for (var/account in links)
+		if ("[links[account]]" == discord_id)
+			return ckey(account)
+	return null
+
+/// Resolves a "d:<id>" account key to its linked BYOND ckey (or returns account_key unchanged if
+/// unlinked), or normalizes a BYOND key/ckey via ckey(). Returns null for invalid input.
+/datum/discord_link/proc/resolve_account_ckey(account_key)
+	if (!istext(account_key) || !length(account_key))
+		return null
+	if (is_discord_account_key(account_key))
+		var/linked = ckey_for_discord_id(account_key)
+		return linked ? linked : account_key
+	var/normalized = ckey(account_key)
+	return length(normalized) ? normalized : null
+
+/// Loads ckey = discord_id pairs from path, skipping re-parse when unchanged unless force is TRUE.
+/// When strict is TRUE, fails closed (returning null without overwriting links) unless every row
+/// matches the approved-list contract and there are no duplicate ckeys or Discord IDs.
+/// When strict is FALSE, skips comments, blank lines, and malformed lines and returns links.len.
+/datum/discord_link/proc/load_approved_file(path, force = FALSE, strict = FALSE)
+	if (!istext(path) || !length(path) || !fexists(path))
+		return strict ? null : 0
+	var/raw = null
+	try
+		raw = file2text(path)
+	catch
+		return strict ? null : 0
+	if (!istext(raw))
+		return strict ? null : 0
+	if (!force && raw == approved_file_text)
+		return links ? links.len : 0
+	var/list/pairs = list()
+	if (strict)
+		if (!length(raw))
+			return null
+		if (raw != "\n")
+			var/normalized = replacetext(raw, ascii2text(13) + "\n", "\n")
+			if (normalized == "\n" || findtext(normalized, ascii2text(13)))
+				return null
+			if (copytext(normalized, length(normalized)) != "\n")
+				return null
+			var/list/rows = splittext(normalized, "\n")
+			var/list/seen_ids = list()
+			var/static/regex/row_format = regex(@"^[A-Za-z0-9_ \t]+=[ \t]*[1-9][0-9]{16,19}[ \t]*$")
+			var/static/regex/key_format = regex(@"^[a-z0-9]{1,256}$")
+			var/row_index = 0
+			for (var/row in rows)
+				row_index++
+				if (row_index == rows.len && row == "")
+					continue
+				if (!row_format.Find(row))
+					return null
+				var/list/fields = splittext(row, "=")
+				var/account = ckey(fields[1])
+				var/discord_id = trimtext(fields[2])
+				if (!key_format.Find(account) || !is_discord_id(discord_id))
+					return null
+				if ((account in pairs) || (discord_id in seen_ids))
+					return null
+				pairs[account] = discord_id
+				seen_ids += discord_id
+	else
+		for (var/line in splittext(replacetext(raw, ascii2text(13), ""), "\n"))
+			var/trimmed = trimtext(line)
+			if (!length(trimmed) || copytext(trimmed, 1, 2) == "#")
+				continue
+			var/sep = findtext(trimmed, "=")
+			if (!sep)
+				continue
+			var/account = ckey(copytext(trimmed, 1, sep))
+			var/discord_id = trimtext(copytext(trimmed, sep + 1))
+			if (length(account) && is_discord_id(discord_id))
+				pairs[account] = discord_id
+	set_links(pairs)
+	approved_file_text = raw
+	return links.len
 
 /// Checks code for account with the bot. Returns list("ok", "message") for the player; the message is
 /// plain text from the bot, so escape it before showing it as HTML. Sleeps.
