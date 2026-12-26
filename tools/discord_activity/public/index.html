@@ -9,15 +9,15 @@
 </head>
 <body>
 <header>
-  <nav>
-    <button id="tab-live" aria-pressed="true">My character</button>
+  <nav aria-label="Main navigation">
+    <button id="tab-hub" aria-pressed="false" hidden>All modes</button>
+    <button id="tab-live" aria-pressed="true">Live</button>
     <button id="tab-plan" aria-pressed="false" hidden>Planners</button>
-    <!-- hotel -->
   </nav>
   <div id="character">
     <h1 id="who"></h1>
     <button id="stop" class="plain" hidden>Stop playing</button>
-    <label id="game-picker" hidden>Game
+    <label id="game-picker" hidden>Mode
       <select id="game"></select>
     </label>
     <label id="slot-picker">Character
@@ -35,6 +35,23 @@
 </header>
 <div id="unverified" hidden><p>Your BYOND account isn't verified. You could lose your progress.</p><button id="verify" class="plain">Verify</button></div>
 <!-- signin -->
+<section id="hub" hidden aria-labelledby="hub-title">
+  <div class="hub-inner">
+    <div class="hub-head">
+      <div>
+        <p class="hub-kicker">Play in browser, Discord, or desktop</p>
+        <h2 id="hub-title">Choose a game mode</h2>
+        <p id="hub-lead">Pick a world or mode to jump straight in.</p>
+      </div>
+      <div class="hub-head-actions">
+        <button type="button" id="hub-refresh" class="plain">Refresh</button>
+      </div>
+    </div>
+    <div id="hub-notice" class="hub-banner" hidden role="status"></div>
+    <div id="hub-filters" class="hub-filters" role="group" aria-label="Filter game modes" hidden></div>
+    <div id="hub-grid" class="mode-grid"></div>
+  </div>
+</section>
 <main id="live">
   <div id="stage">
     <canvas id="view" width="480" height="480" tabindex="0" role="img" aria-label="The area around your character"></canvas>
@@ -59,6 +76,9 @@
     <div id="birth" class="notice" hidden>
       <h2>New character</h2>
       <p>Set up your character in the window, then start. Its body and traits stay the same for its whole life.</p>
+      <label id="birth-job-wrap" hidden>Role
+        <select id="birth-job"></select>
+      </label>
       <p id="risk"><strong>You could lose this character's progress without a verified BYOND account.</strong></p>
       <p id="birth-said" role="alert"></p>
       <div class="row"><button id="join">Start playing</button><button id="setup" class="plain">Character setup</button><button id="leave" class="plain">Cancel</button></div>

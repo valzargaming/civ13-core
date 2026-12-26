@@ -110,6 +110,7 @@ requestAnimationFrame(draw);
 new ResizeObserver(() => { changed = true; }).observe(canvas);
 
 function take(body) {
+  autoHubOnAbsent = false;
   if (body.reset) painter?.clear();
   for (const sprite of [...body.sprites, ...(body.masks ?? []), ...(body.bricks ?? [])]) { unpack(sprite); painter?.add(sprite); }
   if (drawer) news.push({ reset: body.reset, sprites: body.sprites, appearances: body.appearances });
@@ -121,6 +122,7 @@ function take(body) {
   hear(body);
   $('play').hidden = Boolean(body.playing || body.in_game);
   $('stop').hidden = !body.playing || Boolean(body.lobby);
+  if (body.lobby) updateBirthJobs(body.jobs, body.job);
   birth(Boolean(body.lobby));
   if (!body.lobby) made = true;
   say('');
@@ -131,7 +133,7 @@ function say(text) {
   canvas.classList.toggle('stale', text !== '');
 }
 
-// --- Following -------------------------------------------------------------------------------
+// --- Modes & following -----------------------------------------------------------------------
 
 async function ask(url, options) {
   const response = await fetch(url, options), body = await response.json().catch(() => ({}));
@@ -140,13 +142,41 @@ async function ask(url, options) {
 }
 const post = (url, body) => ask(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-let run = 0, view = null, games = [], activeGame = null;
+let run = 0, view = null, modes = [], games = [], activeGame = null, activeFilter = 'all';
+let autoHubOnAbsent = false, hubBannerState = null, currentTab = 'live';
+const birthJobWrap = $('birth-job-wrap'), birthJob = $('birth-job');
+const tabHub = $('tab-hub'), tabLive = $('tab-live'), tabPlan = $('tab-plan');
+const hubNotice = $('hub-notice'), hubFilters = $('hub-filters'), hubGrid = $('hub-grid'), hubRefresh = $('hub-refresh');
+
+function updateBirthJobs(jobs, selectedJob) {
+  if (!birthJobWrap || !birthJob) return;
+  if (!Array.isArray(jobs) || jobs.length <= 1) {
+    birthJobWrap.hidden = true;
+    birthJob.replaceChildren();
+    return;
+  }
+  const previous = selectedJob || birthJob.value;
+  birthJob.replaceChildren(...jobs.map(name => Object.assign(document.createElement('option'), { value: name, textContent: name })));
+  birthJob.value = jobs.includes(previous) ? previous : jobs[0];
+  birthJobWrap.hidden = false;
+}
+
+function withQuery(href, extra = {}) {
+  const merged = new URLSearchParams(location.search);
+  for (const [k, v] of Object.entries(extra)) {
+    if (v === null || v === undefined) merged.delete(k);
+    else merged.set(k, String(v));
+  }
+  const qs = merged.toString();
+  return qs ? `${href}?${qs}` : href;
+}
 
 function applyGameFeatures(game) {
   const hasPlanners = Boolean(game?.planners);
-  $('tab-plan').hidden = !hasPlanners;
+  tabPlan.hidden = !hasPlanners;
+  if (tabLive) tabLive.textContent = game?.name || 'Live';
   if (!hasPlanners && !$('plan').hidden) show('live');
-  const slots = game?.slots ?? [1, 2, 3, 4];
+  const slots = Array.isArray(game?.slots) ? game.slots : [1, 2, 3, 4];
   const current = slot.value;
   slot.replaceChildren(
     Object.assign(document.createElement('option'), { value: '', textContent: 'My character' }),
@@ -154,27 +184,255 @@ function applyGameFeatures(game) {
   );
   slot.value = slots.includes(Number(current)) ? current : '';
   if (slotPicker) slotPicker.hidden = slots.length === 0;
+  if (gameSelect && game) gameSelect.value = game.id;
 }
 
-async function loadGames() {
+function populateModePicker() {
+  if (!gameSelect || !gamePicker) return;
+  const pickable = modes.filter(m => m.kind !== 'external');
+  gameSelect.replaceChildren(...pickable.map(m => Object.assign(document.createElement('option'), {
+    value: m.id,
+    textContent: m.kind === 'page' ? `${m.name} (page)` : m.name,
+  })));
+  if (activeGame) gameSelect.value = activeGame.id;
+  gamePicker.hidden = pickable.length <= 1;
+}
+
+async function loadModes({ preserveSelection = true } = {}) {
   try {
-    const { status, body } = await ask('/api/games');
-    if (status === 401 || status === 403) {
-      if (status !== 401 || inDiscord || !body.login) say(body.message ?? "This app isn't open here yet.");
+    let loaded = null;
+    const res = await ask('/api/modes');
+    if (res.status === 401 || res.status === 403) {
+      if (res.status !== 401 || inDiscord || !res.body.login) say(res.body.message ?? "This app isn't open here yet.");
       return false;
     }
-    if (status !== 200 || !Array.isArray(body.games) || !body.games.length) return true;
-    games = body.games;
-    activeGame = games.find(g => g.id === activeGame?.id) ?? games[0];
-    if (gameSelect && gamePicker) {
-      gameSelect.replaceChildren(...games.map(g => Object.assign(document.createElement('option'), { value: g.id, textContent: g.name })));
-      gameSelect.value = activeGame.id;
-      gamePicker.hidden = games.length <= 1;
+    if (res.status === 200 && Array.isArray(res.body.modes) && res.body.modes.length) {
+      loaded = res.body.modes;
+    } else {
+      const legacy = await ask('/api/games');
+      if (legacy.status === 401 || legacy.status === 403) {
+        if (legacy.status !== 401 || inDiscord || !legacy.body.login) say(legacy.body.message ?? "This app isn't open here yet.");
+        return false;
+      }
+      if (legacy.status === 200 && Array.isArray(legacy.body.games) && legacy.body.games.length) {
+        loaded = legacy.body.games.map((g, i) => ({
+          ...g, description: '', category: '', kind: 'live', href: null, join_url: null,
+          status: 'unknown', worlds: 0, awake_worlds: 0, players: null, primary: i === 0,
+        }));
+      }
     }
+    if (!loaded) return true;
+    modes = loaded;
+    games = modes.filter(m => m.kind === 'live');
+    if (tabHub) tabHub.hidden = modes.length <= 1 && params.get('view') !== 'hub';
+    const wanted = preserveSelection ? activeGame?.id : null;
+    activeGame = games.find(g => g.id === wanted) ?? games[0] ?? null;
+    populateModePicker();
     applyGameFeatures(activeGame);
+    renderHub();
     return true;
   } catch {
     return true;
+  }
+}
+
+function el(tag, props = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null) continue;
+    if (k === 'className') node.className = v;
+    else if (k === 'textContent') node.textContent = v;
+    else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
+    else node.setAttribute(k, String(v));
+  }
+  for (const child of children) {
+    if (child !== null && child !== undefined && child !== false) node.append(child);
+  }
+  return node;
+}
+
+function statusLabel(mode) {
+  if (mode.status === 'awake') {
+    if (Number.isInteger(mode.players)) return `Awake \u00b7 ${mode.players} ${mode.players === 1 ? 'player' : 'players'}`;
+    return 'Awake';
+  }
+  if (mode.status === 'asleep') return 'Sleeping';
+  if (mode.status === 'offline') return 'Offline';
+  return mode.kind === 'external' ? 'Desktop BYOND' : 'Ready';
+}
+
+function sortModes(list) {
+  const rank = m => (m.primary ? 0 : m.kind !== 'external' && m.status === 'awake' ? 1 : m.kind !== 'external' ? 2 : 3);
+  return [...list].sort((a, b) => rank(a) - rank(b));
+}
+
+function renderHubNotice() {
+  if (!hubNotice) return;
+  const playingNow = isPlaying() && activeGame;
+  if (!hubBannerState && !playingNow) {
+    hubNotice.hidden = true;
+    hubNotice.replaceChildren();
+    return;
+  }
+  const text = playingNow
+    ? `You are playing ${$('who').textContent || 'a character'} in ${activeGame.name}.`
+    : hubBannerState.text;
+  const actions = [];
+  if (playingNow) {
+    actions.push(el('button', { type: 'button', textContent: `Return to ${$('who').textContent || activeGame.name}`, onClick: () => show('live') }));
+  } else if (hubBannerState?.canStart && hubBannerState.gameId) {
+    actions.push(el('button', { type: 'button', textContent: 'Start a new character', onClick: () => enterMode(hubBannerState.gameId, { fresh: true }) }));
+  }
+  if (hubBannerState && !playingNow) {
+    actions.push(el('button', { type: 'button', className: 'plain', textContent: 'Dismiss', onClick: () => { hubBannerState = null; renderHubNotice(); } }));
+  }
+  hubNotice.replaceChildren(
+    el('p', { className: 'hub-banner-text', textContent: text }),
+    el('div', { className: 'hub-banner-actions' }, actions),
+  );
+  hubNotice.hidden = false;
+}
+
+function renderHubFilters() {
+  if (!hubFilters) return;
+  const categories = [...new Set(modes.map(m => m.category).filter(Boolean))];
+  const hasBrowser = modes.some(m => m.kind !== 'external');
+  const hasExternal = modes.some(m => m.kind === 'external');
+  if (categories.length <= 1 && !(hasBrowser && hasExternal)) {
+    hubFilters.hidden = true;
+    hubFilters.replaceChildren();
+    return;
+  }
+  const items = [{ key: 'all', label: 'All' }];
+  if (hasBrowser && hasExternal) items.push({ key: 'browser', label: 'In browser' });
+  for (const cat of categories) items.push({ key: `cat:${cat}`, label: cat });
+  if (!items.some(i => i.key === activeFilter)) activeFilter = 'all';
+  hubFilters.replaceChildren(...items.map(item => el('button', {
+    type: 'button',
+    className: 'hub-filter',
+    'aria-pressed': String(activeFilter === item.key),
+    textContent: item.label,
+    onClick: () => { activeFilter = item.key; renderHub(); },
+  })));
+  hubFilters.hidden = false;
+}
+
+function modeMatchesFilter(mode) {
+  if (activeFilter === 'all') return true;
+  if (activeFilter === 'browser') return mode.kind !== 'external';
+  if (activeFilter.startsWith('cat:')) return mode.category === activeFilter.slice(4);
+  return true;
+}
+
+async function copyAddress(value, statusEl, buttonEl) {
+  let ok = false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(value);
+      ok = true;
+    }
+  } catch { /* fall through to textarea fallback */ }
+  if (!ok) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      ta.style.left = '-9999px';
+      document.body.append(ta);
+      ta.select();
+      ok = document.execCommand('copy');
+      ta.remove();
+    } catch { ok = false; }
+  }
+  if (ok) {
+    statusEl.textContent = 'Copied';
+    if (buttonEl) {
+      buttonEl.textContent = 'Copied';
+      setTimeout(() => { if (buttonEl.textContent === 'Copied') buttonEl.textContent = 'Copy address'; }, 2400);
+    }
+    setTimeout(() => { if (statusEl.textContent === 'Copied') statusEl.textContent = ''; }, 2400);
+  } else {
+    statusEl.textContent = 'Select address to copy';
+  }
+}
+
+function buildModeCard(mode) {
+  const tags = [];
+  if (mode.kind === 'live' || mode.kind === 'page') tags.push('Browser & Discord');
+  if (mode.kind === 'external') tags.push('Desktop BYOND');
+  if (mode.planners) tags.push('Planners');
+  if (mode.kind === 'live' && mode.slots?.length) tags.push(`${mode.slots.length} character slots`);
+  if (mode.kind === 'live' && mode.worlds > 1) tags.push(`${mode.awake_worlds}/${mode.worlds} worlds awake`);
+
+  const actions = [];
+  if (mode.kind === 'live') {
+    const label = activeGame?.id === mode.id && isPlaying() ? 'Return' : 'Play';
+    actions.push(el('button', { type: 'button', textContent: label, onClick: () => enterMode(mode.id) }));
+    if (mode.slots?.length > 0 || mode.primary) {
+      actions.push(el('button', { type: 'button', className: 'plain', textContent: 'New character', onClick: () => enterMode(mode.id, { fresh: true }) }));
+    }
+    if (mode.planners) {
+      actions.push(el('button', { type: 'button', className: 'plain', textContent: 'Planners', onClick: () => enterMode(mode.id, { tab: 'plan' }) }));
+    }
+    if (mode.join_url) {
+      actions.push(el('a', { className: 'btn-link plain', href: mode.join_url, textContent: 'BYOND' }));
+    }
+  } else if (mode.kind === 'page') {
+    actions.push(el('a', { className: 'btn-link', href: withQuery(mode.href, { view: null, mode: null, game: null }), textContent: `Open ${mode.name}` }));
+  } else {
+    if (mode.join_url) {
+      const status = el('span', { className: 'mode-copy-status', role: 'status', 'aria-live': 'polite' });
+      const copyBtn = el('button', { type: 'button', className: 'plain', textContent: 'Copy address' });
+      copyBtn.addEventListener('click', () => copyAddress(mode.join_url, status, copyBtn));
+      actions.push(el('a', { className: 'btn-link', href: mode.join_url, textContent: 'Join in BYOND' }));
+      actions.push(copyBtn);
+      actions.push(status);
+    }
+  }
+
+  return el('article', { className: `mode-card${mode.primary ? ' is-primary' : ''}` }, [
+    el('div', { className: 'mode-card-top' }, [
+      el('span', { className: 'mode-category', textContent: mode.category || (mode.kind === 'external' ? 'Desktop' : mode.kind === 'page' ? 'Lounge' : 'World') }),
+      el('span', { className: `mode-status is-${mode.status || 'unknown'}`, textContent: statusLabel(mode) }),
+    ]),
+    el('h3', { textContent: mode.name }),
+    mode.description ? el('p', { textContent: mode.description }) : null,
+    mode.kind === 'external' && mode.join_url ? el('p', { className: 'mode-address', textContent: mode.join_url }) : null,
+    tags.length ? el('div', { className: 'mode-tags' }, tags.map(t => el('span', { className: 'mode-tag', textContent: t }))) : null,
+    el('div', { className: 'mode-actions' }, actions),
+  ]);
+}
+
+function renderHub() {
+  if (!hubGrid) return;
+  renderHubNotice();
+  renderHubFilters();
+  const visible = sortModes(modes.filter(modeMatchesFilter));
+  hubGrid.replaceChildren(...visible.map(buildModeCard));
+}
+
+async function enterMode(modeId, { fresh = false, tab = 'live' } = {}) {
+  const mode = modes.find(m => m.id === modeId);
+  if (!mode) return;
+  if (mode.kind === 'page') {
+    location.href = withQuery(mode.href, { view: null, mode: null, game: null });
+    return;
+  }
+  if (mode.kind !== 'live') return;
+  autoHubOnAbsent = false;
+  hubBannerState = null;
+  const switched = activeGame?.id !== mode.id;
+  if (switched && isPlaying()) await stop();
+  activeGame = mode;
+  applyGameFeatures(activeGame);
+  if (switched || fresh) slot.value = '';
+  if (tab === 'plan' && mode.planners) {
+    show('plan');
+  } else {
+    show('live', { skipFollow: true });
+    follow({ fresh });
   }
 }
 
@@ -219,6 +477,7 @@ async function read(id, mine) {
 function birth(on) {
   $('birth').hidden = !on;
   document.body.classList.toggle('lobby', on);
+  if (!on) updateBirthJobs(null);
 }
 
 /** Follows the character on view, or with `fresh` sets up a new one. `ask` puts the player's case to staff. */
@@ -237,7 +496,8 @@ async function follow({ fresh = false, ask = false } = {}) {
         if (opened.status === 401 && opened.body.login && !inDiscord) promptSignIn(opened.body.message, opened.body.login);
         else say(opened.body.message ?? "The game isn't answering right now.");
         if (opened.status === 401 || opened.status === 403) return;
-        if (activeGame?.planners) offer('Open the planners', () => show('plan'));
+        if (modes.length > 1) offer('All modes', () => show('hub'), { secondary: true });
+        if (activeGame?.planners) offer('Open the planners', () => show('plan'), { secondary: true });
         await sleep(5000);
         continue;
       }
@@ -259,21 +519,35 @@ async function follow({ fresh = false, ask = false } = {}) {
       quiet();
       birth(false);
       $('play').hidden = $('stop').hidden = true;
+      if (!fresh && autoHubOnAbsent && ['absent', 'offline', 'asleep'].includes(body.waiting) && modes.length > 1) {
+        autoHubOnAbsent = false;
+        hubBannerState = { text: body.message, canStart: body.waiting === 'absent' || body.waiting === 'died', gameId: activeGame?.id };
+        show('hub');
+        return;
+      }
       say(body.message);
-      if (body.waiting === 'died' && !slot.value) return offer('Start a new character', () => follow({ fresh: true }));
+      if (body.waiting === 'died' && !slot.value) {
+        offer('Start a new character', () => follow({ fresh: true }));
+        if (modes.length > 1) offer('All modes', () => show('hub'), { secondary: true });
+        return;
+      }
       if (fresh && body.waiting !== 'wait') {
         // The land said no, or setup was closed: nothing changes until the player does something.
-        if (body.waiting === 'review') return offer('Ask staff to let me in', () => follow({ fresh, ask: true }));
-        return offer('Back', () => follow());
+        if (body.waiting === 'review') offer('Ask staff to let me in', () => follow({ fresh, ask: true }));
+        else offer('Back', () => follow());
+        if (modes.length > 1) offer('All modes', () => show('hub'), { secondary: true });
+        return;
       }
       ask = false;
       if (!fresh && body.waiting === 'absent' && !slot.value) offer('Start a new character', () => follow({ fresh: true }));
-      else if (activeGame?.planners) offer('Open the planners', () => show('plan'));
+      else if (activeGame?.planners) offer('Open the planners', () => show('plan'), { secondary: true });
+      if (modes.length > 1) offer('All modes', () => show('hub'), { secondary: true });
       await sleep(3000);
     } catch (error) {
       if (mine !== run) return;
       console.warn(error);
       say('The connection dropped. Trying again.');
+      if (modes.length > 1) offer('All modes', () => show('hub'), { secondary: true });
       await sleep(wait);
       wait = Math.min(wait * 2, 15000);
     }
@@ -290,35 +564,53 @@ connect({
   },
 });
 
-/** One button under the note. */
-function offer(text, action) {
-  if (note.querySelector('button')?.textContent === text) return;
-  const button = document.createElement('button');
-  button.textContent = text;
-  button.onclick = action;
-  note.append(document.createElement('br'), button);
+/** Action buttons under the note. */
+function offer(text, action, { secondary = false } = {}) {
+  if ([...note.querySelectorAll('button')].some(b => b.textContent === text)) return;
+  let row = note.querySelector('.note-actions');
+  if (!row) {
+    row = document.createElement('div');
+    row.className = 'note-actions';
+    note.append(row);
+  }
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  if (secondary) btn.className = 'plain';
+  btn.textContent = text;
+  btn.onclick = action;
+  row.append(btn);
 }
 
-/** Shows one of the two halves of the page: 'live' or 'plan'. A character being played stays so. */
-function show(tab) {
+/** Shows one of the three views of the page: 'hub', 'live', or 'plan'. A character being played stays so. */
+function show(tab, { skipFollow = false } = {}) {
   if (tab === 'plan' && activeGame && !activeGame.planners) tab = 'live';
-  const live = tab === 'live', followed = run && isPlaying();
-  for (const [name, on] of [['live', live], ['plan', !live]]) {
-    $(name).hidden = !on;
-    $(`tab-${name}`).setAttribute('aria-pressed', on);
-  }
-  $('character').hidden = !live;
-  document.body.classList.toggle('planning', !live);
+  if (tab === 'hub' && modes.length <= 1 && params.get('view') !== 'hub') tab = 'live';
+  currentTab = tab;
+  const followed = run && isPlaying();
+  const isHub = tab === 'hub', isLive = tab === 'live', isPlan = tab === 'plan';
+  $('hub').hidden = !isHub;
+  $('live').hidden = !isLive;
+  $('plan').hidden = !isPlan;
+  if (tabHub) tabHub.setAttribute('aria-pressed', String(isHub));
+  tabLive.setAttribute('aria-pressed', String(isLive));
+  tabPlan.setAttribute('aria-pressed', String(isPlan));
+  $('character').hidden = !isLive;
+  document.body.classList.toggle('hubbing', isHub);
+  document.body.classList.toggle('planning', isPlan);
   changed = true;
-  if (live) {
+  if (isLive) {
     plannersMod && plannersMod.hidePlanners?.();
-    if (!followed) follow();
-  } else {
+    if (!followed && !skipFollow) follow();
+  } else if (isPlan) {
     if (!followed) run++;
     loadPlanners().then(mod => {
       if (mod?.showPlanners) mod.showPlanners();
-      else { $('tab-plan').hidden = true; show('live'); }
+      else { tabPlan.hidden = true; show('live'); }
     });
+  } else {
+    plannersMod && plannersMod.hidePlanners?.();
+    if (!followed) run++;
+    renderHub();
   }
 }
 
@@ -335,7 +627,8 @@ $('stop').onclick = () => stop();
 $('join').onclick = async () => {
   $('join').disabled = true;
   $('birth-said').textContent = '';
-  $('birth-said').textContent = await join();
+  const selectedJob = birthJobWrap && !birthJobWrap.hidden && birthJob?.value ? birthJob.value : null;
+  $('birth-said').textContent = await join(selectedJob);
   $('join').disabled = false;
 };
 $('setup').onclick = () => openSetup();
@@ -343,16 +636,50 @@ $('leave').onclick = async () => { await stop(); follow(); };
 slot.onchange = async () => { if (isPlaying()) await stop(); follow(); };
 if (gameSelect) {
   gameSelect.onchange = async () => {
-    const next = games.find(g => g.id === gameSelect.value);
-    if (!next || next === activeGame) return;
-    if (isPlaying()) await stop();
-    activeGame = next;
-    applyGameFeatures(activeGame);
-    slot.value = '';
-    if (!$('live').hidden) follow();
+    const next = modes.find(m => m.id === gameSelect.value);
+    if (!next) return;
+    if (next.kind === 'page') {
+      location.href = withQuery(next.href, { view: null, mode: null, game: null });
+      return;
+    }
+    if (next.id === activeGame?.id) return;
+    await enterMode(next.id, { tab: currentTab === 'plan' && next.planners ? 'plan' : 'live' });
+  };
+}
+if (hubRefresh) {
+  hubRefresh.onclick = async () => {
+    hubRefresh.disabled = true;
+    await loadModes({ preserveSelection: true });
+    hubRefresh.disabled = false;
   };
 }
 startVerify({ post, browse });
-$('tab-live').onclick = () => show('live');
-$('tab-plan').onclick = () => show('plan');
-loadGames().then(ok => { if (ok) show('live'); });
+if (tabHub) tabHub.onclick = () => show('hub');
+tabLive.onclick = () => show('live');
+tabPlan.onclick = () => show('plan');
+loadModes({ preserveSelection: false }).then(ok => {
+  if (!ok) return;
+  const viewParam = params.get('view');
+  const requestedMode = params.get('mode') || params.get('game');
+  if (viewParam === 'hub') {
+    autoHubOnAbsent = false;
+    show('hub');
+    return;
+  }
+  if (requestedMode) {
+    const match = modes.find(m => m.id === requestedMode);
+    if (match?.kind === 'page') {
+      location.href = withQuery(match.href, { view: null, mode: null, game: null });
+      return;
+    }
+    if (match?.kind === 'live') {
+      autoHubOnAbsent = false;
+      activeGame = match;
+      applyGameFeatures(activeGame);
+      show('live');
+      return;
+    }
+  }
+  autoHubOnAbsent = modes.length > 1;
+  show('live');
+});

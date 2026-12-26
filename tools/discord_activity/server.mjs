@@ -115,6 +115,20 @@ function checkTguiRegex(pattern) {
   return pattern;
 }
 
+function checkMetaText(value, maxLen, label) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string' || value.length > maxLen) throw new Error(`${label} must be text up to ${maxLen} characters`);
+  return value.trim();
+}
+
+function checkJoinUrl(value, label) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || value.length > 200 || !/^(?:byond|https):\/\/\S+$/i.test(value)) {
+    throw new Error(`${label} must be a byond:// or https:// address`);
+  }
+  return value;
+}
+
 function checkGameEntry(id, entry, { defaultTguiDir = DEFAULT_TGUI_DIR, defaultTguiRegex = DEFAULT_TGUI_REGEX } = {}) {
   if (!GAME_ID.test(id)) throw new Error(`game id "${id}" must match ${GAME_ID}`);
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error(`games.${id} must be an object`);
@@ -145,7 +159,37 @@ function checkGameEntry(id, entry, { defaultTguiDir = DEFAULT_TGUI_DIR, defaultT
     if (!Number.isInteger(sw.port) || sw.port < 1 || sw.port > 65535) throw new Error(`games.${id}.single_world.port must be a port number (1-65535)`);
     singleWorld = { id: sw.id, port: sw.port };
   }
-  return { name, group_root: entry.group_root, token_file: tokenFile, repo_root: repoRoot, tgui_dir: tguiDir, tgui_regex: tguiRegex, slots: [...slots], planners, single_world: singleWorld };
+  const description = checkMetaText(entry.description, 240, `games.${id}.description`);
+  const category = checkMetaText(entry.category, 40, `games.${id}.category`);
+  const joinUrl = checkJoinUrl(entry.join_url, `games.${id}.join_url`);
+  return { name, description, category, join_url: joinUrl, group_root: entry.group_root, token_file: tokenFile, repo_root: repoRoot, tgui_dir: tguiDir, tgui_regex: tguiRegex, slots: [...slots], planners, single_world: singleWorld };
+}
+
+function checkModeEntry(id, entry, defaults = {}) {
+  if (!GAME_ID.test(id)) throw new Error(`mode id "${id}" must match ${GAME_ID}`);
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error(`modes.${id} must be an object`);
+  const kind = entry.kind ?? 'live';
+  if (!['live', 'page', 'external'].includes(kind)) throw new Error(`modes.${id}.kind must be live, page, or external`);
+  if (kind === 'live') {
+    return { ...checkGameEntry(id, entry, defaults), kind: 'live', href: null };
+  }
+  const name = entry.name === undefined ? id : entry.name;
+  if (typeof name !== 'string' || !name.trim() || name.length > 64) throw new Error(`modes.${id}.name must be a short string`);
+  const description = checkMetaText(entry.description, 240, `modes.${id}.description`);
+  const category = checkMetaText(entry.category, 40, `modes.${id}.category`);
+  const joinUrl = checkJoinUrl(entry.join_url, `modes.${id}.join_url`);
+  const groupRoot = entry.group_root ?? null;
+  if (groupRoot !== null && (typeof groupRoot !== 'string' || !groupRoot || groupRoot.includes('\0'))) {
+    throw new Error(`modes.${id}.group_root must be a folder`);
+  }
+  let href = null;
+  if (kind === 'page') {
+    if (typeof entry.href !== 'string' || !/^\/[a-z0-9/_-]*\/?$/i.test(entry.href) || entry.href.includes('..') || entry.href.startsWith('//')) {
+      throw new Error(`modes.${id}.href must be a safe site path like /hotel/`);
+    }
+    href = entry.href;
+  }
+  return { name, description, category, kind, href, group_root: groupRoot, join_url: joinUrl, slots: [], planners: false };
 }
 
 function checkOrigin(value, label) {
@@ -173,7 +217,7 @@ function checkPluginPath(value, label) {
 
 /** Checks a config object and fills its defaults. */
 export function checkConfig(raw, defaults = {}) {
-  const c = { port: 47302, everyone: false, servers: [], players: [], hotel: null, hotel_root: null, public_url: null, ...raw };
+  const c = { port: 47302, everyone: false, servers: [], players: [], hotel: null, hotel_root: null, modes_file: null, public_url: null, ...raw };
   if (!Number.isInteger(c.port) || c.port < 0 || c.port > 65535) throw new Error('port must be a port number');
   if (!isId(c.application_id)) throw new Error('application_id must be the Discord application ID');
   if (!/^[0-9a-f]{64}$/i.test(c.public_key ?? '')) throw new Error("public_key must be the application's public key (64 hex characters)");
@@ -182,10 +226,21 @@ export function checkConfig(raw, defaults = {}) {
   if (typeof defaultGameId !== 'string' || !GAME_ID.test(defaultGameId)) throw new Error(`default_game_id must match ${GAME_ID}`);
   const defaultGameName = c.default_game_name ?? defaults.defaultGameName ?? DEFAULT_GAME_NAME;
   if (typeof defaultGameName !== 'string' || !defaultGameName.trim() || defaultGameName.length > 64) throw new Error('default_game_name must be a short string');
+  const defaultGameDescription = checkMetaText(c.default_game_description ?? defaults.defaultGameDescription ?? '', 240, 'default_game_description');
+  const defaultGameCategory = checkMetaText(c.default_game_category ?? defaults.defaultGameCategory ?? '', 40, 'default_game_category');
+  const hotelName = c.hotel_name ?? defaults.hotelName ?? 'Social Lounge';
+  if (typeof hotelName !== 'string' || !hotelName.trim() || hotelName.length > 64) throw new Error('hotel_name must be a short string');
+  const hotelDescription = checkMetaText(c.hotel_description ?? defaults.hotelDescription ?? '', 240, 'hotel_description');
+  const hotelCategory = checkMetaText(c.hotel_category ?? defaults.hotelCategory ?? 'Social', 40, 'hotel_category');
   const defaultTguiDir = checkTguiDir(c.default_tgui_dir ?? defaults.defaultTguiDir ?? DEFAULT_TGUI_DIR);
   const defaultTguiRegex = checkTguiRegex(c.default_tgui_regex ?? defaults.defaultTguiRegex ?? DEFAULT_TGUI_REGEX);
   c.default_game_id = defaultGameId;
   c.default_game_name = defaultGameName;
+  c.default_game_description = defaultGameDescription;
+  c.default_game_category = defaultGameCategory;
+  c.hotel_name = hotelName;
+  c.hotel_description = hotelDescription;
+  c.hotel_category = hotelCategory;
   c.default_tgui_dir = defaultTguiDir;
   c.default_tgui_regex = defaultTguiRegex;
   if (c.app_name !== undefined && c.app_name !== null && (typeof c.app_name !== 'string' || !c.app_name.trim() || c.app_name.length > 64)) {
@@ -196,6 +251,8 @@ export function checkConfig(raw, defaults = {}) {
     c.games = {
       [defaultGameId]: checkGameEntry(defaultGameId, {
         name: defaultGameName,
+        description: defaultGameDescription,
+        category: defaultGameCategory,
         group_root: c.group_root,
         ...(c.repo_root && { repo_root: c.repo_root }),
         tgui_dir: defaultTguiDir,
@@ -209,10 +266,28 @@ export function checkConfig(raw, defaults = {}) {
     const entries = Object.entries(c.games);
     if (!entries.length) throw new Error('games must contain at least one game');
     const normalized = {};
-    for (const [id, entry] of entries) normalized[id] = checkGameEntry(id, entry, { defaultTguiDir, defaultTguiRegex });
+    for (const [id, entry] of entries) {
+      const parsed = checkGameEntry(id, entry, { defaultTguiDir, defaultTguiRegex });
+      if (id === defaultGameId) {
+        if (!parsed.description && defaultGameDescription) parsed.description = defaultGameDescription;
+        if (!parsed.category && defaultGameCategory) parsed.category = defaultGameCategory;
+      }
+      normalized[id] = parsed;
+    }
     c.games = normalized;
     if (c.group_root === undefined) c.group_root = normalized[entries[0][0]].group_root;
     else if (typeof c.group_root !== 'string' || !c.group_root) throw new Error('group_root must be a folder');
+  }
+  if (c.modes_file !== null && (typeof c.modes_file !== 'string' || !c.modes_file || c.modes_file.includes('\0'))) {
+    throw new Error('modes_file must be a file path');
+  }
+  if (c.modes !== undefined) {
+    if (!c.modes || typeof c.modes !== 'object' || Array.isArray(c.modes)) throw new Error('modes must be an object mapping mode ids to settings');
+    const normalizedModes = {};
+    for (const [id, entry] of Object.entries(c.modes)) normalizedModes[id] = checkModeEntry(id, entry, { defaultTguiDir, defaultTguiRegex });
+    c.modes = normalizedModes;
+  } else {
+    c.modes = {};
   }
   if (typeof c.everyone !== 'boolean') throw new Error('everyone must be true or false');
   for (const key of ['servers', 'players']) if (!Array.isArray(c[key]) || !c[key].every(isId)) throw new Error(`${key} must be a list of Discord IDs`);
@@ -341,7 +416,11 @@ function pick(from, keys) {
 /** The world's arguments for what a player sent, or null when it isn't a play request. */
 export function playRequest(body) {
   const { op, inputs } = body ?? {};
-  if (['start', 'stop', 'join', 'setup', 'commands'].includes(op)) return { op };
+  if (op === 'join') {
+    if (body?.job !== undefined && (typeof body.job !== 'string' || !body.job.trim() || body.job.length > 64)) return null;
+    return body?.job ? { op, job: body.job.trim() } : { op };
+  }
+  if (['start', 'stop', 'setup', 'commands'].includes(op)) return { op };
   if (op === 'menu') { const at = pick(body, ['id', 'x', 'y']); return at && { op, ...at }; }
   if (op !== 'input' || !Array.isArray(inputs) || !inputs.length || inputs.length > 12) return null;
   const rows = inputs.map(row => {
@@ -590,22 +669,56 @@ export async function createApp(raw, options = {}) {
   const devtools = path.resolve(config.devtools);
   const decodeDmi = customDecodeDmi ?? (await import(pathToFileURL(path.join(devtools, 'src', 'dmi.js')))).decodeDmi;
   const pluginBase = config.plugin_dir ? path.resolve(config.plugin_dir) : HERE;
-  const wantsPlanners = Object.values(config.games).some(g => g.planners);
+  const modeDefaults = { defaultTguiDir: config.default_tgui_dir, defaultTguiRegex: config.default_tgui_regex };
+  const fileModes = {};
+  if (config.modes_file) {
+    let rawModesText = null;
+    try { rawModesText = await readFile(path.resolve(config.modes_file), 'utf8'); } catch (err) {
+      if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') throw err;
+    }
+    if (rawModesText !== null) {
+      const parsedFile = JSON.parse(rawModesText.replace(/^\ufeff/, ''));
+      const source = parsedFile && typeof parsedFile === 'object' && !Array.isArray(parsedFile)
+        ? (parsedFile.modes && typeof parsedFile.modes === 'object' && !Array.isArray(parsedFile.modes) ? parsedFile.modes : parsedFile)
+        : null;
+      if (!source) throw new Error('modes_file must contain a JSON object');
+      for (const [id, entry] of Object.entries(source)) fileModes[id] = checkModeEntry(id, entry, modeDefaults);
+    }
+  }
+  const mergedConfigs = new Map();
+  for (const [id, gameConfig] of Object.entries(config.games)) {
+    mergedConfigs.set(id, { ...gameConfig, kind: 'live', href: null });
+  }
+  for (const [id, modeConfig] of Object.entries(config.modes)) {
+    if (!mergedConfigs.has(id)) mergedConfigs.set(id, modeConfig);
+  }
+  for (const [id, modeConfig] of Object.entries(fileModes)) {
+    if (!mergedConfigs.has(id)) mergedConfigs.set(id, modeConfig);
+  }
+  const wantsPlanners = [...mergedConfigs.values()].some(g => g.kind === 'live' && g.planners);
   const plannersPlugin = customPlanners === false || customPlanners === null
     ? null
     : customPlanners ?? (wantsPlanners ? await loadOptionalPlugin(config.planners_module, path.join(pluginBase, 'planners.mjs')) : null);
   const games = new Map();
-  for (const [id, gameConfig] of Object.entries(config.games)) {
-    const instance = game ?? new Game(gameConfig.group_root, { singleWorld: gameConfig.single_world, tokenFile: gameConfig.token_file });
-    const planners = gameConfig.planners && plannersPlugin?.Planners && plannersPlugin?.planRequest
-      ? new plannersPlugin.Planners(instance, gameConfig.group_root)
-      : null;
-    games.set(id, { id, config: gameConfig, game: instance, planners, tguiRegex: new RegExp(gameConfig.tgui_regex) });
+  const modes = new Map();
+  for (const [id, entryConfig] of mergedConfigs) {
+    if (entryConfig.kind === 'live') {
+      const instance = game ?? new Game(entryConfig.group_root, { singleWorld: entryConfig.single_world, tokenFile: entryConfig.token_file });
+      const planners = entryConfig.planners && plannersPlugin?.Planners && plannersPlugin?.planRequest
+        ? new plannersPlugin.Planners(instance, entryConfig.group_root)
+        : null;
+      const entry = { id, config: entryConfig, game: instance, planners, tguiRegex: new RegExp(entryConfig.tgui_regex) };
+      games.set(id, entry);
+      modes.set(id, entry);
+    } else {
+      const statusReader = entryConfig.group_root ? (game ?? new Game(entryConfig.group_root)) : null;
+      modes.set(id, { id, config: entryConfig, game: statusReader, planners: null });
+    }
   }
   const defaultGameId = Object.keys(config.games)[0];
   const defaultEntry = games.get(defaultGameId);
   const appTitle = config.app_name ?? defaultEntry.config.name ?? DEFAULT_GAME_NAME;
-  const app = { config, games, defaultGameId, game: defaultEntry.game, files: new IconFiles(decodeDmi),
+  const app = { config, games, modes, defaultGameId, game: defaultEntry.game, files: new IconFiles(decodeDmi),
     viewers: new Map(), // `${user}:${gameId}` -> their one view for that game
     pictures: new Map() }; // `${gameId}/${land}/${name}` -> {root, source, state}
   const { viewers } = app;
@@ -645,12 +758,30 @@ export async function createApp(raw, options = {}) {
     : null;
   if (hotel && hotelEntries) {
     for (const [name, body, ext] of hotelEntries) statics['/hotel/' + (name === 'index.html' ? '' : name)] = { body, type: ext };
+    if (!modes.has('hotel')) {
+      modes.set('hotel', {
+        id: 'hotel',
+        config: {
+          name: config.hotel_name,
+          description: config.hotel_description,
+          category: config.hotel_category,
+          kind: 'page',
+          href: '/hotel/',
+          group_root: hotelRoot,
+          join_url: null,
+          slots: [],
+          planners: false,
+        },
+        game: hotelGame,
+        planners: null,
+      });
+    }
   }
   for (const at of hotel ? ['/', '/hotel/'] : ['/']) {
     if (!statics[at]) continue;
     let html = statics[at].body.toString('utf8')
       .replace('APPLICATION_ID', config.application_id)
-      .replace('<!-- hotel -->', hotel ? '<a href="hotel/">Hotel</a>' : '')
+      .replace('<!-- hotel -->', '')
       .replace('<!-- signin -->', signInHtml(at === '/hotel/' ? '/hotel/' : '/'));
     if (at === '/') html = html.replace(/<title>[^<]*<\/title>/i, () => `<title>${escapeHtml(appTitle)}</title>`);
     statics[at].body = Buffer.from(html);
@@ -925,6 +1056,29 @@ export async function createApp(raw, options = {}) {
       const list = [...games.values()].map(({ id, config: g, planners }) => ({ id, name: g.name, slots: g.slots, planners: Boolean(planners) }));
       return send(req, res, 200, { games: list });
     }
+    if (req.method === 'GET' && url.pathname === '/api/modes') {
+      const list = await Promise.all([...modes.values()].map(async ({ id, config: m, game: reader, planners }) => {
+        const empty = { status: 'unknown', worlds: 0, awake_worlds: 0, players: null };
+        const info = reader && typeof reader.summary === 'function' ? await reader.summary().catch(() => empty) : empty;
+        return {
+          id,
+          name: m.name,
+          description: m.description ?? '',
+          category: m.category ?? '',
+          kind: m.kind,
+          slots: m.kind === 'live' ? m.slots : [],
+          planners: m.kind === 'live' && Boolean(planners),
+          href: m.kind === 'page' ? m.href : null,
+          join_url: m.join_url ?? null,
+          status: info.status ?? 'unknown',
+          worlds: Number.isInteger(info.worlds) ? info.worlds : 0,
+          awake_worlds: Number.isInteger(info.awake_worlds) ? info.awake_worlds : 0,
+          players: Number.isInteger(info.players) ? info.players : null,
+          primary: id === defaultGameId,
+        };
+      }));
+      return send(req, res, 200, { app_name: appTitle, default_mode: defaultGameId, modes: list });
+    }
     if (hotel && url.pathname.startsWith('/api/hotel/')) {
       return send(req, res, ...await hotel.answer(user, req.method, url, max => readBody(req, max), res));
     }
@@ -1062,6 +1216,7 @@ export function parseCliArgs(argv) {
   const overrides = {};
   const hotel = value('--hotel'); if (hotel) overrides.hotel = hotel;
   const hotelRoot = value('--hotel-root'); if (hotelRoot) overrides.hotel_root = hotelRoot;
+  const modesFile = value('--modes-file'); if (modesFile) overrides.modes_file = modesFile;
   const port = value('--port'); if (port !== null) overrides.port = Number(port);
   const gameId = value('--game-id'); if (gameId) overrides.default_game_id = gameId;
   const gameName = value('--game-name'); if (gameName) overrides.default_game_name = gameName;
@@ -1086,7 +1241,7 @@ export function parseCliArgs(argv) {
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const { configPath, overrides } = parseCliArgs(process.argv.slice(2));
   if (!configPath) {
-    console.error('Usage: node server.mjs --config <file> [--hotel <land id>] [--port <n>] [--game-id <id>] [--tgui-dir <dir>] [--tgui-regex <regex>] [--profile-origin <url>|--no-profile] [--session-cookie <name>] [--planners-module <path>|--no-planners] [--hotel-module <path>] [--hotel-dir <dir>] [--public-dir <dir>]');
+    console.error('Usage: node server.mjs --config <file> [--modes-file <file>] [--hotel <land id>] [--hotel-root <folder>] [--port <n>] [--game-id <id>] [--tgui-dir <dir>] [--tgui-regex <regex>] [--profile-origin <url>|--no-profile] [--session-cookie <name>] [--planners-module <path>|--no-planners] [--hotel-module <path>] [--hotel-dir <dir>] [--public-dir <dir>]');
     process.exit(2);
   }
   const rawConfig = JSON.parse((await readFile(configPath, 'utf8')).replace(/^\ufeff/, ''));
