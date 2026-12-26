@@ -44,18 +44,19 @@
 
 #ifndef PROC_REF
 #define PROC_REF(X) (nameof(.proc/##X))
+#define _DISCORD_ACTIVITY_UNDEF_PROC_REF 1
 #endif
 
-#ifndef REF
-#define REF(thing) ("\ref[thing]")
-#endif
+#define DISCORD_ACTIVITY_REF(thing) ("\ref[thing]")
 
 #ifndef QDELETED
 #define QDELETED(X) (!X)
+#define _DISCORD_ACTIVITY_UNDEF_QDELETED 1
 #endif
 
 #ifndef LAZYINITLIST
 #define LAZYINITLIST(L) if (!L) { L = list(); }
+#define _DISCORD_ACTIVITY_UNDEF_LAZYINITLIST 1
 #endif
 
 var/global/discord_activity_type = /datum/discord_activity
@@ -176,7 +177,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	if (!icon_ref)
 		return null
 	var/named = isfile(icon_ref) && length("[icon_ref]")
-	var/key = named ? "file:[icon_ref]" : "ref:[REF(icon_ref)]"
+	var/key = named ? "file:[icon_ref]" : "ref:[DISCORD_ACTIVITY_REF(icon_ref)]"
 	if (key in icon_map)
 		return icon_map[key]
 	var/path_text = named ? replacetext("[icon_ref]", "\\", "/") : ""
@@ -432,7 +433,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 
 /// Binds this watch to target mob M.
 /datum/discord_watch/proc/set_target(mob/M)
-	target_ref = M ? REF(M) : null
+	target_ref = M ? DISCORD_ACTIVITY_REF(M) : null
 
 /// Resolves the watched mob if still alive/present, else null.
 /datum/discord_watch/proc/target_mob()
@@ -445,7 +446,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 /datum/discord_watch/proc/register_thing(atom/A)
 	if (!A)
 		return 0
-	var/r = REF(A)
+	var/r = DISCORD_ACTIVITY_REF(A)
 	var/tid = atom_to_id[r]
 	if (tid)
 		if (tid <= shown_at.len)
@@ -1352,7 +1353,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 					areas[AR] = area_app
 			var/t_app = D.app_index(T, T.appearance)
 			var/list/row = list(T.x, T.y, area_app, t_app)
-			for (var/atom/movable/AM as anything in T.contents)
+			for (var/atom/movable/AM as anything in T.contents) // any storey: filtered by is_blocked_atom() below
 				if (is_blocked_atom(AM, see, hidden))
 					continue
 				prepare_atom(AM)
@@ -1503,7 +1504,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	if (T && (!target || isturf(target) || isturf(target.loc)))
 		if (target && !isturf(target))
 			candidates += target
-		for (var/atom/movable/AM in T.contents)
+		for (var/atom/movable/AM in T.contents) // any storey: filtered by is_blocked_atom() below
 			if (AM == target || is_blocked_atom(AM, M.see_invisible, null))
 				continue
 			candidates += AM
@@ -1815,3 +1816,16 @@ var/global/datum/discord_activity/discord_activity_instance = null
 #undef DISCORD_ACTIVITY_WINDOWS
 #undef DISCORD_ACTIVITY_HTML
 #undef DISCORD_ACTIVITY_INPUTS
+#undef DISCORD_ACTIVITY_REF
+#ifdef _DISCORD_ACTIVITY_UNDEF_PROC_REF
+#undef PROC_REF
+#undef _DISCORD_ACTIVITY_UNDEF_PROC_REF
+#endif
+#ifdef _DISCORD_ACTIVITY_UNDEF_QDELETED
+#undef QDELETED
+#undef _DISCORD_ACTIVITY_UNDEF_QDELETED
+#endif
+#ifdef _DISCORD_ACTIVITY_UNDEF_LAZYINITLIST
+#undef LAZYINITLIST
+#undef _DISCORD_ACTIVITY_UNDEF_LAZYINITLIST
+#endif
