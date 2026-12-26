@@ -161,7 +161,7 @@ var/global/limb_outfits_cut = 0
 	var/icon/clothes = no_hanging ? limb_drawn_flat(no_hanging.icon, no_hanging.overlays, joints.icon_size) : flat
 	if (!flat || !arms || !clothes)
 		return FALSE
-	var/list/parts = list()
+	var/list/icon/parts = list()
 	// Merge fill underneath torso: both are always adjacent in limb_order(), share joint "torso", and never shade.
 	var/icon/fill_icon = fill(flat, clothes)
 	var/icon/torso_icon = icon(flat)
