@@ -253,11 +253,7 @@ final class DmVm
             };
         }
 
-        $this->procs[$procId] = $compiled;
-        $this->procLocalNames[$procId] = $names;
-        $this->procLocalSlots[$procId] = $slots;
-
-        // If any live frames already exist for this procId (e.g. post-restore registration), resync lazily.
+        // Flush any live frames using the previous local slot map before replacing proc tables.
         foreach ($this->fibers as $fiber) {
             foreach ($fiber->stack as $frame) {
                 if ($frame->procId === $procId) {
@@ -266,6 +262,10 @@ final class DmVm
                 }
             }
         }
+
+        $this->procs[$procId] = $compiled;
+        $this->procLocalNames[$procId] = $names;
+        $this->procLocalSlots[$procId] = $slots;
     }
 
     public function rng(): DeterministicRng

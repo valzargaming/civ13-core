@@ -224,6 +224,41 @@ final class DmVmTest extends TestCase
         );
     }
 
+    public function testRegisterProcResyncPreservesLiveFrameLocalsByName(): void
+    {
+        $arena = new EntityArena();
+        $world = new ArenaWorldAccess($arena);
+        $effects = new RecordingHostEffects();
+        $vm = new DmVm($world, $effects, new DeterministicRng(17));
+        $ent = $world->spawnEntity(1, 1, 1, 1);
+
+        // Initial registration: slot 0 = 'alpha', slot 1 = 'beta'.
+        $vm->registerProc(20, [
+            ['op' => 'set_local', 'dst' => 'alpha', 'value' => 111],
+            ['op' => 'set_local', 'dst' => 'beta', 'value' => 222],
+            ['op' => 'sleep', 'ticks' => 1],
+            ['op' => 'set_var', 'target' => 'self', 'name' => 'a', 'value' => ['local' => 'alpha']],
+            ['op' => 'set_var', 'target' => 'self', 'name' => 'b', 'value' => ['local' => 'beta']],
+            ['op' => 'ret', 'value' => null],
+        ]);
+        $vm->spawnFiber(20, $ent);
+        $vm->stepTick(1, 100); // Executes alpha=111, beta=222, then sleeps.
+
+        // Re-register with swapped slot order: slot 0 = 'beta', slot 1 = 'alpha'.
+        $vm->registerProc(20, [
+            ['op' => 'set_local', 'dst' => 'beta', 'value' => 0],
+            ['op' => 'set_local', 'dst' => 'alpha', 'value' => 0],
+            ['op' => 'sleep', 'ticks' => 1],
+            ['op' => 'set_var', 'target' => 'self', 'name' => 'a', 'value' => ['local' => 'alpha']],
+            ['op' => 'set_var', 'target' => 'self', 'name' => 'b', 'value' => ['local' => 'beta']],
+            ['op' => 'ret', 'value' => null],
+        ]);
+        $vm->stepTick(2, 100);
+
+        self::assertSame(111, $world->getVar($ent, 'a'));
+        self::assertSame(222, $world->getVar($ent, 'b'));
+    }
+
     /**
      * @return array{turfs: TurfGrid, arena: EntityArena, apps: AppearanceTable, world: ArenaWorldAccess, effects: RecordingHostEffects, vm: DmVm, entity: int}
      */

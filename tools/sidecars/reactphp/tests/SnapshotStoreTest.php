@@ -10,6 +10,7 @@ use Civ13Core\Sidecars\InvalidRequestException;
 use Civ13Core\Sidecars\SnapshotCodec;
 use Civ13Core\Sidecars\SnapshotStore;
 use Civ13Core\Sidecars\WorldState\EntityArena;
+use Civ13Core\Sidecars\WorldState\EntityId;
 use PHPUnit\Framework\TestCase;
 
 final class SnapshotStoreTest extends TestCase
@@ -161,6 +162,35 @@ final class SnapshotStoreTest extends TestCase
             $server->world()->spawnEntity(3, 1, 1, 1),
             $fromCompacted['world']->spawnEntity(3, 1, 1, 1)
         );
+    }
+
+    public function testFullPagePatchPreservesDestroyedEntityGenerationWhenSinceEpochIsZero(): void
+    {
+        $store = new SnapshotStore($this->tempDir . DIRECTORY_SEPARATOR . 'gen_zero_snap');
+        $server = GameServer::createFresh($store, 16, 16, 1, 42);
+        $e1 = $server->world()->spawnEntity(1, 2, 2, 1, 0, 0, ['tag' => 'first']);
+        // Write base snapshot at epoch 0 so the next checkpoint runs with $since === 0 (mode = 'full').
+        $server->writeBaseSnapshot();
+
+        $server->stepOnce(); // epoch = 1
+        self::assertTrue($server->world()->destroyEntity($e1));
+        $server->checkpoint(1);
+
+        $adapter = new FullSnapshotAdapter();
+        $fromWal = $adapter->restore($store);
+        self::assertNull($fromWal['entities']->get($e1));
+        $e2Wal = $fromWal['world']->spawnEntity(2, 3, 3, 1, 0, 0, ['tag' => 'second']);
+        self::assertNotSame($e1, $e2Wal);
+        self::assertSame(EntityId::index($e1), EntityId::index($e2Wal));
+        self::assertSame(2, EntityId::gen($e2Wal));
+
+        $server->compactSnapshot();
+        $fromCompacted = $adapter->restore($store);
+        self::assertNull($fromCompacted['entities']->get($e1));
+        $e2Comp = $fromCompacted['world']->spawnEntity(2, 3, 3, 1, 0, 0, ['tag' => 'second']);
+        self::assertNotSame($e1, $e2Comp);
+        self::assertSame(EntityId::index($e1), EntityId::index($e2Comp));
+        self::assertSame(2, EntityId::gen($e2Comp));
     }
 
     private function removeTree(string $dir): void

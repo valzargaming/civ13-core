@@ -519,10 +519,15 @@ final class EntityArena
             ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         }
 
+        $maxIndex = min($this->nextIndex - 1, $baseIndex + self::PAGE_SIZE - 1);
+        for ($index = $baseIndex; $index <= $maxIndex; $index++) {
+            if (isset($this->generations[$index])) {
+                $gens[$index] = $this->generations[$index];
+            }
+        }
+
         if (isset($this->ids[$pageId])) {
             foreach ($this->ids[$pageId] as $slot => $id) {
-                $index = $id & EntityId::INDEX_MASK;
-                $gens[$index] = $this->generations[$index];
                 $slots[$slot] = [
                     'id' => $id,
                     'type_id' => $this->typeId[$pageId][$slot],
