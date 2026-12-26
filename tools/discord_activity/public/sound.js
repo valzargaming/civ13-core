@@ -1,6 +1,6 @@
 // Plays the game's sounds: one after another as the frames name them, and the ones that go on and on
 // (rain, the hum of a place) for as long as the frames list them.
-const KEPT_BYTES = 48 * 1024 * 1024, AT_ONCE = 24, FADE_S = 0.6, VOLUME = 'civ13-volume';
+const KEPT_BYTES = 48 * 1024 * 1024, AT_ONCE = 24, FADE_S = 0.6, VOLUME = 'civ13-volume', MUSIC_VOLUME = 'civ13-music-volume';
 
 /** How loud a sound is and from which side it comes, `right` and `up` tiles away. It is full up to `near` tiles, then fades with distance. */
 export function heard(volume, right, up, near) {
@@ -11,12 +11,13 @@ export function heard(volume, right, up, near) {
 }
 
 export class Sounds {
-  #context = null; #out = null; #files = new Map(); #bytes = 0; #playing = 0; #loops = new Map(); #volume; #unlocked = false;
+  #context = null; #out = null; #musicOut = null; #files = new Map(); #bytes = 0; #playing = 0; #loops = new Map(); #volume; #musicVolume; #unlocked = false;
 
   constructor() {
-    let kept = null;
-    try { kept = localStorage.getItem(VOLUME); } catch { /* storage is off */ }
+    let kept = null, keptMusic = null;
+    try { kept = localStorage.getItem(VOLUME); keptMusic = localStorage.getItem(MUSIC_VOLUME); } catch { /* storage is off */ }
     this.#volume = kept === null ? 70 : Math.max(0, Math.min(100, Number(kept) || 0));
+    this.#musicVolume = keptMusic === null ? 100 : Math.max(0, Math.min(100, Number(keptMusic) || 0));
     // Mobile Chrome/Safari/WebViews require a trusted activation gesture (click/touchend/pointerup/keydown).
     for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(type, () => this.wake(), { capture: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.#context?.suspend(); else this.wake(); });
@@ -24,10 +25,18 @@ export class Sounds {
 
   get volume() { return this.#volume; }
   set volume(percent) {
-    this.#volume = percent;
-    try { localStorage.setItem(VOLUME, percent); } catch { /* only for this visit then */ }
-    if (percent > 0) this.wake();
-    if (this.#out) this.#out.gain.value = percent / 100;
+    this.#volume = Math.max(0, Math.min(100, Number(percent) || 0));
+    try { localStorage.setItem(VOLUME, this.#volume); } catch { /* only for this visit then */ }
+    if (this.#volume > 0) this.wake();
+    if (this.#out) this.#out.gain.value = this.#volume / 100;
+  }
+
+  get musicVolume() { return this.#musicVolume; }
+  set musicVolume(percent) {
+    this.#musicVolume = Math.max(0, Math.min(100, Number(percent) || 0));
+    try { localStorage.setItem(MUSIC_VOLUME, this.#musicVolume); } catch { /* only for this visit then */ }
+    if (this.#musicVolume > 0) this.wake();
+    if (this.#musicOut) this.#musicOut.gain.setTargetAtTime(this.#musicVolume / 100, this.#context.currentTime, FADE_S / 2);
   }
 
   wake() {
@@ -37,6 +46,9 @@ export class Sounds {
       this.#context = new Context();
       this.#out = this.#context.createGain();
       this.#out.gain.value = this.#volume / 100;
+      this.#musicOut = this.#context.createGain();
+      this.#musicOut.gain.value = this.#musicVolume / 100;
+      this.#musicOut.connect(this.#out);
       this.#out.connect(this.#context.createDynamicsCompressor()).connect(this.#context.destination); // a battle stays bearable
     }
     if (this.#context.state !== 'running') this.#context.resume().catch(() => {});
@@ -97,24 +109,43 @@ export class Sounds {
     source.start();
   }
 
-  /** Keeps what goes on and on as the last frame has it: {channel: [file, volume]}. */
+  /** Keeps what goes on and on as the last frame has it: {channel: [file, volume, repeat?, offset?, isMusic?]}. */
   loops(land, wanted) {
     if (this.#volume > 0 && this.#context?.state === 'suspended') this.#context.resume().catch(() => {});
     if (!this.#ready()) { if (this.#volume === 0) this.#end(() => true); return; }
-    this.#end((channel, { file }) => wanted[channel]?.[0] !== file);
-    for (const [channel, [file, volume]] of Object.entries(wanted)) {
+    this.#end((channel, { file, repeat, isMusic }) => {
+      const entry = wanted[channel];
+      if (!entry || entry[0] !== file) return true;
+      const wantRepeat = entry[2] === undefined ? true : Boolean(entry[2]);
+      const wantMusic = channel === '1' || Boolean(entry[4]);
+      return wantRepeat !== repeat || wantMusic !== isMusic;
+    });
+    for (const [channel, entry] of Object.entries(wanted)) {
+      const [file, volume, rawRepeat, rawOffset, rawMusic] = entry;
+      const repeat = rawRepeat === undefined ? true : Boolean(rawRepeat);
+      const offset = Number(rawOffset) > 0 ? Number(rawOffset) : 0;
+      const isMusic = channel === '1' || Boolean(rawMusic);
       const now = this.#loops.get(channel);
-      if (now) { if (now.volume !== volume) { now.volume = volume; now.level.gain.setTargetAtTime(volume / 100, this.#context.currentTime, FADE_S); } continue; }
-      const loop = { file, volume, level: this.#context.createGain(), source: null };
+      if (now) {
+        if (now.volume !== volume) {
+          now.volume = volume;
+          now.level.gain.setTargetAtTime(volume / 100, this.#context.currentTime, FADE_S);
+        }
+        continue;
+      }
+      const loop = { file, volume, repeat, isMusic, level: this.#context.createGain(), source: null, finished: false };
       loop.level.gain.value = 0;
-      loop.level.connect(this.#out);
+      loop.level.connect(isMusic && this.#musicOut ? this.#musicOut : this.#out);
       this.#loops.set(channel, loop);
       this.#file(land, file).then(buffer => {
         if (!buffer || this.#loops.get(channel) !== loop) return;
+        if (!repeat && offset >= buffer.duration) { loop.finished = true; return; }
+        const startAt = offset > 0 ? Math.min(offset, Math.max(0, buffer.duration - 0.05)) : 0;
         loop.source = this.#context.createBufferSource();
-        Object.assign(loop.source, { buffer, loop: true });
+        Object.assign(loop.source, { buffer, loop: repeat });
+        loop.source.onended = () => { if (!repeat) loop.finished = true; };
         loop.source.connect(loop.level);
-        loop.source.start();
+        loop.source.start(0, startAt);
         loop.level.gain.setTargetAtTime(loop.volume / 100, this.#context.currentTime, FADE_S);
       });
     }
@@ -125,7 +156,9 @@ export class Sounds {
       if (!which(channel, loop)) continue;
       this.#loops.delete(channel);
       loop.level.gain.setTargetAtTime(0, this.#context.currentTime, FADE_S / 2);
-      loop.source?.stop(this.#context.currentTime + FADE_S * 2);
+      if (!loop.finished) {
+        try { loop.source?.stop(this.#context.currentTime + FADE_S * 2); } catch { /* already ended */ }
+      }
     }
   }
 
@@ -133,5 +166,5 @@ export class Sounds {
   quiet() { this.#end(() => true); }
 
   /** For the tests: what is playing now. */
-  get state() { return { context: this.#context?.state ?? null, playing: this.#playing, loops: [...this.#loops.values()].map(l => [l.file, l.volume, Boolean(l.source)]), files: this.#files.size }; }
+  get state() { return { context: this.#context?.state ?? null, playing: this.#playing, loops: [...this.#loops.values()].map(l => [l.file, l.volume, Boolean(l.source)]), files: this.#files.size, musicVolume: this.#musicVolume }; }
 }

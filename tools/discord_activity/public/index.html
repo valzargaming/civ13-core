@@ -31,6 +31,7 @@
     </label>
     <button id="tilt" class="plain" aria-pressed="false">Tilted view</button>
     <label id="loud">Sound <input id="volume" type="range" min="0" max="100" step="5"></label>
+    <label id="music-loud">Music <input id="music-volume" type="range" min="0" max="100" step="5"></label>
   </div>
 </header>
 <div id="unverified" hidden><p>Your BYOND account isn't verified. You could lose your progress.</p><button id="verify" class="plain">Verify</button></div>
@@ -55,6 +56,7 @@
 <main id="live">
   <div id="stage">
     <canvas id="view" width="480" height="480" tabindex="0" role="img" aria-label="The area around your character"></canvas>
+    <img id="aim-cross" alt="" aria-hidden="true" hidden>
     <div id="hover-bar" aria-live="polite" hidden></div>
     <p id="note" role="status">Connecting to the game</p>
     <button id="play" hidden>Play</button>

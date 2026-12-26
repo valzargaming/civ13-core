@@ -56,6 +56,8 @@ addEventListener('civ13-signin', event => {
 
 const coarse = matchMedia('(pointer: coarse)');
 const scene = new Scene(name => coarse.matches && spare(name));
+const fovCache = new Map(); // url -> decoded sprite
+let fovKey = '';
 let painter = null, drawer = null, news = [], changed = false;
 try { painter = new Painter(canvas); painter.onRestored = () => { for (const sprite of scene.pictures()) painter.add(sprite); changed = true; }; }
 catch {
@@ -109,12 +111,63 @@ function draw(now) {
 requestAnimationFrame(draw);
 new ResizeObserver(() => { changed = true; }).observe(canvas);
 
+async function loadFovSprite(url) {
+  const res = await fetch(url);
+  if (!res.ok) return null;
+  const blob = await res.blob();
+  const bitmap = await createImageBitmap(blob);
+  const w = bitmap.width, h = bitmap.height;
+  const off = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const g = off.getContext('2d', { willReadFrequently: true });
+  g.drawImage(bitmap, 0, 0);
+  bitmap.close?.();
+  return { width: w, height: h, dirs: { 2: [0] }, delays: [100], loop: 0, since: 0, pixels: [new Uint8Array(g.getImageData(0, 0, w, h).data.buffer)] };
+}
+
+function applyFov(body) {
+  if (!('fov' in body)) {
+    if (body.reset && scene.fovSprite) painter?.add(scene.fovSprite);
+    return;
+  }
+  const spec = body.fov;
+  if (!spec || !spec.icon || !spec.mode) {
+    fovKey = '';
+    scene.fov = null;
+    scene.fovSprite = null;
+    scene.draws = null;
+    return;
+  }
+  const scope = body.game ? `${body.game}/${body.land}` : body.land;
+  const url = `/sprite/${scope}?source=${encodeURIComponent(spec.icon)}&state=${encodeURIComponent(spec.mode)}&dir=${spec.dir || 2}`;
+  fovKey = url;
+  scene.fov = spec;
+  const cached = fovCache.get(url);
+  if (cached) {
+    if (body.reset || !cached.spots) painter?.add(cached);
+    scene.fovSprite = cached;
+    scene.draws = null;
+    return;
+  }
+  scene.fovSprite = null;
+  scene.draws = null;
+  loadFovSprite(url).then(sprite => {
+    if (!sprite) return;
+    fovCache.set(url, sprite);
+    if (fovKey !== url) return;
+    painter?.add(sprite);
+    scene.fovSprite = sprite;
+    scene.draws = null;
+    changed = true;
+  }).catch(() => {});
+}
+
 function take(body) {
   autoHubOnAbsent = false;
   if (body.reset) painter?.clear();
   for (const sprite of [...body.sprites, ...(body.masks ?? []), ...(body.bricks ?? [])]) { unpack(sprite); painter?.add(sprite); }
   if (drawer) news.push({ reset: body.reset, sprites: body.sprites, appearances: body.appearances });
   scene.apply(body, performance.now());
+  applyFov(body);
   changed = true;
   count.told++;
   canvas.dataset.frame = body.number;
@@ -485,6 +538,10 @@ async function follow({ fresh = false, ask = false } = {}) {
   const mine = ++run;
   let wait = 1000;
   quiet();
+  fovKey = '';
+  scene.fov = null;
+  scene.fovSprite = null;
+  scene.draws = null;
   birth(false);
   $('play').hidden = $('stop').hidden = true;
   say('Connecting to the game');

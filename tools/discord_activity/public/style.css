@@ -177,8 +177,9 @@ select { color: var(--heading); background: var(--bg-deep); border: 1px solid va
 .mode-address { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
 
 main { flex: 1; min-height: 0; display: flex; }
-#stage { flex: 1; min-width: 0; min-height: 0; display: grid; place-items: center; container-type: size; overflow: hidden; background: var(--bg-deep); }
+#stage { position: relative; flex: 1; min-width: 0; min-height: 0; display: grid; place-items: center; container-type: size; overflow: hidden; background: var(--bg-deep); }
 #stage > * { grid-area: 1 / 1; }
+#aim-cross { position: absolute; left: 0; top: 0; z-index: 2; width: 32px; height: 32px; pointer-events: none; image-rendering: pixelated; transform-origin: top left; will-change: transform; }
 canvas { width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); background: #000; outline: none; touch-action: none; transform-origin: center center; image-rendering: pixelated; }
 canvas.stale { opacity: .35; }
 .playing canvas { touch-action: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
@@ -277,8 +278,8 @@ input:focus-visible { outline: 2px solid #ffd985; outline-offset: 1px; }
 kbd { flex: none; font: 600 11px/1 system-ui, sans-serif; color: #c5b48e; white-space: nowrap; }
 [aria-pressed="true"] > kbd { color: #211c16; }
 #open-top { display: none; }
-body:not(.playing) #loud { display: none; }
-#volume { flex: 1; padding: 0; accent-color: #d9b45b; }
+body:not(.playing):not(.lobby) #loud, body:not(.playing):not(.lobby) #music-loud { display: none; }
+#volume, #music-volume { flex: 1; padding: 0; accent-color: #d9b45b; }
 #stage > #play { place-self: end center; z-index: 1; margin-bottom: 7cqh; min-width: 180px; min-height: 52px; font-size: 20px; font-weight: 600; box-shadow: 0 2px 12px #000a; }
 
 /* While a character is played the bar at the top is a menu, so that the view has the whole height. */
@@ -439,7 +440,7 @@ dialog.wide { width: min(860px, calc(100vw - 16px)); }
 #unverified button { flex: none; }
 #birth-said { color: var(--danger); }
 #birth-said:empty { display: none; }
-.lobby #talk, .lobby #hands, .lobby #character label { display: none !important; }
+.lobby #talk, .lobby #hands, .lobby #character label:not(#loud):not(#music-loud) { display: none !important; }
 .lobby canvas { visibility: hidden; }
 
 #plan { flex: 1; min-height: 0; display: flex; flex-direction: column; }

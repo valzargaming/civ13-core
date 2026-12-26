@@ -78,10 +78,11 @@ export function spriteOf(icon, number, name) {
 }
 
 /** The first picture of an icon state as a PNG file, or null. */
-export function pngOf(icon, name) {
+export function pngOf(icon, name, dir = 2) {
   const state = icon.findState(name) ?? icon.findState('');
   if (!state) return null;
-  const pixels = Buffer.from(icon.frame(state, 2, 1, { display: true })), line = icon.width * 4, rows = Buffer.alloc((line + 1) * icon.height);
+  const useDir = icon.frameIndex(state, dir, 1, { display: true }) >= 0 ? dir : 2;
+  const pixels = Buffer.from(icon.frame(state, useDir, 1, { display: true })), line = icon.width * 4, rows = Buffer.alloc((line + 1) * icon.height);
   for (let y = 0; y < icon.height; y++) pixels.copy(rows, y * (line + 1) + 1, y * line, (y + 1) * line);
   const chunk = (type, data) => {
     const out = Buffer.alloc(data.length + 12);

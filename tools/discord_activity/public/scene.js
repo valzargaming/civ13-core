@@ -45,6 +45,8 @@ export class Scene {
     this.appSince = new Map(); // thing number -> { app, since } so re-entered animations restart at frame 0
     this.hud = [];
     this.overlay = []; // the HUD as the land sent it
+    this.fov = null;
+    this.fovSprite = null;
     this.knows = false; // the land takes every button of the page
     this.limbs = new Map(); // thing number -> Limbs, for those whose limbs move
     this.wet = new Map(); // thing number -> how many of its lowest rows are under water
@@ -130,6 +132,7 @@ export class Scene {
   /** Every sprite there is, for a painter that lost its own. */
   *pictures() {
     yield* this.sprites.values();
+    if (this.fovSprite) yield this.fovSprite;
     yield* Object.values(this.masks ?? {});
     yield* Object.values(this.bricks ?? {});
     for (const cut of this.outfits.values()) yield* Object.values(cut);
@@ -285,6 +288,14 @@ export class Scene {
         add(row[i], place ? 0 : x * TILE + row[i + 1], place ? 0 : y * TILE + row[i + 2], y, place ?? null, { id: row[i + 3], ...tile }, this.appSince.get(row[i + 3])?.since);
       }
     }
+    if (this.fov && this.fovSprite) {
+      const sprite = this.fovSprite;
+      const ox = (VIEW - sprite.width) / 2, oy = (VIEW - sprite.height) / 2;
+      out.push({
+        draw: { sprite, width: sprite.width, height: sprite.height, affine: [1, 0, ox, 0, 1, oy], plane: this.fov.plane ?? 15, layer: this.fov.layer ?? 18, dir: 2, blend: 1 },
+        place: 'screen', x: 0, y: 0, row: 0, thing: null, group: null, wet: 0, seq: out.length,
+      });
+    }
     for (const [id, loc, thing, name] of this.hud) {
       for (const t of parseScreenLoc(loc, viewSize(`${TILES}x${TILES}`), TILE) ?? []) {
         add(id, (t.tx - 1) * TILE + t.px, (t.ty - 1) * TILE + t.py, t.ty, 'screen', { id: thing, name, hud: true });
@@ -378,6 +389,7 @@ export function asDump(scene, now) {
   }
   const at = scene.camera?.at(now) ?? [0, 0];
   // Whoever moves their limbs is see-through but for those: here they are drawn standing.
-  return { cells, still, center: [Math.round(at[0] / TILE), Math.round(at[1] / TILE)], region: scene.region, plane_masters: scene.plane_masters, icon_size: TILE, see_invisible: scene.see, screen: scene.hud.map(([id, loc]) => [id, loc]), view: `${TILES}x${TILES}` };
+  const fov = scene.fov && scene.fovSprite ? { plane: scene.fov.plane ?? 15, layer: scene.fov.layer ?? 18, width: scene.fovSprite.width, height: scene.fovSprite.height, pixels: scene.fovSprite.pixels?.[0] ?? null } : null;
+  return { cells, still, center: [Math.round(at[0] / TILE), Math.round(at[1] / TILE)], region: scene.region, plane_masters: scene.plane_masters, icon_size: TILE, see_invisible: scene.see, screen: scene.hud.map(([id, loc]) => [id, loc]), view: `${TILES}x${TILES}`, ...(fov && { fov }) };
 }
 export { maptextLines };
