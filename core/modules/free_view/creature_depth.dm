@@ -15,6 +15,7 @@
 #ifndef CREATURE_DEPTH_STEP
 #define CREATURE_DEPTH_STEP 0.0002
 #define CREATURE_DEPTH_SUBLAYER 0.004
+#define CREATURE_DEPTH_INSIDE 0.2
 #define CREATURE_DEPTH_WRAP 64
 #define CREATURE_DEPTH_MARGIN 3
 #define CREATURE_DEPTH_BAND 0.05
@@ -136,9 +137,23 @@ var/global/list/creature_depth_hidden_list = null
 			return M.creature_depth_layer_kept
 	return A.layer
 
+/// Returns how much of a tile nearer the bottom of a screen turned to d movable A stands
+/// due to step_x/step_y inside its tile, bounded within CREATURE_DEPTH_INSIDE of a row.
+/proc/creature_depth_inside(atom/movable/A, d)
+	switch (d)
+		if (SOUTH)
+			. = A.step_y
+		if (EAST)
+			. = -A.step_x
+		if (WEST)
+			. = A.step_x
+		else
+			. = -A.step_y
+	return clamp(. / 32, -1, 1) * CREATURE_DEPTH_INSIDE
+
 /// Returns the depth-sorted layer for A on a screen turned to cardinal direction d.
 /proc/creature_depth_layer(atom/A, d)
-	return creature_depth_layer_at(A, creature_depth_key(A, d))
+	return creature_depth_layer_at(A, creature_depth_key(A, d)) + (istype(A, /atom/movable) ? creature_depth_inside(A, d) * CREATURE_DEPTH_STEP : 0)
 
 /// Returns the depth-sorted layer for A at arbitrary depth tiles down the screen.
 /proc/creature_depth_layer_at(atom/A, depth)

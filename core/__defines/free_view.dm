@@ -80,6 +80,8 @@
 
 #define CREATURE_DEPTH_STEP 0.0002
 #define CREATURE_DEPTH_SUBLAYER 0.004
+/// Sub-row depth fraction for step_x/step_y inside a tile.
+#define CREATURE_DEPTH_INSIDE 0.2
 #define CREATURE_DEPTH_WRAP 64
 /// Tiles past the edge of the view covered so a mob walking in already has its depth image.
 #define CREATURE_DEPTH_MARGIN 3
