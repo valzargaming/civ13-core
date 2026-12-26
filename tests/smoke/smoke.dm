@@ -369,6 +369,7 @@ var/global/list/smoke_timer_hits = null
 	var/ckey = null
 	var/key = null
 	var/mob/mob = null
+	var/presence_key = null
 	var/list/choice = list("auto", "es", "all")
 
 /datum/chat_translator/smoke
@@ -662,7 +663,11 @@ var/global/list/smoke_holes = list()
 		return T.storey
 	return 0
 
-/mob/smoke_traveller/var/storey = 0
+/mob/smoke_traveller
+	var/storey = 0
+	var/smoke_did = null
+	var/smoke_team = null
+	var/smoke_client_key = null
 
 /datum/discord_voice/smoke/speaker_id(mob/M)
 	return istype(M, /mob/smoke_traveller) ? M.name : null
@@ -2244,6 +2249,25 @@ var/global/smoke_failed = FALSE
 	dl.set_links(list("Carol" = "123456789"))
 	smoke_check(dl.linked_id("carol") == "123456789" && findtext(dl.verify("carol", "ABCDEFGH")["message"], "already linked") && !dl.parse_answer("garbage")["ok"], "the link list answers who is linked, and a bad reply never reads as success")
 
+	// Wave 2: discord_link extensions (snowflake/account validation, approved file loader, reverse lookup).
+	smoke_check(is_discord_id("123456789012345678") && !is_discord_id("01234567890123456") && !is_discord_id("1234567890123456") && !is_discord_id(null), "is_discord_id validates 17-20 digit non-zero-leading snowflakes")
+	smoke_check(is_discord_account_key("d:123456789012345678") && !is_discord_account_key("123456789012345678") && !is_discord_account_key("d:01234567890123456"), "is_discord_account_key validates d:<snowflake> account keys")
+	text2file("# comment\n\nAlice = 123456789012345678\nbad line\nBob = 223456789012345678", "smoke_approved.txt")
+	smoke_check(dl.load_approved_file("smoke_approved.txt", FALSE, FALSE) == 2 && dl.linked_id("alice") == "123456789012345678" && dl.linked_id("bob") == "223456789012345678", "load_approved_file(strict=FALSE) skips comments and malformed lines")
+	dl.links = list()
+	smoke_check(dl.load_approved_file("smoke_approved.txt", FALSE, FALSE) == 0 && dl.load_approved_file("smoke_approved.txt", TRUE, FALSE) == 2 && dl.linked_id("alice") == "123456789012345678", "load_approved_file skips unchanged files unless force=TRUE")
+	fdel("smoke_approved.txt")
+	text2file("# comment\nCarol = 323456789012345678", "smoke_approved_strict.txt")
+	smoke_check(isnull(dl.load_approved_file("smoke_approved_strict.txt", TRUE, TRUE)) && dl.linked_id("alice") == "123456789012345678", "load_approved_file(strict=TRUE) fails closed on comment/malformed row")
+	fdel("smoke_approved_strict.txt")
+	text2file("Carol = 323456789012345678\nDave = 323456789012345678", "smoke_approved_strict.txt")
+	smoke_check(isnull(dl.load_approved_file("smoke_approved_strict.txt", TRUE, TRUE)) && dl.linked_id("alice") == "123456789012345678", "load_approved_file(strict=TRUE) fails closed on duplicate discord ids")
+	fdel("smoke_approved_strict.txt")
+	text2file("Carol = 323456789012345678\nDave = 423456789012345678", "smoke_approved_strict.txt")
+	smoke_check(dl.load_approved_file("smoke_approved_strict.txt", FALSE, TRUE) == 2 && dl.ckey_for_discord_id("323456789012345678") == "carol" && dl.ckey_for_discord_id("d:423456789012345678") == "dave" && isnull(dl.ckey_for_discord_id("999999999999999999")), "load_approved_file(strict=TRUE) loads valid rows and ckey_for_discord_id resolves both formats")
+	smoke_check(dl.resolve_account_ckey("d:323456789012345678") == "carol" && dl.resolve_account_ckey("d:999999999999999999") == "d:999999999999999999" && dl.resolve_account_ckey("Alice_1") == "alice1" && isnull(dl.resolve_account_ckey("")), "resolve_account_ckey resolves linked discord accounts and leaves unlinked ones intact")
+	fdel("smoke_approved_strict.txt")
+
 	// Discord bridge.
 	var/datum/discord_bridge/smoke/br = new
 	smoke_check(!br.send("oocmessage", list("ckey" = "a")) && !br.configure("http://127.0.0.1:55555/webhook/test", "") && br.configure("http://127.0.0.1:55555/webhook/test", "k&y"), "the bridge stays off without an address and key")
@@ -2263,6 +2287,35 @@ var/global/smoke_failed = FALSE
 	text2file("Mod:::alice:::resolved\nbroken line\nAdmin:::bob:::closed:::extra[ascii2text(13)]\n", "bridge_records/discord2smoke.txt")
 	smoke_check(br.poll() == 1 && br.records_seen.len == 1 && br.records_seen[1][2] == "alice" && !fexists("bridge_records/discord2smoke.txt"), "only records with the right field count reach their handler and the file is removed")
 	smoke_check(br.poll() == 0, "a missing record file is nothing to do")
+	// Wave 2: discord_bans and player_notice payload helpers.
+	smoke_check(discord_ban_minutes("30 mins") == 30 && discord_ban_minutes("2 hours") == 120 && discord_ban_minutes("1 day") == 1440 && discord_ban_minutes("1 week") == 10080 && discord_ban_minutes("1 month") == 43200 && discord_ban_minutes("1 year") == 525600 && discord_ban_minutes("999 years") == 0 && discord_ban_minutes("permanent") == 0 && isnull(discord_ban_minutes("bogus")) && isnull(discord_ban_minutes(null)), "discord_ban_minutes parses units, permanent bans, and rejects invalid text")
+	var/datum/discord_ban_store/smoke/bs = new
+	fdel(bs.path)
+	smoke_check(bs.add("Alice", "1 hour", "Rule <b>1</b>", "Mod") && bs.add("Bob", "permanent", "Grief", "Admin") && !bs.add("Eve", "bad dur", "x", "Mod") && bs.invalid_seen == 1 && bs.bans_seen == 2, "discord_ban_store adds valid bans and rejects invalid durations")
+	var/list/refuse_alice = bs.refusal("alice")
+	var/list/refuse_bob = bs.refusal("bob")
+	smoke_check(refuse_alice["reason"] == "banned" && findtext(refuse_alice["desc"], "&lt;b&gt;") && findtext(refuse_alice["desc"], "1 hour") && findtext(refuse_bob["desc"], "It is permanent."), "discord_ban_store formats refusal payloads and escapes untrusted text")
+	var/datum/discord_ban_store/smoke/bs_reload = new
+	smoke_check(bs_reload.load() && bs_reload.active("alice") && bs_reload.active("bob"), "discord_ban_store round-trips bans through JSON on disk")
+	bs_reload.bans["alice"]["until"] = discord_ban_now() - 1
+	smoke_check(isnull(bs_reload.active("alice")) && !("alice" in bs_reload.bans) && bs_reload.remove("bob", "Admin") && !bs_reload.remove("bob", "Admin") && bs_reload.unbans_seen == 1, "discord_ban_store prunes expired bans and removes active ones")
+	var/datum/discord_ban_store/smoke/bs_pruned = new
+	smoke_check(bs_pruned.load() && !bs_pruned.active("alice") && !bs_pruned.active("bob"), "discord_ban_store persists pruned and removed bans")
+	fdel(bs.path)
+	text2file("{not json", bs.path)
+	var/datum/discord_ban_store/smoke/bs_bad = new
+	smoke_check(!bs_bad.load() && !length(bs_bad.bans), "discord_ban_store fails closed on corrupt JSON")
+	fdel(bs.path)
+	smoke_check(bs.register_ban_records(br), "register_ban_records binds discord2ban and discord2unban handlers")
+	text2file("Mod:::charlie:::2 days:::Spam\n", "bridge_records/discord2ban.txt")
+	smoke_check(br.poll() == 1 && bs.active("charlie"), "discord2ban record adds active ban")
+	text2file("Mod:::charlie\n", "bridge_records/discord2unban.txt")
+	smoke_check(br.poll() == 1 && isnull(bs.active("charlie")), "discord2unban record removes active ban")
+	fdel(bs.path)
+	var/list/notice_a = discord_player_notice_payload("alice", "raid", "<b>Alert</b>!", "North", 2, list("raid", "trade"))
+	var/list/notice_d = discord_player_notice_payload("d:123456789012345678", "raid", "Ping")
+	smoke_check(notice_a && notice_a["ckey"] == "alice" && notice_a["text"] == "Alert!" && notice_a["land"] == "North" && notice_a["slot"] == 2 && notice_d && notice_d["ckey"] == "d:123456789012345678", "discord_player_notice_payload builds validated payloads for ckeys and d: keys")
+	smoke_check(isnull(discord_player_notice_payload("alice", "other", "Hi", null, null, list("raid"))) && isnull(discord_player_notice_payload("Bad Key!", "raid", "Hi")) && isnull(discord_player_notice_payload("alice", "raid", "   ")), "discord_player_notice_payload rejects invalid kinds, account keys, and empty messages")
 	var/datum/smoke_ear/gone_handler = new
 	br.on_record("gone", gone_handler, TYPE_PROC_REF(/datum/smoke_ear, count), 1)
 	del(gone_handler)
@@ -2337,6 +2390,52 @@ var/global/smoke_failed = FALSE
 	qdel(same_floor)
 	qdel(other_floor)
 	core_hooks_instance = voice_old_hooks
+
+	// Wave 2: discord_voice controls & voice_matrix.
+	var/list/default_state = json_decode(vc.state(voice_key))
+	var/list/default_vc_body = json_decode(vc.roster_body())
+	smoke_check(!("mode" in default_state) && !("muffle" in default_state) && !("self_mute" in default_state) && !("matrix" in default_vc_body), "discord_voice preserves default state and roster payloads when opt-in flags are FALSE")
+	var/datum/discord_voice/smoke_controls/cvc = new
+	cvc.configure("http://127.0.0.1:55555/webhook/test", "k")
+	var/datum/smoke_reader/vc_c1 = new
+	vc_c1.ckey = "alice"
+	var/datum/smoke_reader/vc_c2 = new
+	vc_c2.ckey = "bob"
+	var/mob/smoke_traveller/vc_m1 = new(locate(1, 1, 1))
+	vc_m1.smoke_did = "123456789012345671"
+	vc_m1.smoke_team = "red"
+	vc_m1.smoke_client_key = "[voice_key]a"
+	var/mob/smoke_traveller/vc_m2 = new(locate(3, 1, 1))
+	vc_m2.smoke_did = "123456789012345672"
+	vc_m2.smoke_team = "red"
+	vc_m2.smoke_client_key = "[voice_key]b"
+	vc_c1.mob = vc_m1
+	vc_c2.mob = vc_m2
+	cvc.attach(vc_c1, "[voice_key]a")
+	cvc.attach(vc_c2, "[voice_key]b")
+	cvc.take_ids(json_encode(list("ids" = list("alice" = "123456789012345671", "bob" = "123456789012345672"))))
+	smoke_check(cvc.set_mode("[voice_key]a", "whisper") && cvc.mob_speak_range(vc_m1) == DISCORD_VOICE_WHISPER_RANGE && cvc.set_mode("[voice_key]a", "shout") && cvc.mob_speak_range(vc_m1) == DISCORD_VOICE_SHOUT_RANGE && !cvc.set_mode("[voice_key]a", "yell"), "discord_voice mode controls update speak ranges and reject unknown modes")
+	smoke_check(cvc.set_self_mute("[voice_key]a", TRUE) && cvc.is_self_muted("[voice_key]a") && cvc.set_self_deaf("[voice_key]a", TRUE) && cvc.is_self_deafened("[voice_key]a"), "discord_voice tracks self_mute and self_deaf")
+	smoke_check(cvc.set_in_game_volume("[voice_key]a", 250) && cvc.volume_of("[voice_key]a") == 200 && cvc.set_in_game_volume("[voice_key]a", -10) && cvc.volume_of("[voice_key]a") == 0 && cvc.set_in_game_volume("[voice_key]a", 135) && cvc.volume_of("[voice_key]a") == 135, "discord_voice clamps in_game_volume to 0..200")
+	var/obj/smoke_item/vc_wall = new(locate(2, 1, 1))
+	vc_wall.opacity = 1
+	cvc.muffle_pct = 65
+	cvc.radio_map = list()
+	var/list/muffled_detail = cvc.audible_detailed(vc_m1)
+	smoke_check(muffled_detail["muffle"]["123456789012345672"] == 65 && muffled_detail["hear"]["123456789012345672"] > 0, "discord_voice applies wall_muffle when line of sight is occluded within occluded_range")
+	cvc.held_actions = list("[voice_key]a:talk" = 1, "[voice_key]a:radio_talk" = 1, "[voice_key]b:team_talk" = 1)
+	var/list/opt_state = json_decode(cvc.state("[voice_key]a"))
+	smoke_check(opt_state["mode"] == "shout" && opt_state["self_mute"] == 1 && opt_state["self_deaf"] == 1 && opt_state["in_game_volume"] == 135 && opt_state["radio_talk"] == 1 && opt_state["radio_freq"] == "145.9" && opt_state["muffle"]["123456789012345672"] == 65, "discord_voice emits opted-in control fields in state()")
+	var/list/mat_p = cvc.voice_matrix()
+	smoke_check(DISCORD_VOICE_MATRIX_MAX == 128 && mat_p["123456789012345671"]["123456789012345672"]["channel"] == "t" && mat_p["123456789012345672"]["123456789012345671"]["channel"] == "p", "voice_matrix distinguishes proximity and team_talk channels")
+	cvc.radio_map = list("123456789012345672" = 90)
+	var/list/mat_r = json_decode(cvc.roster_body())["matrix"]
+	smoke_check(mat_r["123456789012345671"]["123456789012345672"]["channel"] == "r", "voice_matrix routes radio_audible and roster_body includes matrix when opted in")
+	deltimer(cvc.roster_timer)
+	cvc.roster_timer = null
+	qdel(vc_wall)
+	qdel(vc_m1)
+	qdel(vc_m2)
 
 	// Topic routing.
 	world_topic_router_instance = new /datum/world_topic_router/smoke
@@ -2622,6 +2721,157 @@ var/global/smoke_failed = FALSE
 	smoke_check(!sd.write() && trim(file2text(sd.file_path)) == "keep-me", "serverdata_writer write skips disk write when should_write() is FALSE")
 	fdel(sd.file_path)
 
+	// Wave 2: launcher_presence.
+	var/pkey = "abcdefghijklmnopqrstuvwxyz012345"
+	var/pid = presence_poll_id(pkey)
+	var/peer_id = presence_peer_id(pid)
+	smoke_check(presence_key_from_topic("civ13_presence=[pkey]") == pkey && isnull(presence_key_from_topic("civ13_presence=short")) && isnull(presence_key_from_topic("civ13_presence=[pkey]!!")), "presence_key_from_topic validates launcher presence keys")
+	smoke_check(length(pid) == 40 && length(peer_id) == 40 && pid != peer_id && launcher_presence_clean_ids(list(peer_id, "bad", uppertext(peer_id))).len == 1, "presence hashes and launcher_presence_clean_ids validate 40-char hex ids")
+	launcher_presence_type = /datum/launcher_presence/smoke
+	launcher_presence_instance = null
+	var/datum/launcher_presence/smoke/lp = launcher_presence()
+	var/datum/smoke_reader/lp_client = new
+	lp.attach(lp_client, pkey)
+	smoke_check(lp_client.presence_key == pkey && (peer_id in lp.peer_ids()) && launcher_presence_link(lp_client, "byond://127.0.0.1:2001", "south") == "byond://127.0.0.1:2001?civ13_presence=[pkey]", "launcher_presence attaches, emits peer_ids, and carries keys on travel links")
+	var/list/lp_topic = json_decode(world_topic_router().route("civ13_presence=[pid]", "127.0.0.1:5000"))
+	smoke_check(lp_topic["found"] == 1 && lp_topic["region"] == "Smoke Region" && lp_topic["map"] == "Smoke Map" && lp.handle(list("civ13_presence" = pid)) == "", "civ13_presence routes via world_topic_router and rate-limits rapid repeats")
+	lp.detach(lp_client)
+	var/list/lp_peers = list("south" = list("state" = "UP", "checked" = world.time + 10, "name" = "South", "map" = "Coast", "presence" = list(peer_id)))
+	var/list/lp_resolved = lp.resolve_peer_where(pid, "north", lp_peers)
+	lp.mock_peer = lp_resolved
+	var/list/lp_remote = lp.where(pid)
+	smoke_check(isnull(lp_client.presence_key) && lp_remote["region"] == "South" && lp_remote["map"] == "Coast", "launcher_presence detaches cleanly and resolves peers via resolve_peer_where and peer_where")
+	launcher_presence_instance = null
+	launcher_presence_type = /datum/launcher_presence
+
+	// Wave 2: discord_activity (appearance table, watch delta/chunking/grace/reap, play ring/sound/modal/windows/walk).
+	var/datum/discord_appearance_table/tbl = new
+	var/image/img_a = image('tests/smoke/smoke_tile.dmi')
+	img_a.plane = -5
+	var/image/img_ov = image('tests/smoke/smoke_tile.dmi')
+	img_ov.color = "#00ff00"
+	img_a.overlays = list(img_ov)
+	var/app1 = tbl.app_index(img_a)
+	var/app2 = tbl.app_index(img_a)
+	smoke_check(app1 > 0 && app2 == app1 && tbl.app_rows[app1]["plane"] == -5 && length(tbl.app_rows[app1]["overlays"]) == 1, "discord_appearance_table preserves plane, recurses overlays, and deduplicates appearances")
+	tbl.blocked_planes = list(-5)
+	var/image/img_blk = image('tests/smoke/smoke_tile.dmi')
+	img_blk.plane = -5
+	smoke_check(tbl.app_index(img_blk) == 0 && tbl.unsent_icons().len >= 1 && tbl.unsent_appearances().len == 2, "discord_appearance_table filters blocked planes and exposes unsent deltas")
+	tbl.mark_sent()
+	tbl.max_appearances = 1
+	smoke_check(tbl.unsent_icons().len == 0 && tbl.unsent_appearances().len == 0 && tbl.needs_reset(), "discord_appearance_table mark_sent clears delta cursors and needs_reset detects cap overflow")
+	tbl.reset()
+	smoke_check(!tbl.needs_reset() && !tbl.app_rows.len && !tbl.icon_rows.len, "discord_appearance_table reset clears all rows")
+
+	var/datum/discord_activity/smoke/act = new
+	var/mob/smoke_traveller/act_mob = new(locate(1, 3, 1))
+	act_mob.name = "Watcher"
+	act_mob.ckey = "watcher"
+	var/obj/smoke_item/act_prop = new(locate(2, 3, 1))
+	act_prop.name = "crate"
+	act.watch_target = act_mob
+	var/act_did = "123456789012345679"
+	var/list/w1 = act.handle_watch(null, list("discord" = act_did))
+	var/wid = w1["watch"]
+	var/list/f1 = json_decode(w1["text"])
+	var/datum/discord_watch/act_watch = act.get_watch(act_did, wid)
+	smoke_check(wid && w1["frame"] == 1 && w1["part"] == 1 && f1["reset"] == 1 && f1["delta"] == 1 && f1["flat"] == 1 && length(f1["cells"]) >= 1 && length(f1["appearances"]) >= 1, "discord_activity handle_watch emits initial full frame")
+	var/list/w_same = act.handle_watch(null, list("discord" = act_did, "watch" = wid))
+	smoke_check(w_same["same"] == TRUE, "discord_activity handle_watch reports same=TRUE when nothing changed")
+	sleep(2)
+	act_prop.name = "open crate"
+	var/list/w2 = act.handle_watch(null, list("discord" = act_did, "watch" = wid))
+	var/list/f2 = istext(w2["text"]) ? json_decode(w2["text"]) : null
+	smoke_check(islist(f2) && f2["reset"] == 0 && f2["names"]["[act_watch.register_thing(act_prop)]"] == "open crate", "discord_activity handle_watch emits incremental delta frame")
+	var/part_buf = ""
+	for (var/pi in 1 to 260)
+		part_buf += "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	var/list/chunk1 = act_watch.chunk_frame(part_buf, 1)
+	var/list/chunk2 = act_watch.chunk_frame(part_buf, 2)
+	smoke_check(chunk1["parts"] == 2 && length(chunk1["text"]) == 24000 && chunk2["part"] == 2 && length(chunk1["text"]) + length(chunk2["text"]) == length(part_buf), "discord_watch chunk_frame splits oversized frames into 24 KB chunks")
+	var/utf8_buf = ""
+	for (var/ui in 1 to 10)
+		utf8_buf += "a\u00e9\u4e2d"
+	var/list/u1 = act_watch.chunk_frame(utf8_buf, 1, 10)
+	var/utf8_joined = ""
+	var/utf8_bounded = islist(u1) && u1["parts"] > 1
+	var/utf8_total_chars = 0
+	if (utf8_bounded)
+		for (var/utf8_part in 1 to u1["parts"])
+			var/list/uc = act_watch.chunk_frame(utf8_buf, utf8_part, 10)
+			if (!islist(uc) || length(uc["text"]) > 10 || length(uc["text"]) < 1)
+				utf8_bounded = FALSE
+				break
+			utf8_total_chars += length_char(uc["text"])
+			utf8_joined += uc["text"]
+	var/utf8_big = ""
+	for (var/ubi in 1 to 4500)
+		utf8_big += "a\u00e9\u4e2d"
+	var/list/ub1 = act_watch.chunk_frame(utf8_big, 1)
+	var/list/ub2 = act_watch.chunk_frame(utf8_big, 2)
+	smoke_check(utf8_bounded && utf8_joined == utf8_buf && utf8_total_chars == length_char(utf8_buf) && ub1["parts"] == 2 && length(ub1["text"]) <= 24000 && length(ub2["text"]) <= 24000 && ub1["text"] + ub2["text"] == utf8_big, "discord_watch chunk_frame splits multi-byte UTF-8 within byte budget without splitting codepoints")
+	act.part_chars = 64
+	sleep(2)
+	act_prop.name = "painted crate"
+	var/list/wp1 = act.handle_watch(null, list("discord" = act_did, "watch" = wid))
+	var/list/wp2 = act.handle_watch(null, list("discord" = act_did, "watch" = wid, "frame" = wp1["frame"], "part" = 2))
+	smoke_check(wp1["parts"] > 1 && wp2["part"] == 2 && wp2["frame"] == wp1["frame"], "handle_watch serves multi-part frame continuations")
+	act.part_chars = 24000
+	var/prop_tid = act_watch.register_thing(act_prop)
+	var/menu_tid = act_watch.menu_id(act_prop)
+	act_watch.frame_seq += act_watch.recent_window + 1
+	smoke_check(act_watch.resolve_thing(menu_tid) == act_prop && menu_tid == prop_tid, "menu_id extends thing resolution past recent_window")
+	act_watch.shown_at[prop_tid] = act_watch.frame_seq - act_watch.recent_window - 1
+	smoke_check(isnull(act_watch.resolve_thing(prop_tid)), "resolve_thing expires atoms older than recent_window")
+
+	var/list/p_start = act.handle_play(null, list("discord" = act_did, "watch" = wid, "op" = "start"))
+	smoke_check(p_start["ok"] && act_watch.playing, "handle_play op=start activates play mode")
+	act_watch.max_lines = 3
+	for (var/li in 1 to 5)
+		act_watch.push_line("line-[li]")
+	var/sound/snd = new
+	snd.file = "smoke_beep.ogg"
+	snd.volume = 80
+	snd.channel = 2
+	act_watch.hear_file(snd)
+	act_watch.hear_loop(3, "smoke_loop.ogg", 50)
+	act.open_classic_window(act_watch, "<title>Card &amp; 1</title><p>Body</p>", "window=card&size=320x240")
+	act.open_modern_window(act_watch, "tgui_1", "Panel", 400, 300, "", list("hp" = 10))
+	act.update_window_data(act_watch, "tgui_1", list("hp" = 8))
+	act_watch.show_picture("tile_pic", "tests/smoke/smoke_tile.dmi", "tile")
+	var/list/news = act.build_play_news(act_watch, act_mob)
+	smoke_check(news && length(news["lines"]) == 3 && news["lines"][1] == "line-3" && length(news["sounds"]) == 1 && news["loops"]["3"][1] == "smoke_loop.ogg" && news["pages"]["card"]["title"] == "Card & 1" && news["data"]["tgui_1"]["hp"] == 8 && news["pictures"]["tile_pic"][2] == "tile", "play news bundles ring-buffered lines, sound serials, loops, virtual windows, and pictures")
+	act_watch.hear_loop(3, null, 0)
+	var/list/close_res = act.handle_play(null, list("discord" = act_did, "watch" = wid, "op" = "input", "inputs" = list(list("do" = "close", "window" = "card"))))
+	smoke_check(close_res["ok"] && close_res["applied"] == 1 && !("card" in act_watch.pages), "handle_play input close removes virtual window")
+	var/modal_answer = null
+	act.modal_result = null
+	spawn(0)
+		act.modal_result = act_watch.answer_prompt("Pick one", "Modal", "a", "anything", list("a", "b"), TRUE)
+	sleep(1)
+	var/ask_key = null
+	for (var/ak in act_watch.asks)
+		ask_key = ak
+		break
+	var/list/ans_res = act.handle_play(null, list("discord" = act_did, "watch" = wid, "op" = "input", "inputs" = list(list("do" = "answer", "ask" = ask_key, "value" = 2))))
+	sleep(3)
+	modal_answer = act.modal_result
+	smoke_check(ans_res["ok"] && ans_res["applied"] == 1 && modal_answer == "b", "handle_play input answer resolves pending modal prompt (ok=[ans_res["ok"]] applied=[ans_res["applied"]] ask=[ask_key] modal=[modal_answer] asks=[act_watch.asks.len])")
+	var/start_x = act_mob.x
+	act.handle_play(null, list("discord" = act_did, "watch" = wid, "op" = "input", "inputs" = list(list("do" = "walk", "dir" = EAST))))
+	sleep(3)
+	act.handle_play(null, list("discord" = act_did, "watch" = wid, "op" = "input", "inputs" = list(list("do" = "walk", "dir" = 0))))
+	sleep(2)
+	smoke_check(act_mob.x > start_x && !act_watch.walking, "handle_play walk stepper moves clientless mob and stops when cleared")
+	var/list/p_stop = act.handle_play(null, list("discord" = act_did, "watch" = wid, "op" = "stop"))
+	smoke_check(p_stop["ok"] && !act_watch.playing, "handle_play op=stop exits play mode")
+	act_watch.last_seen = world.time - act.idle_timeout - 1
+	act.reap_idle_watches()
+	smoke_check(act.reaped_count == 1 && isnull(act.get_watch(act_did, wid)) && !act.has_watchers(), "reap_idle_watches expires idle watches and closes windows")
+	qdel(act_prop)
+	qdel(act_mob)
+
 /datum/smoke_http_client_transport
 	var/calls = 0
 	var/last_method = null
@@ -2700,3 +2950,84 @@ var/global/smoke_failed = FALSE
 	if (!force_ok)
 		return json_encode(list("ok" = FALSE, "error" = "refused"))
 	return json_encode(list("ok" = TRUE, "stubbed" = TRUE, "status" = force_status, "body" = "routed-ok"))
+
+/datum/discord_ban_store/smoke
+	path = "smoke_discord_bans.json"
+	var/bans_seen = 0
+	var/unbans_seen = 0
+	var/invalid_seen = 0
+
+/datum/discord_ban_store/smoke/log_error(message)
+	return
+
+/datum/discord_ban_store/smoke/on_ban(key, duration, reason, admin, list/entry)
+	bans_seen++
+
+/datum/discord_ban_store/smoke/on_unban(key, admin)
+	unbans_seen++
+
+/datum/discord_ban_store/smoke/on_invalid_duration(key, duration, admin)
+	invalid_seen++
+
+/datum/discord_voice/smoke_controls
+	enable_voice_controls = TRUE
+	enable_voice_matrix = TRUE
+	var/list/held_actions = null
+	var/list/radio_map = null
+	var/muffle_pct = 0
+
+/datum/discord_voice/smoke_controls/speaker_id(mob/M)
+	if (istype(M, /mob/smoke_traveller))
+		var/mob/smoke_traveller/T = M
+		return T.smoke_did
+	return null
+
+/datum/discord_voice/smoke_controls/mob_speak_range(mob/M)
+	if (istype(M, /mob/smoke_traveller))
+		var/mob/smoke_traveller/T = M
+		if (T.smoke_client_key)
+			return speak_range_tiles(mode_of(T.smoke_client_key))
+	return ..()
+
+/datum/discord_voice/smoke_controls/team_of(mob/M)
+	return istype(M, /mob/smoke_traveller) ? M:smoke_team : null
+
+/datum/discord_voice/smoke_controls/holding(client/C, action)
+	var/k = key_of(C)
+	return k && held_actions && held_actions["[k]:[action]"] ? TRUE : FALSE
+
+/datum/discord_voice/smoke_controls/wall_muffle(mob/listener, mob/speaker)
+	return muffle_pct
+
+/datum/discord_voice/smoke_controls/radio_audible(mob/listener)
+	return islist(radio_map) ? radio_map : list()
+
+/datum/discord_voice/smoke_controls/radio_state(mob/M, list/answer)
+	answer["radio_freq"] = "145.9"
+
+/datum/launcher_presence/smoke
+	var/list/mock_peer = null
+
+/datum/launcher_presence/smoke/display_region()
+	return "Smoke Region"
+
+/datum/launcher_presence/smoke/display_map()
+	return "Smoke Map"
+
+/datum/launcher_presence/smoke/peer_where(poll_id)
+	return mock_peer
+
+/datum/discord_activity/smoke
+	var/mob/smoke_traveller/watch_target = null
+	var/reaped_count = 0
+	var/modal_result = null
+
+/datum/discord_activity/smoke/resolve_watch_mob(datum/A, discord_id, list/req)
+	return watch_target
+
+/datum/discord_activity/smoke/on_watch_reaped(datum/discord_watch/W)
+	reaped_count++
+	..()
+
+/datum/discord_activity/smoke/can_walk(datum/discord_watch/W, mob/M, d)
+	return TRUE
