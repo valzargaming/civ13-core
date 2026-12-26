@@ -877,6 +877,7 @@ var/global/list/smoke_remote_peers = null
 	var/dyed = null
 	var/hat_colour = null
 	var/hold_item = TRUE
+	var/icon/held_icon = null
 	var/has_filter = FALSE
 	var/view_changes = 0
 
@@ -906,7 +907,7 @@ var/global/smoke_tracks_watched = FALSE
 		hat.color = M.hat_colour
 		S.head = list(hat)
 	if (M.hold_item)
-		S.r_held = list(image('smoke_tile.dmi'))
+		S.r_held = list(image(M.held_icon || 'smoke_tile.dmi'))
 	if (M.has_filter)
 		S.filters = filter(type = "blur", size = 1)
 	return S
@@ -950,7 +951,7 @@ var/global/smoke_tracks_watched = FALSE
 
 /// TRUE when two transforms are the same but for rounding.
 /proc/smoke_same_matrix(matrix/A, matrix/B)
-	return abs(A.a - B.a) + abs(A.b - B.b) + abs(A.c - B.c) + abs(A.d - B.d) + abs(A.e - B.e) + abs(A.f - B.f) < 0.01
+	return A && B && (abs(A.a - B.a) + abs(A.b - B.b) + abs(A.c - B.c) + abs(A.d - B.d) + abs(A.e - B.e) + abs(A.f - B.f) < 0.01)
 
 var/global/smoke_failed = FALSE
 
@@ -2011,8 +2012,128 @@ var/global/smoke_failed = FALSE
 	smoke_active_quarters = LIMB_QUARTERS_NONE
 	poser.limb_rig.sync_viewed_rigs()
 	var/list/pinned_rigs = poser.limb_rig.rigs()
-	smoke_check(!poser.limb_rig.hung && !unseen_side.hung && !unseen_side.paused && (unseen_side in pinned_rigs), "between-pinned quarter rigs unhang on LIMB_QUARTERS_NONE while staying active in rigs()")
+	smoke_check(!poser.limb_rig.hung && !unseen_side.hung && !unseen_side.paused && (unseen_side in pinned_rigs) && poser.limb_rig.active_betweens == 1, "between-pinned quarter rigs unhang on LIMB_QUARTERS_NONE while staying active in rigs()")
+	// Diagonal fallback guard: when a mob has no active limb_between, a freshly viewed quarter rig stays hung on LIMB_QUARTERS_NONE.
+	poser.limbs_left_between("one")
+	poser.limb_rig.seen_from(0, TRUE, FALSE)
+	poser.limb_rig.sync_viewed_rigs()
+	smoke_check(poser.limb_rig.hung && poser.limb_rig.active_betweens == 0, "diagonal fallback quarter rig stays hung on LIMB_QUARTERS_NONE when no limb_between is active")
 	smoke_active_quarters = 0
+	// Mid-move retarget on a multi-stretch (>=60 deg) move resumes from cached tracks without falling back to uncached blend/work_out_pose.
+	var/list/wide_arm = limb_pose(ra = 150, re = 20, la = 120)
+	poser.limb_rig.seen_from(90, TRUE, FALSE)
+	poser.limb_rig.strike_all(list(), 1, "line")
+	poser.limb_rig.strike_all(wide_arm, 10, "ease")
+	sleep(1)
+	reawakened = poser.limbs_between_view(30, 0, "one", FALSE)
+	smoke_check(reawakened == reused && !reawakened.paused && reawakened.struck_exact && smoke_same_matrix(reawakened.struck["r_upper"], reawakened.pose_matrices()["r_upper"]), "between view mid-move take_up resumes multi-stretch moves from cached tracks")
+	// blend_cached covers held items accurately and matches uncached blend().
+	poser.held_icon = limb_four_ways('smoke_tile.dmi', "")
+	poser.limbs_dress()
+	var/list/bc_got = reawakened.blend_cached(reawakened.first.pose_matrices(wide_arm), reawakened.second.pose_matrices(wide_arm))
+	var/list/bc_ref = reawakened.blend(reawakened.first.pose_matrices(wide_arm), reawakened.second.pose_matrices(wide_arm))
+	smoke_check(reawakened.side.holds["r"] && smoke_same_matrix(bc_got["r_held"], bc_ref["r_held"]) && smoke_same_matrix(bc_got["r_upper"], bc_ref["r_upper"]), "blend_cached matches blend() for rigs with held items")
+	// Stationary-joint fast path and constant-joint limb_loop snap.
+	var/list/arm_only = limb_pose(ra = 90)
+	poser.limb_rig.seen_from(0, TRUE, FALSE)
+	poser.limb_rig.strike_all(list(), 2, "line")
+	poser.limb_rig.strike_all(arm_only, 2, "ease")
+	smoke_check(poser.limb_rig.struck_exact && smoke_same_matrix(poser.limb_rig.struck["r_upper"], poser.limb_rig.pose_matrices(arm_only)["r_upper"]) && smoke_same_matrix(poser.limb_rig.struck["l_thigh"], poser.limb_rig.pose_matrices(arm_only)["l_thigh"]), "moving-joint strike updates moved limbs and preserves stationary limbs")
+	var/list/walk_keys = poser.limb_rig.gait_track("walk")
+	smoke_check(!limb_loop(poser.limb_rig.body, walk_keys, "body", 0, 1), "limb_loop snaps constant joints without queuing an infinite animation")
+	// Single-decode cut_between pixels_of matches legacy icon(icon, part, way) decode pixel-for-pixel across directions.
+	var/datum/limb_outfit/px_outfit = poser.limb_rig.outfit
+	var/icon/px_src = icon(px_outfit.icon)
+	var/px_match = TRUE
+	var/px_nonempty = 0
+	for (var/px_dir in list(SOUTH, EAST))
+		var/list/px_fast = px_outfit.pixels_of("torso", px_dir, px_src)
+		var/list/px_legacy = px_outfit.pixels_of("torso", px_dir, null)
+		if (px_fast.len != px_legacy.len || !px_fast.len)
+			px_match = FALSE
+			break
+		for (var/i = 1 to px_fast.len)
+			var/list/r_fast = px_fast[i]
+			var/list/r_leg = px_legacy[i]
+			if (!r_fast && !r_leg)
+				continue
+			if (!r_fast || !r_leg || r_fast.len != r_leg.len)
+				px_match = FALSE
+				break
+			px_nonempty++
+			for (var/j = 1 to r_fast.len)
+				if (r_fast[j] != r_leg[j])
+					px_match = FALSE
+					break
+			if (!px_match)
+				break
+	smoke_check(px_match && px_nonempty > 0, "single-decode cut_between pixels_of matches legacy per-state icon decode")
+	// limb_four_ways cache returns isolated mutable copies.
+	var/icon/fw_a = limb_four_ways('smoke_tile.dmi', "")
+	fw_a.DrawBox("#123456", 1, 1, 1, 1)
+	var/icon/fw_b = limb_four_ways('smoke_tile.dmi', "")
+	smoke_check(fw_a != fw_b && lowertext(copytext(fw_b.GetPixel(1, 1, "", SOUTH), 1, 8)) != "#123456", "limb_four_ways cache returns isolated icon copies")
+	// show_cuts_now notifies limbs_view_changed for depth-hidden non-direct rigs so they upgrade immediately.
+	var/mob/smoke_dancer/notify_dancer = new(ground)
+	notify_dancer.dyed = "#00ff00"
+	notify_dancer.hold_item = FALSE
+	var/obj/effect/limb_rig/smoke/notify_rig = notify_dancer.limbs()
+	notify_rig.to_picture(TRUE)
+	var/vc_cut = notify_dancer.view_changes
+	notify_rig.show_cuts_now(TRUE)
+	smoke_check(notify_dancer.view_changes > vc_cut, "show_cuts_now notifies limbs_view_changed for depth-hidden non-direct rigs")
+	// Fresh quarter rig on an already-cut outfit upgrades to direct_vis without re-entrant limbs_view_changed().
+	var/vc_fresh = notify_dancer.view_changes
+	var/obj/effect/limb_rig/fresh_270 = notify_rig.seen_from(270, TRUE, TRUE)
+	smoke_check(fresh_270.direct_vis && fresh_270.cut_up && notify_dancer.view_changes == vc_fresh, "fresh quarter rig enters direct_vis cleanly without re-entrant limbs_view_changed")
+	// limb_tracks_watched() disables direct_vis on the main rig and restores real piece layers during strike/settle.
+	notify_rig.seen_from(0, TRUE, TRUE)
+	smoke_check(notify_rig.direct_vis, "main cut rig enters direct_vis when tracks are not watched")
+	smoke_tracks_watched = TRUE
+	smoke_check(!notify_rig.can_direct(), "can_direct() returns FALSE on main rig while limb_tracks_watched is TRUE")
+	notify_rig.strike(limb_pose(ra = 45), 2, "ease")
+	smoke_check(!notify_rig.direct_vis && notify_rig.layer == notify_rig.base_layer && notify_rig.pieces["torso"].layer > notify_rig.base_layer, "strike() drops main rig out of direct_vis and restores real layers when limb_tracks_watched is TRUE")
+	smoke_tracks_watched = FALSE
+	// Self-validating pose_key and holder_key_prefix stay accurate across direct subtype mutations of pose and facing.
+	var/list/mut_pose_a = limb_pose(ra = 60)
+	var/list/mut_pose_b = limb_pose(rl = 45, rk = -70)
+	notify_rig.pose = mut_pose_a
+	var/list/pm_a = notify_rig.pose_matrices(notify_rig.pose)
+	notify_rig.pose = mut_pose_b
+	var/list/pm_b = notify_rig.pose_matrices(notify_rig.pose)
+	var/hk_before = notify_rig.pose_holder_key(mut_pose_b)
+	notify_rig.facing = turn(notify_rig.facing, 90)
+	var/hk_after = notify_rig.pose_holder_key(mut_pose_b)
+	smoke_check(pm_a != pm_b && !smoke_same_matrix(pm_a["r_upper"], pm_b["r_upper"]) && hk_before != hk_after, "self-validating pose_key and holder_key_prefix track direct subtype mutations")
+	// Half-body strike clears struck_exact so subsequent full-body strike still moves the other half.
+	notify_rig.face(SOUTH)
+	notify_rig.settle()
+	notify_rig.strike(limb_pose(ra = 80), 2, "ease", "upper")
+	smoke_check(!notify_rig.struck_exact, "half-body strike clears struck_exact")
+	// Multi-client diagonal fallback stays hung & unpaused while another quarter is active, then clears immediately when its own quarter becomes active.
+	smoke_active_quarters = NORTH
+	var/obj/effect/limb_rig/fb_90 = notify_rig.seen_from(90, TRUE, FALSE)
+	notify_rig.sync_viewed_rigs()
+	smoke_check(fb_90.hung && !fb_90.paused && fb_90.fallback_until >= world.time, "multi-client diagonal fallback quarter rig stays hung and unpaused while another quarter is active")
+	smoke_active_quarters = EAST
+	notify_rig.sync_viewed_rigs()
+	smoke_check(!fb_90.fallback_until, "fallback_until clears as soon as the quarter becomes active")
+	smoke_active_quarters = SOUTH
+	notify_rig.sync_viewed_rigs()
+	smoke_check(!fb_90.hung && fb_90.paused, "cardinal switch after same-tick fallback unhangs and pauses immediately")
+	// seen_between fast-hit branch clears fallback_until on its side rigs.
+	reawakened.first.fallback_until = world.time + 15
+	reawakened.second.fallback_until = world.time + 15
+	poser.limbs_between_view(30, 0, "one", FALSE)
+	smoke_check(!reawakened.first.fallback_until && !reawakened.second.fallback_until, "seen_between fast-hit clears fallback_until on its side rigs")
+	// Mid-beat non-looping rig upgrades to cut_up + direct_vis immediately in seen_from(..., direct = TRUE) once outfit.is_ready().
+	notify_rig.show_masks()
+	notify_rig.moving_until = world.time + 10
+	notify_rig.loop_running = FALSE
+	notify_rig.seen_from(0, TRUE, TRUE)
+	smoke_check(notify_rig.cut_up && notify_rig.direct_vis, "seen_from direct upgrades a mid-beat non-looping rig to cut_up and direct_vis immediately once outfit is ready")
+	smoke_active_quarters = 0
+	qdel(notify_dancer)
 	angled = reawakened
 	poser.dyed = "#ff0000"
 	poser.limbs_dress()

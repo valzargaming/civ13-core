@@ -6,9 +6,11 @@
 // A second rig never decides anything. Whatever moves the limbs asks rigs() for the first one and the others, and
 // gives each the pose for its own facing.
 
-/// Tenths of a second a side is kept cached after the last player looked from there, and kept hung before unhanging.
+/// Tenths of a second a side is kept cached after the last player looked from there, kept hung before unhanging, and kept hung for an unrequested depth-hidden main rig.
 #define LIMB_VIEW_KEPT 200
 #define LIMB_VIEW_UNHANG 15
+#define LIMB_VIEW_MAIN_UNHANG 20
+#define LIMB_VIEW_FALLBACK 15
 
 /// Returns the cardinal direction corresponding to a quarter-turn angle (0=NORTH, 90=EAST, 180=SOUTH, 270=WEST).
 /proc/limb_angle_dir(degrees)
@@ -30,6 +32,8 @@
 	/// When a player last looked from this side, and when a view between two sides last went by it (limb_between.dm).
 	var/tmp/looked = 0
 	var/tmp/needed = 0
+	/// world.time until which this rig stays hung as a diagonal fallback even when its quarter is not in limb_active_quarters().
+	var/tmp/fallback_until = 0
 	/// Whether the rig is active for rendering (hung on owner.vis_contents or attached in direct_vis mode).
 	var/tmp/hung = TRUE
 	/// TRUE while a turned quarter rig is paused (skipped by rigs() and unhung) because no player currently views its quarter.
@@ -41,7 +45,12 @@
 /obj/effect/limb_rig/proc/seen_from(degrees, hang_now = TRUE, direct = FALSE)
 	if (!degrees || !owner)
 		if (direct && !cut_up)
-			show_due_cuts()
+			show_due_cuts(FALSE)
+			if (!cut_up && outfit)
+				if (!outfit.icon && !outfit.whole)
+					outfit.want(TRUE)
+				else if (outfit.is_ready() && (!hung || !loop_running))
+					show_cuts_now(FALSE)
 		if (hang_now && !hung)
 			if (direct && can_direct())
 				to_direct(TRUE)
@@ -50,19 +59,31 @@
 				to_direct(FALSE)
 			hang(TRUE)
 			resume(src)
+			if (direct && !direct_vis && can_direct())
+				to_direct(TRUE)
 		else if (direct && can_direct())
 			to_direct(TRUE)
 		else if (!direct && direct_vis)
 			direct_denied_at = world.time
 			to_direct(FALSE)
 		looked = world.time
+		if (hang_now)
+			var/active = core_hooks().limb_active_quarters()
+			fallback_until = (active && !(by_dir & active)) ? (world.time + LIMB_VIEW_FALLBACK) : 0
 		return src
 	for (var/obj/effect/limb_rig/V in views)
 		if (V.by == degrees)
 			if (hang_now)
 				V.looked = world.time
+				var/v_active = core_hooks().limb_active_quarters()
+				V.fallback_until = (v_active && !(V.by_dir & v_active)) ? (world.time + LIMB_VIEW_FALLBACK) : 0
 				if (direct && !V.cut_up)
-					V.show_due_cuts()
+					V.show_due_cuts(FALSE)
+					if (!V.cut_up && V.outfit)
+						if (!V.outfit.icon && !V.outfit.whole)
+							V.outfit.want(TRUE)
+						else if (V.outfit.is_ready() && (!V.hung || !V.loop_running))
+							V.show_cuts_now(FALSE)
 				if (direct && V.can_direct())
 					V.to_direct(TRUE)
 				else if (!direct && V.direct_vis)
@@ -73,6 +94,8 @@
 					V.resume(src)
 				else if (V.paused)
 					V.unpause(src)
+				if (direct && !V.direct_vis && V.can_direct())
+					V.to_direct(TRUE)
 			else
 				V.needed = world.time
 				if (V.paused)
@@ -102,14 +125,18 @@
 		dst_l.overlays = src_l.overlays
 		V.held_images = held_images ? held_images.Copy() : null
 		V.strapped = strapped ? strapped.Copy() : null
-		V.show_cuts_now()
+		V.show_cuts_now(FALSE)
+		V.quiet = TRUE
+		V.join_in(src)
+		V.quiet = FALSE
+		if (hang_now)
+			var/new_active = core_hooks().limb_active_quarters()
+			if (new_active && !(V.by_dir & new_active))
+				V.fallback_until = world.time + LIMB_VIEW_FALLBACK
 		if (direct && V.can_direct())
 			V.to_direct(TRUE)
 		else if (hang_now)
 			owner.vis_contents |= V
-		V.quiet = TRUE
-		V.join_in(src)
-		V.quiet = FALSE
 		return V
 	var/datum/limb_state/state = core_hooks().limb_state(owner)
 	if (!state)
@@ -123,13 +150,19 @@
 	V.hem = hem
 	V.wide = wide
 	dress(state, V)
+	if (direct && !V.cut_up && V.outfit && !V.outfit.icon && !V.outfit.whole)
+		V.outfit.want(TRUE)
+	V.quiet = TRUE
+	V.join_in(src)
+	V.quiet = FALSE
+	if (hang_now)
+		var/fb_active = core_hooks().limb_active_quarters()
+		if (fb_active && !(V.by_dir & fb_active))
+			V.fallback_until = world.time + LIMB_VIEW_FALLBACK
 	if (direct && V.can_direct())
 		V.to_direct(TRUE)
 	else if (hang_now)
 		owner.vis_contents |= V.cut_up ? list(V) : V.hidden_pictures() + V
-	V.quiet = TRUE
-	V.join_in(src)
-	V.quiet = FALSE
 	return V
 
 /// Immediately unhangs and pauses any quarter rig (or depth-hidden main rig) that no player currently views.
@@ -139,13 +172,25 @@
 	var/active = core_hooks().limb_active_quarters()
 	if (!active)
 		return
+	var/obj/effect/limb_rig/pin1 = null
+	var/obj/effect/limb_rig/pin2 = null
 	var/list/pinned = null
 	if (betweens)
-		for (var/obj/effect/limb_between/B in betweens)
+		if (betweens.len == 1)
+			var/obj/effect/limb_between/B = betweens[1]
 			if (!B.paused)
-				LAZYSET(pinned, B.first, TRUE)
-				LAZYSET(pinned, B.second, TRUE)
-	if (is_picture && (!(NORTH & active) || (!direct_vis && (looked < 0 || world.time - looked > LIMB_VIEW_KEPT) && !pinned?[src] && !core_hooks().limb_tracks_watched())))
+				pin1 = B.first
+				pin2 = B.second
+		else
+			for (var/obj/effect/limb_between/B as anything in betweens)
+				if (!B.paused)
+					LAZYSET(pinned, B.first, TRUE)
+					LAZYSET(pinned, B.second, TRUE)
+	if (NORTH & active)
+		fallback_until = 0
+	var/main_pinned = pinned ? pinned[src] : (pin1 == src || pin2 == src)
+	var/main_fallback = world.time <= fallback_until
+	if (is_picture && ((!main_fallback && !(NORTH & active)) || (!direct_vis && (looked < 0 || world.time - looked > LIMB_VIEW_MAIN_UNHANG) && !main_pinned && !core_hooks().limb_tracks_watched())))
 		if (direct_vis || !core_hooks().limb_view_watched(src))
 			if (hung)
 				hang(FALSE)
@@ -153,28 +198,32 @@
 				looked = world.time - 1
 	if (views)
 		for (var/obj/effect/limb_rig/V as anything in views)
-			if (!(V.by_dir & active))
-				var/watched = !V.direct_vis && core_hooks().limb_view_watched(V)
-				if (!watched)
-					if (V.hung)
-						V.hang(FALSE)
-					if (V.looked >= world.time)
-						V.looked = world.time - 1
-					if (!pinned?[V])
-						V.paused = TRUE
+			if (V.by_dir & active)
+				V.fallback_until = 0
+				continue
+			var/v_fallback = world.time <= V.fallback_until
+			if (!v_fallback && (V.direct_vis || !core_hooks().limb_view_watched(V)))
+				if (V.hung)
+					V.hang(FALSE)
+				if (V.looked >= world.time)
+					V.looked = world.time - 1
+				var/v_pinned = pinned ? pinned[V] : (pin1 == V || pin2 == V)
+				if (!v_pinned)
+					V.paused = TRUE
 
 /// Returns this rig and those for turned maps, which are told what it is doing. Unviewed quarters pause, and old ones go.
 /obj/effect/limb_rig/proc/rigs()
 	. = list(src)
+	var/obj/effect/limb_rig/pin1 = null
+	var/obj/effect/limb_rig/pin2 = null
 	var/list/pinned = null
 	if (betweens)
 		if (betweens.len == 1)
 			var/obj/effect/limb_between/B = betweens[1]
 			B.keep()
 			if (!QDELETED(B) && !B.paused)
-				pinned = list()
-				pinned[B.first] = TRUE
-				pinned[B.second] = TRUE
+				pin1 = B.first
+				pin2 = B.second
 		else
 			for (var/obj/effect/limb_between/B in betweens.Copy())
 				B.keep()
@@ -182,8 +231,13 @@
 					LAZYSET(pinned, B.first, TRUE)
 					LAZYSET(pinned, B.second, TRUE)
 	var/active = core_hooks().limb_active_quarters()
-	if (active && is_picture && hung && world.time > looked && (!(NORTH & active) || (!direct_vis && (looked < 0 || world.time - looked > LIMB_VIEW_KEPT) && !pinned?[src] && !core_hooks().limb_tracks_watched())) && (direct_vis || !core_hooks().limb_view_watched(src)))
-		hang(FALSE)
+	if (active && (NORTH & active))
+		fallback_until = 0
+	if (active && is_picture && hung && world.time > looked)
+		var/main_pinned = pinned ? pinned[src] : (pin1 == src || pin2 == src)
+		var/main_fallback = world.time <= fallback_until
+		if (((!main_fallback && !(NORTH & active)) || (!direct_vis && (looked < 0 || world.time - looked > LIMB_VIEW_MAIN_UNHANG) && !main_pinned && !core_hooks().limb_tracks_watched())) && (direct_vis || !core_hooks().limb_view_watched(src)))
+			hang(FALSE)
 	if (views?.len)
 		var/list/dead = null
 		for (var/obj/effect/limb_rig/V as anything in views)
@@ -191,14 +245,18 @@
 			if (idle > LIMB_VIEW_KEPT && (V.direct_vis || !core_hooks().limb_view_watched(V)))
 				LAZYADD(dead, V)
 				continue
-			if (active && !(V.by_dir & active) && (V.paused || world.time > V.looked))
+			if (active && (V.by_dir & active))
+				V.fallback_until = 0
+			var/v_pinned = pinned ? pinned[V] : (pin1 == V || pin2 == V)
+			var/v_fallback = world.time <= V.fallback_until
+			if (active && !(V.by_dir & active) && !v_fallback && (V.paused || world.time > V.looked))
 				if (V.direct_vis || !core_hooks().limb_view_watched(V))
 					if (V.hung)
 						V.hang(FALSE)
-					if (!pinned?[V])
+					if (!v_pinned)
 						V.paused = TRUE
 						continue
-			if (V.hung && !V.direct_vis && idle > LIMB_VIEW_UNHANG && (!active || !(V.by_dir & active)) && world.time > V.looked && !core_hooks().limb_view_watched(V))
+			if (V.hung && !V.direct_vis && idle > LIMB_VIEW_UNHANG && (!active || !(V.by_dir & active)) && !v_fallback && world.time > V.looked && !core_hooks().limb_view_watched(V))
 				V.hang(FALSE)
 			if (V.paused)
 				V.unpause(src)
@@ -229,6 +287,8 @@
 /// Has the players get this rig of a turned map or not.
 /obj/effect/limb_rig/proc/hang(on)
 	hung = on
+	if (!on)
+		struck_exact = FALSE
 	if (!owner)
 		return
 	if (direct_vis)
@@ -288,8 +348,6 @@
 
 /// Takes over what the first rig is doing. A game's rig adds whatever its own poses go by.
 /obj/effect/limb_rig/proc/follow(obj/effect/limb_rig/main)
-	if (mode != main.mode || grip != main.grip || wrist != main.wrist)
-		holder_key_prefix = null
 	mode = main.mode
 	grip = main.grip
 	wrist = main.wrist
@@ -302,6 +360,7 @@
 /obj/effect/limb_rig/proc/join_in(obj/effect/limb_rig/main)
 	pose = main.pose
 	pose_key = main.pose_key
+	pose_key_for = main.pose_key_for
 	var/list/main_move = main.move_now
 	var/list/from = main_move?[1]
 	var/way = turn(main.facing, by)
@@ -313,6 +372,7 @@
 			from = pose
 			pose = move[4] || pose
 		pose_key = null
+		pose_key_for = null
 		pixel_w = pose["x"]
 		pixel_z = pose["y"]
 	face(way)
@@ -325,3 +385,5 @@
 
 #undef LIMB_VIEW_KEPT
 #undef LIMB_VIEW_UNHANG
+#undef LIMB_VIEW_MAIN_UNHANG
+#undef LIMB_VIEW_FALLBACK
