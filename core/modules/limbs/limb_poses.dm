@@ -29,11 +29,17 @@
 
 /// Returns a text that is the same for two poses that look the same.
 /proc/limb_pose_key(list/P)
+	var/static/empty_key = "                               "
+	if (!P || !P.len)
+		return empty_key
 	return "[P["hip"]] [P["lean"]] [P["head"]] [P["nod"]] [P["r_arm"]] [P["r_elbow"]] [P["l_arm"]] [P["l_elbow"]] [P["r_leg"]] [P["r_knee"]] [P["l_leg"]] [P["l_knee"]] [P["hop"]] [P["flare"]] [P["x"]] [P["y"]] [P["spin"]] [P["squash"]] [P["r_short"]] [P["l_short"]] [P["r_ashort"]] [P["l_ashort"]] [P["r_lift"]] [P["l_lift"]] [P["steady"]] [P["swish"]] [P["float"]] [P["tip"]] [P["r_aim"]] [P["l_aim"]] [P["r_angle"]] [P["l_angle"]]"
 
 /// Returns TRUE for the joints of the trunk, the head and the arms, which can do one thing while the legs do another.
 /proc/limb_upper(joint)
-	return !(joint in list("r_thigh", "l_thigh", "r_shin", "l_shin", "r_skirt", "l_skirt"))
+	var/static/list/lower = null
+	if (!lower)
+		lower = list("r_thigh" = TRUE, "l_thigh" = TRUE, "r_shin" = TRUE, "l_shin" = TRUE, "r_skirt" = TRUE, "l_skirt" = TRUE)
+	return !lower[joint]
 
 /// Returns a pose from short names: right and left arm, elbow, leg and knee, then the trunk and the whole body.
 /proc/limb_pose(ra, re, la, le, rl, rk, ll, lk, hip, lean, head, nod, hop, flare, x, y, spin, squash)
@@ -82,13 +88,15 @@
 
 /// Returns a transform that takes the joint at x, y to the point target, turned by degrees.
 /proc/limb_joint_matrix(x, y, list/target, degrees, scale_x = 1, scale_y = 1)
-	var/matrix/M = matrix()
-	M.Translate(-x, -y)
-	if (scale_x != 1 || scale_y != 1)
-		M.Scale(scale_x, scale_y)
-	M.Turn(degrees)
-	M.Translate(target[1], target[2])
-	return M
+	if (!degrees)
+		return matrix(scale_x, 0, target[1] - scale_x * x, 0, scale_y, target[2] - scale_y * y)
+	var/c = cos(degrees)
+	var/s = sin(degrees)
+	var/a = c * scale_x
+	var/b = s * scale_y
+	var/d = -s * scale_x
+	var/e = c * scale_y
+	return matrix(a, b, target[1] - a * x - b * y, d, e, target[2] - d * x - e * y)
 
 /// Where a body's joints are, in pixels from the middle of its icon, for somebody facing SOUTH. The base
 /// suits the 32 by 32 human of SS13-family games. A game with other bodies makes a subtype and returns one
@@ -159,3 +167,14 @@ var/global/datum/limb_joints/limb_joints_shared = null
 /// in a locker).
 /datum/core_hooks/proc/limb_state(mob/M)
 	return null
+
+/// Bitmask of cardinal directions (NORTH, SOUTH, EAST, WEST) currently viewed directly by any player on a turned map,
+/// LIMB_QUARTERS_NONE when tracked but no cardinal quarter is directly viewed (e.g. all viewers are on diagonal angles),
+/// or 0 when the game does not track viewed quarters (keeping every viewed quarter active).
+/datum/core_hooks/proc/limb_active_quarters()
+	return 0
+
+/// TRUE while an external observer (such as a browser page) is recording limb piece animations through
+/// on_track_played(), on_piece_placed() and on_piece_looped().
+/datum/core_hooks/proc/limb_tracks_watched()
+	return FALSE

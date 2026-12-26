@@ -17,3 +17,6 @@
 
 /// Keys in one round of a looping movement.
 #define LIMB_KEYS 8
+
+/// Returned by core_hooks().limb_active_quarters() when active quarters are tracked and no player currently views any cardinal quarter directly (for example, all viewers are on diagonal between-quarter angles).
+#define LIMB_QUARTERS_NONE 16

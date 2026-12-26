@@ -11,10 +11,14 @@
 //
 // Somebody who stands still has no rig. They get one picture of the whole body and what they hold (/obj/effect/limb_still).
 
-/// Tenths of a second a view is kept after the last player looked from there.
+/// Tenths of a second an active view is kept after the last player looked from there.
 #define LIMB_BETWEEN_KEPT 20
+/// Tenths of a second a paused view is kept warm for in-place reuse across turns before deletion.
+#define LIMB_BETWEEN_PAUSED_KEPT 100
 /// Tenths of a second an outfit that nobody can see any more is still waited for.
 #define LIMB_BETWEEN_PATIENCE 100
+/// Most between-quarter moves kept before forgetting the older half.
+#define LIMB_BETWEEN_MOVES_MOST 4000
 
 /mob
 	/// The pictures of this mob standing still, seen from between two quarters.
@@ -30,20 +34,43 @@
 
 /// Returns the hidden picture (a render_target) of this mob for players whose map is turned by so many degrees, any number of them, or null when only the quarters can be shown now. The game calls it for as long as one of them looks. top is the degrees their client itself turns pictures by, and who a text of its own for each of them.
 /mob/proc/limbs_seen_between(degrees, top = 0, who = null)
+	var/atom/movable/V = limbs_between_view(degrees, top, who, FALSE)
+	if (istype(V, /obj/effect/limb_between))
+		var/obj/effect/limb_between/B = V
+		if (B.direct_vis)
+			B.direct_denied_at = world.time
+			B.to_direct(FALSE)
+		return B.render_target
+	if (istype(V, /obj/effect/limb_still))
+		var/obj/effect/limb_still/S = V
+		if (S.direct_vis)
+			S.direct_denied_at = world.time
+			S.to_direct(FALSE)
+		return S.render_target
+	return null
+
+/// Returns the view atom (/obj/effect/limb_between or /obj/effect/limb_still) of this mob for degrees, or null. With direct = TRUE it enters direct vis_contents mode when eligible.
+/mob/proc/limbs_between_view(degrees, top = 0, who = null, direct = FALSE)
 	degrees = ((degrees %% 360) + 360) %% 360
 	var/past = degrees %% 90
 	if (!past)
 		return null
 	if (limb_rig)
-		var/obj/effect/limb_between/V = limb_rig.seen_between(degrees, top, who)
-		return V?.render_target
+		return limb_rig.seen_between(degrees, top, who, direct)
 	for (var/obj/effect/limb_still/S in limb_stills)
 		if (S.by == degrees && (S.top == top || limb_only_looker(S.lookers, who)))
+			if (who)
+				limbs_drop_other_stills(who, S)
 			if (S.top != top)
 				S.top = top
 				S.face(TRUE)
+			if (direct && S.can_direct())
+				S.to_direct(TRUE)
+			else if (!direct && S.direct_vis)
+				S.direct_denied_at = world.time
+				S.to_direct(FALSE)
 			S.look(who)
-			return S.render_target
+			return S
 	if ((past in limb_views_due) || world.time < limb_views_after)
 		return null
 	var/datum/core_hooks/hooks = core_hooks()
@@ -60,14 +87,50 @@
 	if (!icon)
 		limbs_wait_between(O, past)
 		return null
-	var/obj/effect/limb_still/S = new(null, src, O, state, degrees, top, icon)
+	if (who && limb_stills)
+		for (var/obj/effect/limb_still/S in limb_stills)
+			if (S.outfit == O && limb_only_looker(S.lookers, who))
+				limbs_drop_other_stills(who, S)
+				S.retarget(degrees, top, icon, state, direct)
+				S.look(who)
+				return S
+		limbs_drop_other_stills(who, null)
+	var/obj/effect/limb_still/S = new(null, src, O, state, degrees, top, icon, direct)
 	S.look(who)
-	return S.render_target
+	return S
+
+/// Releases player who from any between-quarter view or still on this mob (e.g. when they return to a cardinal quarter).
+/mob/proc/limbs_left_between(who)
+	if (!who)
+		return
+	if (limb_rig?.betweens)
+		for (var/obj/effect/limb_between/B as anything in limb_rig.betweens)
+			if (!B.paused && B.lookers && (who in B.lookers))
+				if (!limb_drop_looker(B.lookers, who))
+					B.pause()
+	if (limb_stills)
+		limbs_drop_other_stills(who, null)
+
+/mob/proc/limbs_drop_other_stills(who, obj/effect/limb_still/keep)
+	for (var/obj/effect/limb_still/S in limb_stills?.Copy())
+		if (S != keep && S.lookers && (who in S.lookers))
+			if (!limb_drop_looker(S.lookers, who))
+				qdel(S)
 
 /// Notes in lookers, a list of who = when, that who looks now, and returns that list.
 /proc/limb_note_looker(list/lookers, who)
 	. = lookers || list()
 	.[who || "nobody"] = world.time
+
+/// Removes who from lookers and returns TRUE if any other recent looker remains.
+/proc/limb_drop_looker(list/lookers, who)
+	if (!lookers)
+		return FALSE
+	lookers -= who
+	for (var/other in lookers)
+		if (world.time <= lookers[other] + LIMB_BETWEEN_KEPT)
+			return TRUE
+	return FALSE
 
 /// Returns whether nobody but who has looked lately.
 /proc/limb_only_looker(list/lookers, who)
@@ -137,8 +200,13 @@
 	/// When a player last looked from here, and who = when each did.
 	var/tmp/looked = 0
 	var/tmp/list/lookers = null
+	/// TRUE while drawn directly inside a client image's vis_contents without a render_target.
+	var/tmp/direct_vis = FALSE
+	/// world.time when a non-direct viewer forced render_target mode (prevents multi-client direct_vis ping-pong).
+	var/tmp/direct_denied_at = -100
+	var/tmp/direct_notifying = FALSE
 
-/obj/effect/limb_still/New(loc, mob/M, datum/limb_outfit/O, datum/limb_state/state, degrees, turned, icon/made)
+/obj/effect/limb_still/New(loc, mob/M, datum/limb_outfit/O, datum/limb_state/state, degrees, turned, icon/made, direct = FALSE)
 	..(null)
 	owner = M
 	outfit = O
@@ -151,9 +219,57 @@
 	take(state)
 	face()
 	LAZYADD(M.limb_stills, src)
-	M.vis_contents += src
+	if (direct && can_direct())
+		to_direct(TRUE)
+	else
+		M.vis_contents += src
 	RegisterSignal(M, COMSIG_QDELETING, PROC_REF(on_owner_gone))
 	wait_for_end()
+
+/// Reuses this still in-place for a new angle without atom allocation churn.
+/obj/effect/limb_still/proc/retarget(degrees, turned, icon/made, datum/limb_state/state, direct = FALSE)
+	by = degrees
+	top = turned
+	icon = made
+	looked = world.time
+	lookers = null
+	take(state)
+	face(TRUE)
+	if (direct && can_direct())
+		to_direct(TRUE)
+	else if (direct_vis)
+		to_direct(FALSE)
+
+/// Returns TRUE when this still can render directly inside a client image's vis_contents without a render_target.
+/obj/effect/limb_still/proc/can_direct()
+	return !length(filters) && world.time >= direct_denied_at + 20
+
+/// Switches between direct vis_contents mode and render_target mode.
+/obj/effect/limb_still/proc/to_direct(on, notify = TRUE)
+	if (on && !can_direct())
+		on = FALSE
+	if (direct_vis == on)
+		return direct_vis
+	direct_vis = on
+	if (on)
+		render_target = null
+		appearance_flags = PIXEL_SCALE
+		vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE | VIS_INHERIT_LAYER
+		layer = FLOAT_LAYER
+		if (owner)
+			owner.vis_contents -= src
+	else
+		vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE
+		appearance_flags = KEEP_TOGETHER | KEEP_APART | PIXEL_SCALE
+		render_target = "*limb-still-\ref[src]"
+		layer = initial(layer)
+		if (owner)
+			owner.vis_contents |= src
+		if (notify && owner && !direct_notifying)
+			direct_notifying = TRUE
+			owner.limbs_view_changed()
+			direct_notifying = FALSE
+	return direct_vis
 
 /obj/effect/limb_still/Destroy(force = FALSE)
 	if (owner)
@@ -186,6 +302,8 @@
 
 /obj/effect/limb_still/proc/take(datum/limb_state/state)
 	filters = state.filters
+	if (direct_vis && length(filters))
+		to_direct(FALSE)
 	r_held = state.r_held
 	l_held = state.l_held
 
@@ -241,22 +359,47 @@
 	/// Set while this rig does something the views between are not to follow.
 	var/tmp/quiet = FALSE
 
+/// Returns TRUE when at least one non-paused limb_between listens to this rig.
+/obj/effect/limb_rig/proc/has_active_betweens()
+	var/obj/effect/limb_rig/main = by ? owner?.limb_rig : src
+	if (!main || !main.betweens || quiet)
+		return FALSE
+	for (var/obj/effect/limb_between/V as anything in main.betweens)
+		if (!V.paused && (V.first == src || V.second == src))
+			return TRUE
+	return FALSE
+
+/// Removes player who from every limb_between except keep, pausing any view with no remaining lookers.
+/obj/effect/limb_rig/proc/drop_other_betweens(who, obj/effect/limb_between/keep)
+	if (!who || !betweens)
+		return
+	for (var/obj/effect/limb_between/B as anything in betweens)
+		if (B != keep && !B.paused && B.lookers && (who in B.lookers))
+			if (!limb_drop_looker(B.lookers, who))
+				B.pause()
+
 /// Returns the view for players whose map is turned by so many degrees, any number of them, or null when it can't be shown now. The game calls it for as long as one of them looks. top is the degrees their client itself turns pictures by.
-/obj/effect/limb_rig/proc/seen_between(degrees, top = 0, who = null)
+/obj/effect/limb_rig/proc/seen_between(degrees, top = 0, who = null, direct = FALSE)
 	if (!owner || by)
 		return null
 	degrees = ((degrees %% 360) + 360) %% 360
-	for (var/obj/effect/limb_between/V in betweens)
-		if (V.by == degrees && (V.top == top || limb_only_looker(V.lookers, who)))
-			if (V.top != top)
-				V.turn_top(top)
-			V.looked = world.time
-			V.lookers = limb_note_looker(V.lookers, who)
-			return V
 	var/quarter = round(degrees / 90) * 90
 	var/past = degrees - quarter
 	if (!past || !outfit || outfit.whole)
 		return null
+	for (var/obj/effect/limb_between/V as anything in betweens)
+		if (!V.paused && V.by == degrees && (V.top == top || limb_only_looker(V.lookers, who)))
+			drop_other_betweens(who, V)
+			if (V.top != top)
+				V.turn_top(top)
+			if (direct && V.can_direct())
+				V.to_direct(TRUE)
+			else if (!direct && V.direct_vis)
+				V.direct_denied_at = world.time
+				V.to_direct(FALSE)
+			V.looked = world.time
+			V.lookers = limb_note_looker(V.lookers, who)
+			return V
 	var/icon = outfit.icon ? outfit.between_icon(past) : null
 	if (!icon)
 		owner.limbs_wait_between(outfit, past)
@@ -265,26 +408,54 @@
 	var/obj/effect/limb_rig/second = side_rig((quarter + 90) % 360)
 	if (!first || !second || first == second || first.outfit != second.outfit)
 		return null
-	var/obj/effect/limb_between/V = new(null, src, first, second, degrees, top, icon)
+	// Reuse a paused view or an active view owned solely by who in-place instead of qdel+new churn across turns.
+	var/obj/effect/limb_between/reuse = null
+	if (betweens)
+		for (var/obj/effect/limb_between/V as anything in betweens)
+			if (V.outfit != outfit)
+				continue
+			if (V.paused)
+				reuse = V
+				if (V.by == degrees)
+					break
+			else if (who && limb_only_looker(V.lookers, who))
+				reuse = V
+				break
+	if (reuse)
+		drop_other_betweens(who, reuse)
+		reuse.lookers = limb_note_looker(null, who)
+		reuse.retarget(first, second, degrees, top, icon, direct)
+		return reuse
+	drop_other_betweens(who, null)
+	var/obj/effect/limb_between/V = new(null, src, first, second, degrees, top, icon, direct)
 	V.lookers = limb_note_looker(null, who)
 	LAZYADD(betweens, V)
 	V.take_up()
+	if (direct && V.can_direct())
+		V.to_direct(TRUE)
+	else
+		owner.vis_contents |= V
 	return V
 
 /// Returns the rig for a quarter, which no player gets if it had to be made for this.
 /obj/effect/limb_rig/proc/side_rig(degrees)
 	if (!degrees)
+		if (face_dirty)
+			note_holds()
 		return src
-	for (var/obj/effect/limb_rig/V in views)
+	for (var/obj/effect/limb_rig/V as anything in views)
 		if (V.by == degrees)
 			V.needed = world.time
+			if (V.paused)
+				V.unpause(src)
+			else if (V.face_dirty)
+				V.note_holds()
 			return V
-	var/obj/effect/limb_rig/V = seen_from(degrees)
+	var/obj/effect/limb_rig/V = seen_from(degrees, FALSE)
 	if (V == src)
 		return null
 	V.looked = -1000
 	V.needed = world.time
-	V.hang(FALSE)
 	return V
 
 /// Tells the views that go by this rig what it has just done.
@@ -292,8 +463,9 @@
 	var/obj/effect/limb_rig/main = by ? owner?.limb_rig : src
 	if (!main || !main.betweens || quiet)
 		return
-	for (var/obj/effect/limb_between/V in main.betweens.Copy())
-		if (V.first == src || V.second == src)
+	var/list/targets = main.betweens.len > 1 ? main.betweens.Copy() : main.betweens
+	for (var/obj/effect/limb_between/V as anything in targets)
+		if (!V.paused && (V.first == src || V.second == src))
 			V.hear(src, what, how)
 
 /obj/effect/limb_between
@@ -313,12 +485,23 @@
 	var/tmp/w1 = 1
 	var/tmp/w2 = 0
 	var/tmp/datum/limb_outfit/outfit = null
+	/// Current cut-between icon resource on the pieces.
+	var/tmp/between_icon = null
 	var/tmp/obj/effect/limb_body/body = null // owned
 	var/tmp/obj/effect/limb_shadow/shadow = null // owned
+	/// Whether shadow is currently attached to vis_contents.
+	var/tmp/shadow_shown = FALSE
 	/// Piece name = /obj/effect/limb_piece
 	var/tmp/list/pieces = null // owned
+	/// Active visible pieces currently in body.vis_contents, ordered by limb_order(side.facing).
+	var/tmp/list/active_pieces = null
 	/// Piece name = the transform it was last sent to, or null.
 	var/tmp/list/struck = null
+	/// Cached pose keys from the last strike() to halve limb_pose_key() calls.
+	var/tmp/list/last_first_pose = null
+	var/tmp/last_first_key = null
+	var/tmp/list/last_second_pose = null
+	var/tmp/last_second_key = null
 	/// What each of the two did that the other hasn't yet, as list(what, how), and when.
 	var/tmp/list/heard_first = null
 	var/tmp/list/heard_second = null
@@ -326,8 +509,16 @@
 	/// When a player last looked from here, and who = when each did.
 	var/tmp/looked = 0
 	var/tmp/list/lookers = null
+	/// TRUE while detached and idle waiting for in-place reuse or timeout deletion.
+	var/tmp/paused = FALSE
+	var/tmp/paused_at = 0
+	/// TRUE while drawn directly inside a client image's vis_contents without a render_target.
+	var/tmp/direct_vis = FALSE
+	/// world.time when a non-direct viewer forced render_target mode (prevents multi-client direct_vis ping-pong).
+	var/tmp/direct_denied_at = -100
+	var/tmp/direct_notifying = FALSE
 
-/obj/effect/limb_between/New(loc, obj/effect/limb_rig/rig, obj/effect/limb_rig/one, obj/effect/limb_rig/two, degrees, turned, icon/made)
+/obj/effect/limb_between/New(loc, obj/effect/limb_rig/rig, obj/effect/limb_rig/one, obj/effect/limb_rig/two, degrees, turned, icon/made, direct = FALSE)
 	..(null)
 	main = rig
 	first = one
@@ -340,31 +531,31 @@
 	name = rig.name
 	looked = world.time
 	outfit = one.outfit
+	between_icon = made
 	render_target = "*limb-between-\ref[src]"
 	heard_first = list()
 	heard_second = list()
 	pieces = list()
+	active_pieces = list()
 	struck = list()
 	body = new(null)
 	shadow = new(null)
 	shadow.icon = rig.mask_icon
-	vis_contents += list(shadow, body)
-	for (var/part in list("fill", "torso", "l_skirt", "r_skirt", "head", "r_upper", "r_fore", "r_held", "l_upper", "l_fore", "l_held", "r_thigh", "r_shin", "l_thigh", "l_shin"))
+	vis_contents += body
+	for (var/part in list("torso", "l_skirt", "r_skirt", "head", "r_upper", "r_fore", "r_held", "l_upper", "l_fore", "l_held", "r_thigh", "r_shin", "l_thigh", "l_shin"))
 		var/obj/effect/limb_piece/P = new(null)
+		P.appearance_flags = PIXEL_SCALE
 		P.joint = part
 		if (part != "r_held" && part != "l_held")
 			P.icon = made
-			P.appearance_flags &= ~KEEP_TOGETHER
 			P.mask = part
 		pieces[part] = P
-		body.vis_contents += P
 	if (!outfit.headgear)
 		// Something on the head that is no plain picture is shown as from the side.
 		var/obj/effect/limb_piece/P = new(null)
+		P.appearance_flags = PIXEL_SCALE
 		P.joint = "head"
 		pieces["gear"] = P
-		body.vis_contents += P
-	rig.owner.vis_contents += src
 
 /obj/effect/limb_between/Destroy(force = FALSE)
 	if (main)
@@ -376,26 +567,200 @@
 	second = null
 	side = null
 	outfit = null
+	between_icon = null
 	vis_contents.Cut()
 	body.vis_contents.Cut()
 	for (var/part in pieces)
 		qdel(pieces[part])
 	pieces = null
+	active_pieces = null
+	last_first_pose = null
+	last_second_pose = null
 	qdel(body)
 	qdel(shadow)
 	body = null
 	shadow = null
 	return ..()
 
-/// Keeps the rigs this view goes by, or ends it when nobody has looked for a while.
+/// Pauses and detaches this view so it costs nothing while idle and can be retargeted in-place on the next turn.
+/obj/effect/limb_between/proc/pause()
+	if (paused)
+		return
+	paused = TRUE
+	paused_at = world.time
+	heard_first.Cut()
+	heard_second.Cut()
+	if (!direct_vis && main?.owner)
+		main.owner.vis_contents -= src
+
+/// Retargets this view in-place to a new angle and quarter pair without atom allocation or deletion.
+/obj/effect/limb_between/proc/retarget(obj/effect/limb_rig/one, obj/effect/limb_rig/two, degrees, turned, icon/made, direct = FALSE)
+	paused = FALSE
+	first = one
+	second = two
+	by = degrees
+	past = (degrees - one.by + 360) %% 360
+	top = turned
+	w1 = cos(past)
+	w2 = sin(past)
+	looked = world.time
+	heard_first.Cut()
+	heard_second.Cut()
+	struck.Cut()
+	last_first_pose = null
+	last_first_key = null
+	last_second_pose = null
+	last_second_key = null
+	if (between_icon != made)
+		between_icon = made
+		for (var/part in pieces)
+			var/obj/effect/limb_piece/P = pieces[part]
+			if (P.mask)
+				animate(P)
+				P.icon = made
+	take_up()
+	if (direct && can_direct())
+		to_direct(TRUE)
+	else
+		if (direct_vis)
+			if (!direct)
+				direct_denied_at = world.time
+			to_direct(FALSE, FALSE)
+		if (main?.owner)
+			main.owner.vis_contents |= src
+
+/// Returns TRUE when piece part currently has something visible to draw.
+/obj/effect/limb_between/proc/piece_active(part, obj/effect/limb_piece/P)
+	if (!P)
+		return FALSE
+	if (!first?.hem && (part == "l_skirt" || part == "r_skirt"))
+		return FALSE
+	if (part == "r_held" || part == "l_held")
+		return !empty_hand(part) && P.alpha > 0 && (P.icon || length(P.overlays))
+	if (!P.mask && part != "gear")
+		return P.alpha > 0 && (P.icon || length(P.overlays))
+	return !!(P.icon || length(P.overlays))
+
+/// Syncs body.vis_contents and active_pieces to only visible pieces in limb_order(side.facing) order.
+/obj/effect/limb_between/proc/sync_pieces()
+	if (!body || !pieces || !side)
+		return
+	var/list/next_active = list()
+	var/list/vis = list()
+	var/list/order = limb_order(side.facing)
+	var/list/std = limb_standard_parts()
+	for (var/i = 1 to order.len)
+		var/part = order[i]
+		var/obj/effect/limb_piece/P = pieces[part]
+		if (!P)
+			continue
+		if (piece_active(part, P))
+			if (!P.mask)
+				if (length(P.overlays) > 1)
+					P.appearance_flags |= KEEP_TOGETHER
+				else
+					P.appearance_flags &= ~KEEP_TOGETHER
+			else
+				P.appearance_flags &= ~KEEP_TOGETHER
+			next_active[part] = P
+			vis += P
+		else
+			P.appearance_flags &= ~KEEP_TOGETHER
+	for (var/part in pieces)
+		if (std[part])
+			continue
+		var/obj/effect/limb_piece/P = pieces[part]
+		if (piece_active(part, P))
+			next_active[part] = P
+			vis += P
+	active_pieces = next_active
+	body.vis_contents = vis
+
+/// Attaches or detaches shadow on vis_contents so non-hopping mobs carry zero idle shadow atoms.
+/obj/effect/limb_between/proc/sync_shadow(show)
+	if (show == shadow_shown || !body || !shadow)
+		return
+	shadow_shown = show
+	vis_contents = show ? list(shadow, body) : list(body)
+
+/// Returns TRUE when this view can render directly inside a client image's vis_contents without a render_target.
+/obj/effect/limb_between/proc/can_direct()
+	if (length(filters) || world.time < direct_denied_at + 20)
+		return FALSE
+	var/obj/effect/limb_piece/tune = pieces?["tune"]
+	if (tune && tune.alpha)
+		return FALSE
+	return TRUE
+
+/// Switches between direct vis_contents mode and render_target mode. Returns the resulting direct_vis state.
+/obj/effect/limb_between/proc/to_direct(on, notify = TRUE)
+	if (on && !can_direct())
+		on = FALSE
+	if (direct_vis == on)
+		return direct_vis
+	direct_vis = on
+	if (on)
+		render_target = null
+		appearance_flags = PIXEL_SCALE
+		vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE | VIS_INHERIT_LAYER
+		layer = FLOAT_LAYER
+		if (body)
+			body.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE | VIS_INHERIT_LAYER
+			body.layer = FLOAT_LAYER
+		if (shadow)
+			shadow.vis_flags = VIS_INHERIT_PLANE | VIS_INHERIT_LAYER
+			shadow.layer = FLOAT_LAYER
+		for (var/part in pieces)
+			var/obj/effect/limb_piece/P = pieces[part]
+			P.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE | VIS_INHERIT_LAYER
+			P.layer = FLOAT_LAYER
+		if (main?.owner)
+			main.owner.vis_contents -= src
+		sync_pieces()
+	else
+		vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE
+		appearance_flags = KEEP_TOGETHER | KEEP_APART | RESET_ALPHA | PIXEL_SCALE
+		render_target = "*limb-between-\ref[src]"
+		layer = side ? side.base_layer : initial(layer)
+		if (body)
+			body.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE
+			body.layer = initial(body.layer)
+		if (shadow)
+			shadow.vis_flags = VIS_INHERIT_PLANE
+			shadow.layer = side ? side.shadow.layer : initial(shadow.layer)
+		if (side)
+			var/list/order = limb_order(side.facing)
+			for (var/i = 1 to order.len)
+				var/obj/effect/limb_piece/P = pieces[order[i]]
+				if (P)
+					P.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE
+					P.layer = side.base_layer + i * 0.0001
+			var/list/std = limb_standard_parts()
+			for (var/part in pieces)
+				if (!std[part])
+					var/obj/effect/limb_piece/P = pieces[part]
+					P.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE
+		if (!paused && main?.owner)
+			main.owner.vis_contents |= src
+		if (notify && main?.owner && !direct_notifying)
+			direct_notifying = TRUE
+			main.owner.limbs_view_changed()
+			direct_notifying = FALSE
+	return direct_vis
+
+/// Keeps the rigs this view goes by, pauses views nobody has looked at, or deletes long-paused views.
 /obj/effect/limb_between/proc/keep()
+	if (paused)
+		if (world.time > paused_at + LIMB_BETWEEN_PAUSED_KEPT)
+			qdel(src)
+		return
 	if (world.time > looked + LIMB_BETWEEN_KEPT)
-		qdel(src)
+		pause()
 		return
 	for (var/obj/effect/limb_rig/R in list(first, second))
 		R.needed = world.time
 		// Nobody has to be sent a side that no player looks from any more.
-		if (R.by && R.hung && world.time > R.looked + LIMB_BETWEEN_KEPT)
+		if ((R.by || R.is_picture) && R.hung && world.time > R.looked + LIMB_BETWEEN_KEPT)
 			R.hang(FALSE)
 
 /// Notes what one of the two rigs has done, and does the same once both have.
@@ -440,9 +805,11 @@
 /// Begins as the two rigs are now, in the middle of whatever they do.
 /obj/effect/limb_between/proc/take_up()
 	filters = first.filters
+	if (direct_vis && length(filters))
+		to_direct(FALSE)
 	face()
-	settle()
 	if (first.mode == LIMBS_GAIT && first.gait && first.loop_running)
+		settle()
 		var/busy = main.arms_busy() ? "lower" : null
 		var/phase = main.gait_phase()
 		var/time = main.gait_round / LIMB_KEYS
@@ -451,15 +818,99 @@
 	var/list/one = first.move_now
 	var/list/two = second.move_now
 	if (!one || !two || one[5] != two[5] || world.time >= one[5] + one[3])
+		settle()
 		return
 	// On from where the move has got to, evenly: what is left of an eased one is nearly that.
 	var/done = limb_ease((world.time - one[5]) / one[3], one[4])
+	var/left = one[5] + one[3] - world.time
+	var/full_steps = max(limb_move_steps(one[1], one[2], "line"), limb_move_steps(two[1], two[2], "line"))
+	if (done >= 0.95)
+		var/list/end_at = blend_cached(first.pose_matrices(one[2]), second.pose_matrices(two[2]))
+		place_all(end_at)
+		place_at(one[2], two[2])
+		return
+	if (full_steps <= 1)
+		// Single-stretch move: linearly interpolate cached start/end blended matrices directly (zero work_out_pose / blend / sqrt).
+		var/list/start_at = blend_cached(first.pose_matrices(one[1]), second.pose_matrices(two[1]))
+		var/list/end_at = blend_cached(first.pose_matrices(one[2]), second.pose_matrices(two[2]))
+		if (done <= 0.05)
+			place_all(start_at)
+			place_at(one[1], two[1])
+		else
+			for (var/part in active_pieces)
+				var/obj/effect/limb_piece/P = active_pieces[part]
+				var/matrix/M1 = start_at[P.joint]
+				var/matrix/M2 = end_at[P.joint]
+				if (!M1 || !M2)
+					continue
+				var/matrix/cur = M1 == M2 ? M1 : matrix(M1.a + (M2.a - M1.a) * done, M1.b + (M2.b - M1.b) * done, M1.c + (M2.c - M1.c) * done, M1.d + (M2.d - M1.d) * done, M1.e + (M2.e - M1.e) * done, M1.f + (M2.f - M1.f) * done)
+				animate(P)
+				P.transform = cur
+				struck[part] = cur
+			var/matrix/B1 = start_at["body"]
+			var/matrix/B2 = end_at["body"]
+			if (B1 && B2)
+				var/matrix/bcur = B1 == B2 ? B1 : matrix(B1.a + (B2.a - B1.a) * done, B1.b + (B2.b - B1.b) * done, B1.c + (B2.c - B1.c) * done, B1.d + (B2.d - B1.d) * done, B1.e + (B2.e - B1.e) * done, B1.f + (B2.f - B1.f) * done)
+				animate(body)
+				body.transform = bcur
+				struck["body"] = bcur
+			animate(src)
+			pixel_w = w1 * (one[1]["x"] + (one[2]["x"] - one[1]["x"]) * done) + w2 * (two[1]["x"] + (two[2]["x"] - two[1]["x"]) * done)
+			pixel_z = w1 * (one[1]["y"] + (one[2]["y"] - one[1]["y"]) * done) + w2 * (two[1]["y"] + (two[2]["y"] - two[1]["y"]) * done)
+			var/now_hop = one[1]["hop"] + (one[2]["hop"] - one[1]["hop"]) * done
+			if (now_hop > 3)
+				sync_shadow(TRUE)
+				animate(shadow)
+				shadow.alpha = 90
+			else if (shadow_shown)
+				animate(shadow)
+				shadow.alpha = 0
+				sync_shadow(FALSE)
+		for (var/part in active_pieces)
+			var/obj/effect/limb_piece/P = active_pieces[part]
+			var/matrix/goal = end_at[P.joint]
+			if (!goal)
+				continue
+			var/matrix/now = struck[part]
+			if (now && (now == goal || (now.a == goal.a && now.b == goal.b && now.c == goal.c && now.d == goal.d && now.e == goal.e && now.f == goal.f)))
+				continue
+			animate(P, transform = goal, time = left)
+			struck[part] = goal
+		var/matrix/bgoal = end_at["body"]
+		if (bgoal)
+			var/matrix/bnow = struck["body"]
+			if (!(bnow && (bnow == bgoal || (bnow.a == bgoal.a && bnow.b == bgoal.b && bnow.c == bgoal.c && bnow.d == bgoal.d && bnow.e == bgoal.e && bnow.f == bgoal.f))))
+				animate(body, transform = bgoal, time = left)
+				struck["body"] = bgoal
+		finish_strike_body(one[1], one[2], two[2], left)
+		return
 	var/list/now_one = limb_pose_between(one[1], one[2], done)
 	var/list/now_two = limb_pose_between(two[1], two[2], done)
 	place_all(blend(first.work_out_pose(now_one), second.work_out_pose(now_two)))
 	place_at(now_one, now_two)
-	var/left = one[5] + one[3] - world.time
-	strike(list(now_one, one[2], left, "line", null), list(now_two, two[2], left, "line", null))
+	var/steps = max(limb_move_steps(now_one, one[2], "line"), limb_move_steps(now_two, two[2], "line"))
+	if (steps <= 1)
+		// Fast single-stretch tail tween: avoids move_key / move_stages / limb_tracks and prevents fractional mid-move cache pollution.
+		var/list/end_at = blend_cached(first.pose_matrices(one[2]), second.pose_matrices(two[2]))
+		for (var/part in active_pieces)
+			var/obj/effect/limb_piece/P = active_pieces[part]
+			var/matrix/goal = end_at[P.joint]
+			if (!goal)
+				continue
+			var/matrix/now = struck[part]
+			if (now && (now == goal || (now.a == goal.a && now.b == goal.b && now.c == goal.c && now.d == goal.d && now.e == goal.e && now.f == goal.f)))
+				continue
+			animate(P, transform = goal, time = left)
+			struck[part] = goal
+		var/matrix/bgoal = end_at["body"]
+		if (bgoal)
+			var/matrix/bnow = struck["body"]
+			if (!(bnow && (bnow == bgoal || (bnow.a == bgoal.a && bnow.b == bgoal.b && bnow.c == bgoal.c && bnow.d == bgoal.d && bnow.e == bgoal.e && bnow.f == bgoal.f))))
+				animate(body, transform = bgoal, time = left)
+				struck["body"] = bgoal
+		finish_strike_body(now_one, one[2], two[2], left)
+		return
+	strike(list(now_one, one[2], left, "line", null), list(now_two, two[2], left, "line", null), FALSE)
 
 // ---- Looks ----
 
@@ -487,6 +938,8 @@
 /obj/effect/limb_between/proc/dress()
 	if (first.outfit == outfit && second.outfit == outfit)
 		filters = first.filters
+		if (direct_vis && length(filters))
+			to_direct(FALSE)
 		hold()
 		return TRUE
 	var/mob/M = main.owner
@@ -497,16 +950,30 @@
 /// Turns the body: picks the pictures and which pieces lie in front.
 /obj/effect/limb_between/proc/face()
 	side = (first.facing & (EAST | WEST)) ? first : second
-	layer = side.base_layer
-	shadow.layer = side.shadow.layer
+	if (!direct_vis)
+		if (layer != side.base_layer)
+			layer = side.base_layer
+		shadow.layer = side.shadow.layer
 	var/list/order = limb_order(side.facing)
+	var/has_hem = first.hem
+	var/f1 = first.facing
 	for (var/i = 1 to order.len)
-		var/obj/effect/limb_piece/P = pieces[order[i]]
+		var/part = order[i]
+		if (!has_hem && (part == "l_skirt" || part == "r_skirt"))
+			continue
+		var/obj/effect/limb_piece/P = pieces[part]
 		if (!P?.mask)
 			continue
-		P.icon_state = "[order[i]]-[first.facing]"
-		P.layer = side.base_layer + i * 0.0001
-		P.color = limb_between_shade(order[i], i)
+		var/want_state = "[part]-[f1]"
+		if (P.icon_state != want_state)
+			P.icon_state = want_state
+		if (!direct_vis)
+			var/want_layer = side.base_layer + i * 0.0001
+			if (P.layer != want_layer)
+				P.layer = want_layer
+		var/want_color = limb_between_shade(part, i)
+		if (P.color != want_color)
+			P.color = want_color
 	hold()
 
 /// Returns whether this piece is a hand with nothing in it.
@@ -517,17 +984,37 @@
 /obj/effect/limb_between/proc/hold()
 	if (!side)
 		return
+	var/list/order = limb_order(side.facing)
 	for (var/part in side.pieces)
 		var/obj/effect/limb_piece/from = side.pieces[part]
 		var/obj/effect/limb_piece/P = pieces[part]
 		if (part == "gear" ? !P : (from.mask || P?.mask))
 			continue
+		// Skip empty hand/custom pieces when neither source nor target has anything to show.
+		var/from_shown = from.icon || length(from.overlays)
+		if (!from_shown && (!P || (!P.icon && !length(P.overlays))))
+			if (P && empty_hand(part))
+				struck[part] = null
+			continue
 		if (!P)
 			P = new(null)
+			P.appearance_flags = PIXEL_SCALE
+			if (direct_vis)
+				P.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE | VIS_INHERIT_LAYER
+				P.layer = FLOAT_LAYER
 			pieces[part] = P
-			body.vis_contents += P
 		var/matrix/at = P.transform
 		P.appearance = from.appearance
+		if (direct_vis)
+			P.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE | VIS_INHERIT_LAYER
+			P.layer = FLOAT_LAYER
+		else
+			P.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE
+			var/idx = order.Find(part)
+			if (idx)
+				P.layer = side.base_layer + idx * 0.0001
+			else if (P.layer == FLOAT_LAYER)
+				P.layer = side.base_layer + 0.00005
 		P.transform = at
 		P.dir = turn(from.dir, side.by - top)
 		P.joint = from.joint
@@ -536,9 +1023,13 @@
 		else if (isnull(struck[part]) && !first.loop_running)
 			// Just taken up.
 			var/list/now = pose_matrices()
-			animate(P)
-			P.transform = now[P.joint]
-			struck[part] = now[P.joint]
+			if (now[P.joint])
+				animate(P)
+				P.transform = now[P.joint]
+				struck[part] = now[P.joint]
+	if (direct_vis && !can_direct())
+		to_direct(FALSE)
+	sync_pieces()
 
 // ---- Poses ----
 
@@ -560,9 +1051,33 @@
 			return hand_x(s, facing)
 	return across ? 0 : middle
 
+/// Cached blended poses keyed by immutable quarter pose lists (A -> B -> "past facing joints"), bounded to 400 outer entries.
+var/global/list/limb_between_poses_kept = null
+
+/// Returns blend(A, B), cached when A and B are shared immutable quarter poses without skirts or held items.
+/obj/effect/limb_between/proc/blend_cached(list/A, list/B)
+	if (first.hem || length(side.holds))
+		return blend(A, B)
+	LAZYINITLIST(limb_between_poses_kept)
+	if (limb_between_poses_kept.len > 400)
+		limb_between_poses_kept.Cut(1, 200)
+	var/list/others = limb_between_poses_kept[A]
+	if (!others)
+		others = list()
+		limb_between_poses_kept[A] = others
+	var/list/kept = others[B]
+	if (!kept)
+		kept = list()
+		others[B] = kept
+	var/key = "[past] [first.facing] [first.joints.type]"
+	. = kept[key]
+	if (!.)
+		. = blend(A, B)
+		kept[key] = .
+
 /// Returns joint name = transform for the pose the two rigs are in.
 /obj/effect/limb_between/proc/pose_matrices()
-	return blend(first.pose_matrices(first.pose), second.pose_matrices(second.pose))
+	return blend_cached(first.pose_matrices(first.pose), second.pose_matrices(second.pose))
 
 /// Returns joint name = transform seen from here, from what the two rigs have for the same moment.
 /obj/effect/limb_between/proc/blend(list/A, list/B)
@@ -571,8 +1086,13 @@
 	var/f2 = second.facing
 	var/m1 = J.joint_x("middle", null, f1)
 	var/m2 = J.joint_x("middle", null, f2)
+	var/ww1 = w1 * w1
+	var/ww2 = w2 * w2
 	. = list()
-	for (var/s in list("r", "l"))
+	var/static/list/sides = null
+	if (!sides)
+		sides = list("r", "l")
+	for (var/s in sides)
 		var/x1 = J.joint_x("hip", s, f1)
 		var/x2 = J.joint_x("hip", s, f2)
 		.["[s]_thigh"] = blend_part(A["[s]_thigh"], B["[s]_thigh"], x1, x2, J.hip_y, J.knee_y, m1, m2)
@@ -583,28 +1103,46 @@
 	.["fill"] = .["torso"]
 	.["head"] = blend_part(A["head"], B["head"], m1, m2, J.neck_y, J.crown_y, m1, m2)
 	var/list/C = side == first ? A : B
-	var/list/waist = blend_point(A["torso"], B["torso"], m1, m2, J.waist_y, m1, m2)
-	for (var/s in list("r", "l"))
-		var/matrix/S1 = A["[s]_skirt"]
-		var/matrix/S2 = B["[s]_skirt"]
-		var/hang = w1 * S1.b + w2 * S2.b
-		.["[s]_skirt"] = matrix(w1 * w1 * S1.a + w2 * w2 * S2.a, hang, waist[1] - hang * J.waist_y, 0, 1, waist[2] - J.waist_y)
-		// What is held goes along with the hand.
-		var/list/fist = blend_point(A["[s]_fore"], B["[s]_fore"], J.hand_x(s, f1), J.hand_x(s, f2), J.fist_y, m1, m2)
-		var/list/was = limb_put(C["[s]_fore"], J.hand_x(s, side.facing), J.fist_y)
-		var/matrix/held = matrix(C["[s]_held"])
-		held.Translate(fist[1] - was[1], fist[2] - was[2])
-		.["[s]_held"] = held
-	var/list/was = limb_put(C["torso"], side == first ? m1 : m2, J.waist_y)
+	var/matrix/AT = A["torso"]
+	var/matrix/BT = B["torso"]
+	var/wy = J.waist_y
+	var/waist_x = w1 * (AT.a * m1 + AT.b * wy + AT.c - m1) + w2 * (BT.a * m2 + BT.b * wy + BT.c - m2)
+	var/waist_y = ww1 * (AT.d * m1 + AT.e * wy + AT.f) + ww2 * (BT.d * m2 + BT.e * wy + BT.f)
+	if (first.hem)
+		for (var/s in sides)
+			var/matrix/S1 = A["[s]_skirt"]
+			var/matrix/S2 = B["[s]_skirt"]
+			if (S1 && S2)
+				var/hang = w1 * S1.b + w2 * S2.b
+				.["[s]_skirt"] = matrix(ww1 * S1.a + ww2 * S2.a, hang, waist_x - hang * wy, 0, 1, waist_y - wy)
+	if (length(side.holds))
+		for (var/s in sides)
+			if (!side.holds[s] || !C["[s]_held"])
+				continue
+			// What is held goes along with the hand.
+			var/hx1 = J.hand_x(s, f1)
+			var/hx2 = J.hand_x(s, f2)
+			var/matrix/AF = A["[s]_fore"]
+			var/matrix/BF = B["[s]_fore"]
+			var/fist_x = w1 * (AF.a * hx1 + AF.b * J.fist_y + AF.c - m1) + w2 * (BF.a * hx2 + BF.b * J.fist_y + BF.c - m2)
+			var/fist_y = ww1 * (AF.d * hx1 + AF.e * J.fist_y + AF.f) + ww2 * (BF.d * hx2 + BF.e * J.fist_y + BF.f)
+			var/matrix/CF = C["[s]_fore"]
+			var/shx = J.hand_x(s, side.facing)
+			var/matrix/held = matrix(C["[s]_held"])
+			held.Translate(fist_x - (CF.a * shx + CF.b * J.fist_y + CF.c), fist_y - (CF.d * shx + CF.e * J.fist_y + CF.f))
+			.["[s]_held"] = held
+	var/matrix/CT = C["torso"]
+	var/sm = side == first ? m1 : m2
+	var/was_x = CT.a * sm + CT.b * wy + CT.c
+	var/was_y = CT.d * sm + CT.e * wy + CT.f
 	for (var/joint in C)
-		if (!.[joint])
+		if (!.[joint] && joint != "body" && joint != "r_skirt" && joint != "l_skirt" && joint != "r_held" && joint != "l_held")
 			var/matrix/own = matrix(C[joint])
-			if (joint != "body")
-				own.Translate(waist[1] - was[1], waist[2] - was[2])
+			own.Translate(waist_x - was_x, waist_y - was_y)
 			.[joint] = own
 	var/matrix/B1 = A["body"]
 	var/matrix/B2 = B["body"]
-	.["body"] = B1 * (w1 * w1) + B2 * (w2 * w2)
+	.["body"] = B1 * ww1 + B2 * ww2
 
 /// Returns where the point of a piece at height y, at x1 in the one picture and x2 in the other, is from here.
 /obj/effect/limb_between/proc/blend_point(matrix/A, matrix/B, x1, x2, y, m1, m2)
@@ -614,11 +1152,19 @@
 /// Returns the transform of a piece whose joint is at height y and whose far end at y2: from where the joint is seen from here to where that end is.
 /obj/effect/limb_between/proc/blend_part(matrix/A, matrix/B, x1, x2, y, y2, m1, m2)
 	var/x = w1 * (x1 - m1) + w2 * (x2 - m2)
-	var/list/from = blend_point(A, B, x1, x2, y, m1, m2)
-	var/list/end = blend_point(A, B, x1, x2, y2, m1, m2)
+	var/ww1 = w1 * w1
+	var/ww2 = w2 * w2
+	var/ax1 = A.a * x1 + A.c - m1
+	var/bx2 = B.a * x2 + B.c - m2
+	var/ad1 = A.d * x1 + A.f
+	var/bd2 = B.d * x2 + B.f
+	var/fx = w1 * (ax1 + A.b * y) + w2 * (bx2 + B.b * y)
+	var/fy = ww1 * (ad1 + A.e * y) + ww2 * (bd2 + B.e * y)
+	var/ex = w1 * (ax1 + A.b * y2) + w2 * (bx2 + B.b * y2)
+	var/ey = ww1 * (ad1 + A.e * y2) + ww2 * (bd2 + B.e * y2)
 	var/up = y2 > y ? 1 : -1
-	var/dx = (end[1] - from[1]) * up
-	var/dy = (end[2] - from[2]) * up
+	var/dx = (ex - fx) * up
+	var/dy = (ey - fy) * up
 	var/long = sqrt(dx * dx + dy * dy)
 	var/c = 1
 	var/s = 0
@@ -626,7 +1172,7 @@
 		c = dy / long
 		s = dx / long
 	var/size = max(0.35, long / abs(y2 - y)) // one that points at the viewer still shows
-	return matrix(c, s * size, from[1] - c * x - s * size * y, -s, c * size, from[2] + s * x - c * size * y)
+	return matrix(c, s * size, fx - c * x - s * size * y, -s, c * size, fy + s * x - c * size * y)
 
 /// Puts every piece at the pose the two rigs are in, at once.
 /obj/effect/limb_between/proc/settle()
@@ -634,11 +1180,14 @@
 	place_at(first.pose, second.pose)
 
 /obj/effect/limb_between/proc/place_all(list/at)
-	for (var/part in pieces)
-		var/obj/effect/limb_piece/P = pieces[part]
+	for (var/part in active_pieces)
+		var/obj/effect/limb_piece/P = active_pieces[part]
+		var/matrix/M = at[P.joint]
+		if (!M)
+			continue
 		animate(P)
-		P.transform = at[P.joint]
-		struck[part] = at[P.joint]
+		P.transform = M
+		struck[part] = M
 	animate(body)
 	body.transform = at["body"]
 	struck["body"] = at["body"]
@@ -648,20 +1197,72 @@
 	animate(src)
 	pixel_w = w1 * P1["x"] + w2 * P2["x"]
 	pixel_z = w1 * P1["y"] + w2 * P2["y"]
-	animate(shadow)
-	shadow.alpha = P1["hop"] > 3 ? 90 : 0
+	if (P1["hop"] > 3)
+		sync_shadow(TRUE)
+		animate(shadow)
+		shadow.alpha = 90
+	else if (shadow_shown)
+		animate(shadow)
+		shadow.alpha = 0
+		sync_shadow(FALSE)
+
+/// Between-quarter move cache, separate from limb_moves_kept so diagonal turns never evict cardinal moves.
+var/global/list/limb_between_moves_kept = null
+
+/proc/limb_kept_between_moves()
+	LAZYINITLIST(limb_between_moves_kept)
+	if (limb_between_moves_kept.len > LIMB_BETWEEN_MOVES_MOST)
+		limb_between_moves_kept.Cut(1, LIMB_BETWEEN_MOVES_MOST / 2)
+	return limb_between_moves_kept
+
+/// Updates shadow, pixel offsets and layer at the end of a strike or tail tween.
+/obj/effect/limb_between/proc/finish_strike_body(list/from, list/target, list/other, time)
+	var/target_hop = target["hop"]
+	if (target_hop > 3)
+		sync_shadow(TRUE)
+		animate(shadow, alpha = 90, transform = matrix() * max(0.5, 1 - target_hop * 0.012), time = time)
+	else if (from["hop"] || target_hop)
+		if (shadow_shown)
+			animate(shadow, alpha = 0, transform = matrix() * max(0.5, 1 - target_hop * 0.012), time = time)
+	else if (shadow_shown)
+		sync_shadow(FALSE)
+	var/x = w1 * target["x"] + w2 * other["x"]
+	var/y = w1 * target["y"] + w2 * other["y"]
+	if (x != pixel_w || y != pixel_z)
+		animate(src, pixel_w = x, pixel_z = y, time = time)
+	if (!direct_vis)
+		var/want_layer = side.base_layer + (w1 * w1 * first.pose_depth(target) + w2 * w2 * second.pose_depth(other)) * 0.0001
+		if (layer != want_layer)
+			layer = want_layer
 
 /// Moves the pieces as the two rigs do. Each of one and two is list(from, to, time, easing, half of the body or null).
-/obj/effect/limb_between/proc/strike(list/one, list/two)
+/obj/effect/limb_between/proc/strike(list/one, list/two, cache_tracks = TRUE)
 	var/time = one[3]
 	var/kind = one[4]
 	var/only = one[5]
+	// Hold step: both rigs stayed on the exact same pose reference and pieces are already placed.
+	if (!only && one[1] == one[2] && two[1] == two[2] && struck.len)
+		if (!one[1]["hop"] && shadow_shown)
+			sync_shadow(FALSE)
+		return
 	var/list/tracks = null
-	var/key = first.move_key(one[1], one[2], kind)
-	var/more = key ? second.move_key(two[1], two[2], kind) : null
-	if (more)
-		key = "[past] [key] / [more]"
-		tracks = limb_kept_moves()[key]
+	var/key = null
+	var/more = null
+	if (cache_tracks)
+		var/h1 = first.pose_holder_key(one[1], one[2])
+		var/h2 = h1 ? second.pose_holder_key(two[1], two[2]) : null
+		if (h2)
+			var/p1a = one[1] == last_first_pose ? last_first_key : limb_pose_key(one[1])
+			var/p1b = one[2] == one[1] ? p1a : (one[2] == first.pose && !isnull(first.pose_key) ? first.pose_key : limb_pose_key(one[2]))
+			var/p2a = two[1] == one[1] ? p1a : (two[1] == last_second_pose ? last_second_key : limb_pose_key(two[1]))
+			var/p2b = two[2] == one[2] ? p1b : (two[2] == two[1] ? p2a : limb_pose_key(two[2]))
+			last_first_pose = one[2]
+			last_first_key = p1b
+			last_second_pose = two[2]
+			last_second_key = p2b
+			key = "[past] [h1][p1a]>[p1b] [kind] / [h2][p2a]>[p2b] [kind]"
+			more = TRUE
+			tracks = limb_kept_between_moves()[key]
 	if (!tracks)
 		var/steps = max(limb_move_steps(one[1], one[2], kind), limb_move_steps(two[1], two[2], kind))
 		var/list/stages = list()
@@ -669,39 +1270,76 @@
 		var/list/B = second.move_stages(two[1], two[2], kind, steps)
 		for (var/i = 1 to steps)
 			stages += list(blend(A[i], B[i]))
-		tracks = limb_tracks(blend(first.pose_matrices(one[1]), second.pose_matrices(two[1])), stages, kind)
+		tracks = limb_tracks(blend_cached(first.pose_matrices(one[1]), second.pose_matrices(two[1])), stages, kind)
 		if (more)
-			limb_kept_moves()[key] = tracks
-	for (var/part in pieces)
-		var/obj/effect/limb_piece/P = pieces[part]
-		if (empty_hand(part))
-			struck[part] = null
+			limb_kept_between_moves()[key] = tracks
+	var/only_upper = only == "upper"
+	for (var/part in active_pieces)
+		var/obj/effect/limb_piece/P = active_pieces[part]
+		if (only && limb_upper(P.joint) != only_upper)
 			continue
-		if (!first.hem && (part == "r_skirt" || part == "l_skirt"))
+		var/list/track = tracks[P.joint]
+		if (!track)
 			continue
-		if (!only || limb_upper(P.joint) == (only == "upper"))
-			carry(P, part, tracks[P.joint], time, kind)
-	if (only == "upper")
+		var/tlen = track.len
+		var/list/last_stretch = track[tlen]
+		var/matrix/goal = last_stretch[1]
+		var/matrix/now = struck[part]
+		if (tlen == 1 && now && (now == goal || (now.a == goal.a && now.b == goal.b && now.c == goal.c && now.d == goal.d && now.e == goal.e && now.f == goal.f)))
+			continue
+		if (tlen == 1)
+			switch (kind)
+				if ("line")
+					animate(P, transform = goal, time = time)
+				if ("in")
+					animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_IN)
+				if ("out")
+					animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_OUT)
+				else
+					animate(P, transform = goal, time = time, easing = SINE_EASING)
+		else
+			var/list/stretch = track[1]
+			animate(P, transform = stretch[1], time = time * stretch[2])
+			for (var/i = 2 to tlen)
+				stretch = track[i]
+				animate(transform = stretch[1], time = time * stretch[2])
+		struck[part] = goal
+	if (!side.holds["r"])
+		struck["r_held"] = null
+	if (!side.holds["l"])
+		struck["l_held"] = null
+	if (only_upper)
 		return
 	carry(body, "body", tracks["body"], time, kind)
-	var/list/from = one[1]
-	var/list/target = one[2]
-	var/list/other = two[2]
-	if (from["hop"] || target["hop"])
-		animate(shadow, alpha = target["hop"] > 3 ? 90 : 0, transform = matrix() * max(0.5, 1 - target["hop"] * 0.012), time = time)
-	var/x = w1 * target["x"] + w2 * other["x"]
-	var/y = w1 * target["y"] + w2 * other["y"]
-	if (x != pixel_w || y != pixel_z)
-		animate(src, pixel_w = x, pixel_z = y, time = time)
-	layer = side.base_layer + (w1 * w1 * first.pose_depth(target) + w2 * w2 * second.pose_depth(other)) * 0.0001
+	finish_strike_body(one[1], one[2], two[2], time)
 
 /// Moves one piece through its transforms, unless it is where it should be already.
 /obj/effect/limb_between/proc/carry(atom/movable/P, part, list/track, time, kind)
-	var/list/stretch = track[track.len]
-	if (track.len == 1 && limb_same_matrix(struck[part], stretch[1]))
+	if (!track)
 		return
-	limb_play(P, track, time, kind)
-	struck[part] = stretch[1]
+	var/tlen = track.len
+	var/list/stretch = track[tlen]
+	var/matrix/goal = stretch[1]
+	var/matrix/now = struck[part]
+	if (tlen == 1 && now && (now == goal || (now.a == goal.a && now.b == goal.b && now.c == goal.c && now.d == goal.d && now.e == goal.e && now.f == goal.f)))
+		return
+	if (tlen == 1)
+		switch (kind)
+			if ("line")
+				animate(P, transform = goal, time = time)
+			if ("in")
+				animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_IN)
+			if ("out")
+				animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_OUT)
+			else
+				animate(P, transform = goal, time = time, easing = SINE_EASING)
+	else
+		var/list/first_stretch = track[1]
+		animate(P, transform = first_stretch[1], time = time * first_stretch[2])
+		for (var/i = 2 to tlen)
+			first_stretch = track[i]
+			animate(transform = first_stretch[1], time = time * first_stretch[2])
+	struck[part] = goal
 
 /// Tracks of the one quarter = list(tracks of the other = list("degrees past" = tracks seen from there)).
 var/global/list/limb_between_loops = null
@@ -710,7 +1348,7 @@ var/global/list/limb_between_loops = null
 /obj/effect/limb_between/proc/loop(list/one, list/two)
 	LAZYINITLIST(limb_between_loops)
 	if (limb_between_loops.len > 200)
-		limb_between_loops.Cut()
+		limb_between_loops.Cut(1, 100)
 	var/list/A = one[1]
 	var/list/B = two[1]
 	if (!limb_between_loops[A])
@@ -727,17 +1365,25 @@ var/global/list/limb_between_loops = null
 			tracks += list(blend(A[i], B[i]))
 		kept[key] = tracks
 	var/only = one[4]
-	for (var/part in pieces)
-		var/obj/effect/limb_piece/P = pieces[part]
-		if (!only || limb_upper(P.joint) == (only == "upper"))
-			limb_loop(P, tracks, P.joint, one[2], one[3])
-			struck[part] = null
-	if (only != "upper")
+	var/only_upper = only == "upper"
+	for (var/part in active_pieces)
+		var/obj/effect/limb_piece/P = active_pieces[part]
+		if (only && limb_upper(P.joint) != only_upper)
+			continue
+		if (!tracks[1][P.joint])
+			continue
+		limb_loop(P, tracks, P.joint, one[2], one[3])
+		struck[part] = null
+	if (!only_upper)
 		limb_loop(body, tracks, "body", one[2], one[3])
 		struck["body"] = null
-	animate(shadow, alpha = 0, time = 1)
+	if (shadow_shown)
+		animate(shadow, alpha = 0, time = 1)
+		sync_shadow(FALSE)
 	if (pixel_w || pixel_z)
 		animate(src, pixel_w = 0, pixel_z = 0, time = 1)
 
 #undef LIMB_BETWEEN_KEPT
+#undef LIMB_BETWEEN_PAUSED_KEPT
 #undef LIMB_BETWEEN_PATIENCE
+#undef LIMB_BETWEEN_MOVES_MOST

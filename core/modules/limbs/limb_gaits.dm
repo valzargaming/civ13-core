@@ -73,12 +73,16 @@ var/global/list/limb_gait_tracks = null
 /// Runs the limbs round this gait from the key phase, or only the legs while the arms are busy. length is the time one round takes.
 /obj/effect/limb_rig/proc/gait_loop(phase, length, busy)
 	loop_all(gait_track(gait), phase, length / LIMB_KEYS, busy ? "lower" : null)
-	animate(shadow, alpha = 0, time = 1)
-	animate(src, pixel_w = 0, pixel_z = 0, time = 1)
+	if (shadow_shown)
+		animate(shadow, alpha = 0, time = 1)
+		sync_shadow(FALSE)
+	if (pixel_w || pixel_z)
+		animate(src, pixel_w = 0, pixel_z = 0, time = 1)
 	var/list/arms = pose
 	pose = gait_pose(gait, 0)
 	if (busy)
 		pose = half_pose(arms, "upper")
+	pose_key = null
 
 /// Returns the key of its round the gait is at.
 /obj/effect/limb_rig/proc/gait_phase()
@@ -91,20 +95,39 @@ var/global/list/limb_gait_tracks = null
 		show_due_cuts()
 	loop_running = TRUE
 	move_now = null
-	tell("loop", list(tracks, phase, time, only))
+	if (has_active_betweens())
+		tell("loop", list(tracks, phase, time, only))
 	if (!hung)
 		return
-	for (var/part in pieces)
-		var/obj/effect/limb_piece/P = pieces[part]
-		if (!only || limb_upper(P.joint) == (only == "upper"))
-			loop_piece(P, part, tracks, P.joint, phase, time)
-	if (only != "upper")
-		loop_piece(body, "body", tracks, "body", phase, time)
+	var/watching = !by && core_hooks().limb_tracks_watched()
+	var/only_upper = only == "upper"
+	var/merged_head = cut_up && outfit?.headgear
+	for (var/part in active_pieces)
+		var/obj/effect/limb_piece/P = active_pieces[part]
+		if (only && limb_upper(P.joint) != only_upper)
+			continue
+		if (!tracks[1][P.joint])
+			continue
+		limb_loop(P, tracks, P.joint, phase, time)
+		struck[part] = null
+		if (watching)
+			on_piece_looped(part, tracks, P.joint, phase, time)
+			if (part == "torso" && cut_up)
+				on_piece_looped("fill", tracks, P.joint, phase, time)
+			else if (part == "head" && merged_head)
+				on_piece_looped("gear", tracks, P.joint, phase, time)
+	if (!only_upper)
+		limb_loop(body, tracks, "body", phase, time)
+		struck["body"] = null
+		if (watching)
+			on_piece_looped("body", tracks, "body", phase, time)
 
 /// Runs one piece round its keys for as long as it lasts, from the key phase.
 /obj/effect/limb_rig/proc/loop_piece(atom/movable/P, part, list/tracks, joint, phase, time)
 	limb_loop(P, tracks, joint, phase, time)
 	struck[part] = null // never where it was last sent
+	if (!by && core_hooks().limb_tracks_watched())
+		on_piece_looped(part, tracks, joint, phase, time)
 
 /// Runs a piece round the transforms of its joint for as long as it lasts, from the key phase.
 /proc/limb_loop(atom/movable/P, list/tracks, joint, phase, time)

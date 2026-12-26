@@ -875,9 +875,25 @@ var/global/list/smoke_remote_peers = null
 /mob/smoke_dancer
 	icon = 'smoke_tile.dmi'
 	var/dyed = null
+	var/hat_colour = null
+	var/hold_item = TRUE
+	var/has_filter = FALSE
+	var/view_changes = 0
+
+/mob/smoke_dancer/limbs_view_changed()
+	view_changes++
+
+var/global/smoke_active_quarters = 0
+var/global/smoke_tracks_watched = FALSE
 
 /datum/core_hooks/smoke/limb_mask_icon(mob/M)
 	return istype(M, /mob/smoke_dancer) ? 'smoke_tile.dmi' : null
+
+/datum/core_hooks/smoke/limb_active_quarters()
+	return smoke_active_quarters
+
+/datum/core_hooks/smoke/limb_tracks_watched()
+	return smoke_tracks_watched
 
 /datum/core_hooks/smoke/limb_state(mob/smoke_dancer/M)
 	var/datum/limb_state/S = new
@@ -885,14 +901,29 @@ var/global/list/smoke_remote_peers = null
 	var/image/shirt = image('smoke_tile.dmi')
 	shirt.color = M.dyed
 	S.worn = list(shirt)
-	S.r_held = list(image('smoke_tile.dmi'))
+	if (M.hat_colour)
+		var/image/hat = image('smoke_tile.dmi')
+		hat.color = M.hat_colour
+		S.head = list(hat)
+	if (M.hold_item)
+		S.r_held = list(image('smoke_tile.dmi'))
+	if (M.has_filter)
+		S.filters = filter(type = "blur", size = 1)
 	return S
 
 /obj/effect/limb_rig/smoke
 	var/hidden = FALSE
+	var/list/cut_events = null
+	var/list/recorded_tracks = null
 
 /obj/effect/limb_rig/smoke/watched()
 	return !hidden
+
+/obj/effect/limb_rig/smoke/on_cut_state_changed(is_cut)
+	LAZYADD(cut_events, is_cut)
+
+/obj/effect/limb_rig/smoke/on_track_played(part, list/track, time, kind)
+	LAZYADD(recorded_tracks, part)
 
 /datum/core_hooks/smoke/limb_rig_type(mob/M)
 	return istype(M, /mob/smoke_dancer/worker) ? /obj/effect/limb_rig/person : /obj/effect/limb_rig/smoke
@@ -1846,8 +1877,77 @@ var/global/smoke_failed = FALSE
 		sleep(1)
 	var/obj/effect/limb_piece/masked_trunk = trunk
 	trunk = rig.pieces["torso"]
-	smoke_check(QDELETED(masked_trunk) && trunk.joint == "torso" && trunk.mask == "torso" && trunk.layer == masked_trunk.layer && trunk.dir == EAST && (trunk in rig.body.vis_contents) && rig.body.vis_contents.len == rig.pieces.len, "the pieces of an outfit that was cut are new ones, which no move is running on, and face the same way")
+	smoke_check(QDELETED(masked_trunk) && trunk.joint == "torso" && trunk.mask == "torso" && trunk.layer == masked_trunk.layer && trunk.dir == EAST && (trunk in rig.body.vis_contents) && rig.body.vis_contents.len == rig.active_pieces.len && !(rig.pieces["fill"] in rig.body.vis_contents) && !(rig.pieces["gear"] in rig.body.vis_contents) && !(rig.pieces["l_skirt"] in rig.body.vis_contents) && !(rig.shadow in rig.vis_contents), "the pieces of an outfit that was cut are new ones, which no move is running on, face the same way, and prune merged/empty pieces")
 	smoke_check(masked && rig.cut_up && !trunk.render_source && !length(trunk.filters) && trunk.icon == rig.outfit.icon && dancer.vis_contents.len == 1, "an outfit worn for a while gets pieces of its own ([length(icon_states(rig.outfit.icon))] of them)")
+	// Analytical limb_joint_matrix matches Translate -> Scale -> Turn -> Translate.
+	var/matrix/jm_fast = limb_joint_matrix(3, -4, list(7, 2), 37, 0.8, 1.15)
+	var/matrix/jm_ref = matrix()
+	jm_ref.Translate(-3, 4)
+	jm_ref.Scale(0.8, 1.15)
+	jm_ref.Turn(37)
+	jm_ref.Translate(7, 2)
+	smoke_check(smoke_same_matrix(jm_fast, jm_ref), "analytical limb_joint_matrix matches transform chain")
+	// Already-cut outfit allocates no source/bare_source and fires cut/track hooks cleanly.
+	var/mob/smoke_dancer/dancer2 = new(ground)
+	dancer2.dyed = "#00ff00"
+	dancer2.hold_item = FALSE
+	var/obj/effect/limb_rig/smoke/rig2 = dancer2.limbs()
+	smoke_check(rig2.cut_up && isnull(rig2.source) && isnull(rig2.bare_source) && rig2.body.vis_contents.len == 10 && length(rig2.cut_events) == 1 && rig2.cut_events[1] == TRUE, "a fresh rig on an already-cut outfit skips source allocation and has 10 active pieces")
+	// Direct vis_contents mode + auto-fallback on filter + multi-client non-direct fallback.
+	rig2.to_picture(TRUE)
+	smoke_check(rig2.can_direct() && rig2.to_direct(TRUE) && rig2.direct_vis && isnull(rig2.render_target) && (rig2.vis_flags & VIS_INHERIT_LAYER) && !(rig2 in dancer2.vis_contents), "a cut rig without filters enters direct vis_contents mode")
+	var/vc_before = dancer2.view_changes
+	rig2.seen_from(0, TRUE, FALSE)
+	smoke_check(!rig2.direct_vis && rig2.render_target && (rig2 in dancer2.vis_contents) && dancer2.view_changes > vc_before && !rig2.can_direct(), "a non-direct viewer switches direct_vis back to render_target and notifies limbs_view_changed")
+	rig2.direct_denied_at = -100
+	smoke_check(rig2.to_direct(TRUE) && rig2.direct_vis, "direct vis_contents resumes once non-direct cooldown clears")
+	dancer2.has_filter = TRUE
+	dancer2.limbs_dress()
+	smoke_check(!rig2.direct_vis && rig2.render_target && (rig2 in dancer2.vis_contents), "filters automatically fall back out of direct vis_contents mode")
+	dancer2.has_filter = FALSE
+	dancer2.limbs_dress()
+	// Waking an unhung main rig via seen_from(0) mid-gait preserves the gait loop.
+	dancer2.limbs_moved("walk", 0, 32, 5)
+	rig2.hang(FALSE)
+	rig2.seen_from(0, TRUE, FALSE)
+	smoke_check(rig2.hung && rig2.mode == LIMBS_GAIT && rig2.loop_running, "waking an unhung main rig mid-gait preserves the active gait loop")
+	rig2.start(LIMBS_IDLE)
+	// Track observer hook records merged fill/gear notifications only when watched.
+	smoke_tracks_watched = TRUE
+	rig2.recorded_tracks = null
+	rig2.strike(limb_pose(ra = 80, lean = 10, head = 5, hop = 6), 4, "ease")
+	smoke_check(("torso" in rig2.recorded_tracks) && ("fill" in rig2.recorded_tracks) && ("head" in rig2.recorded_tracks) && ("gear" in rig2.recorded_tracks) && (rig2.shadow in rig2.vis_contents), "track observer receives merged fill/gear notifications and hop attaches shadow")
+	smoke_tracks_watched = FALSE
+	// Active-quarter pausing, deferred dress, and safe unpausing via rigs() and seen_from().
+	var/obj/effect/limb_rig/smoke/v90 = rig2.seen_from(90)
+	smoke_active_quarters = NORTH
+	rig2.sync_viewed_rigs()
+	smoke_check(v90.paused && !v90.hung && !(v90 in rig2.rigs()), "unviewed quarter rigs pause and leave rigs()")
+	dancer2.hat_colour = "#0000ff"
+	dancer2.limbs_dress()
+	smoke_check(v90.needs_dress && v90.paused, "redressing marks paused quarter rigs as needs_dress")
+	smoke_active_quarters = EAST
+	var/list/woken_rigs = rig2.rigs()
+	smoke_check((v90 in woken_rigs) && !v90.paused && !v90.needs_dress && v90.outfit == rig2.outfit, "waking a paused quarter rig applies deferred dress and resyncs")
+	// An unseen depth-hidden main rig that no client ever requested (looked < 0) stays hung while tracks are watched, unhangs otherwise even when NORTH is active, and wakes cleanly via seen_from(0).
+	var/mob/smoke_dancer/unseen_dancer = new(ground)
+	unseen_dancer.dyed = "#00ff00"
+	unseen_dancer.hold_item = FALSE
+	var/obj/effect/limb_rig/smoke/unseen_rig = unseen_dancer.limbs()
+	unseen_rig.to_picture(TRUE)
+	smoke_active_quarters = NORTH
+	smoke_tracks_watched = TRUE
+	unseen_rig.sync_viewed_rigs()
+	unseen_rig.rigs()
+	smoke_check(unseen_rig.hung && (unseen_rig in unseen_dancer.vis_contents), "an unrequested depth-hidden main rig stays hung while limb_tracks_watched is TRUE")
+	smoke_tracks_watched = FALSE
+	unseen_rig.rigs()
+	smoke_check(!unseen_rig.hung && !(unseen_rig in unseen_dancer.vis_contents), "an unrequested depth-hidden main rig unhangs even while NORTH is active")
+	unseen_rig.seen_from(0, TRUE, TRUE)
+	smoke_check(unseen_rig.hung && unseen_rig.direct_vis && unseen_rig.looked >= 0, "requesting an unhung depth-hidden main rig via seen_from(0) wakes it cleanly")
+	qdel(unseen_dancer)
+	smoke_active_quarters = 0
+	qdel(dancer2)
 	dancer.dyed = "#ffff00"
 	dancer.limbs_dress()
 	smoke_check(!rig.cut_up && trunk.render_source && length(trunk.filters) && !trunk.icon, "a new outfit is shown through the masks at first")
@@ -1899,6 +1999,21 @@ var/global/smoke_failed = FALSE
 	var/obj/effect/limb_rig/unseen_side = angled.second
 	smoke_check(!unseen_side.hung && !(unseen_side in poser.vis_contents), "nobody is sent the side a view between only goes by")
 	smoke_check(poser.limb_rig.seen_from(90) == unseen_side && unseen_side.hung && smoke_same_matrix(unseen_side.struck["r_upper"], unseen_side.pose_matrices(unseen_side.pose)["r_upper"]), "and it is where it should be for the first player who looks from there")
+	// Between-quarter in-place retargeting, direct vis_contents mode, and immediate looker release.
+	var/obj/effect/limb_between/reused = poser.limbs_between_view(120, 90, "one", TRUE)
+	smoke_check(reused == own && reused.by == 120 && reused.direct_vis && isnull(reused.render_target) && (reused.vis_flags & VIS_INHERIT_LAYER) && !(reused in poser.vis_contents), "between view retargets in-place for the same sole looker and supports direct vis_contents mode")
+	poser.limbs_left_between("one")
+	smoke_check(reused.paused && !(reused in poser.vis_contents), "limbs_left_between pauses a view with no remaining lookers immediately")
+	var/obj/effect/limb_between/reawakened = poser.limbs_between_view(30, 0, "one", FALSE)
+	smoke_check(reawakened == reused && !reawakened.paused && !reawakened.direct_vis && reawakened.by == 30 && reawakened.render_target && (reawakened in poser.vis_contents), "returning to a diagonal reawakens the paused between view in-place")
+	// A quarter rig pinned by an active limb_between stays in rigs() to feed tell(), while unhanging if no client views that quarter directly.
+	poser.limb_rig.to_picture(TRUE)
+	smoke_active_quarters = LIMB_QUARTERS_NONE
+	poser.limb_rig.sync_viewed_rigs()
+	var/list/pinned_rigs = poser.limb_rig.rigs()
+	smoke_check(!poser.limb_rig.hung && !unseen_side.hung && !unseen_side.paused && (unseen_side in pinned_rigs), "between-pinned quarter rigs unhang on LIMB_QUARTERS_NONE while staying active in rigs()")
+	smoke_active_quarters = 0
+	angled = reawakened
 	poser.dyed = "#ff0000"
 	poser.limbs_dress()
 	smoke_check(QDELETED(angled) && isnull(poser.limbs_seen_between(30)), "other clothes need pictures of their own")
