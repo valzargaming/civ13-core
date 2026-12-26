@@ -352,7 +352,7 @@
 	if (rec && length(rec[2]))
 		return FALSE
 	var/see_inv = owner && owner.mob ? owner.mob.see_invisible : 0
-	for (var/atom/movable/A as anything in T)
+	for (var/atom/movable/A as anything in T) // any storey
 		if (A.icon && A.alpha && A.mouse_opacity && A.invisibility <= see_inv && !hill_stands(A))
 			return FALSE
 	return TRUE
@@ -574,7 +574,7 @@
 	var/list/hidden = fv_los_hidden()
 	var/see_inv = owner && owner.mob ? owner.mob.see_invisible : 0
 	var/has_chat = !isnull(chat_plane)
-	for (var/atom/movable/A in T)
+	for (var/atom/movable/A in T) // any storey
 		if (!A.mouse_opacity || !A.alpha || A.invisibility > see_inv || (has_chat && A.plane >= chat_plane) || (hidden && hidden[A]) || hill_stands(A))
 			continue
 		if (abs(at[2] - 16 - A.pixel_x) > HILL_NEAR || abs(at[3] - 16 - A.pixel_y) > HILL_NEAR)

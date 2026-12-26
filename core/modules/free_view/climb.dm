@@ -75,7 +75,7 @@ var/global/list/tilt_climb_cache = null // lazy: sliced stair/ramp/wedge icons
 	if (!T)
 		return FALSE
 	var/a_storey = fv_storey_of(A)
-	for (var/obj/O in T)
+	for (var/obj/O in T) // any storey
 		if (O.loc == T && O.type == A.type && O.dir == A.dir && fv_storey_of(O) == a_storey)
 			return TRUE
 	return FALSE
@@ -148,7 +148,7 @@ var/global/list/tilt_climb_cache = null // lazy: sliced stair/ramp/wedge icons
 	if (!N)
 		return FALSE
 	var/a_storey = fv_storey_of(A)
-	for (var/obj/O in N)
+	for (var/obj/O in N) // any storey
 		if (O == A || O.loc != N || !fv_climb_join_match(O, A) || fv_storey_of(O) != a_storey)
 			continue
 		var/list/other = fv_tilt_climb(O)

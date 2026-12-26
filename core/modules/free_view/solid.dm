@@ -251,7 +251,7 @@ var/global/list/tilt_seat_cache = null // lazy: chair/stool slices
 	if (!N)
 		return FALSE
 	var/s = fv_storey_of(A)
-	for (var/obj/O in N)
+	for (var/obj/O in N) // any storey
 		if (O.loc == N && fv_storey_of(O) == s && (shape == TILT_SHAPE_TABLE ? fv_solid_is_table(O) : O.type == A.type))
 			return TRUE
 	return FALSE
@@ -472,7 +472,7 @@ var/global/list/tilt_seat_cache = null // lazy: chair/stool slices
 		var/turf/N = get_step(T, way)
 		if (!N)
 			continue
-		for (var/obj/O in N)
+		for (var/obj/O in N) // any storey
 			if (O.loc == N && fv_storey_of(O) == a_storey && fv_solid_one_front(O))
 				beside |= way
 				break

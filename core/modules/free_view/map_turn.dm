@@ -623,6 +623,11 @@
 /datum/map_turn/proc/existing_plane_master(mob/M, plane_num)
 	return null
 
+/// Returns TRUE to skip rotating existing plane master P (default skips hidden "*" mask masters;
+/// TG rendering-plate games override to FALSE because visible relay plates auto-generate "*" render_targets).
+/datum/map_turn/proc/skip_plane_master(atom/movable/P)
+	return istext(P.render_target) && copytext(P.render_target, 1, 2) == "*"
+
 /// Configures a fallback /atom/movable/map_turn_plane created for plane_num (e.g. BLEND_ADD for additive light planes).
 /datum/map_turn/proc/configure_own_plane(atom/movable/map_turn_plane/P, plane_num)
 	return
@@ -701,8 +706,8 @@
 				if (owner)
 					owner.screen -= mine
 				qdel(mine)
-			// Hidden "*" mask masters render inside turned space and are never rotated directly.
-			if (istext(P.render_target) && copytext(P.render_target, 1, 2) == "*")
+			// Skip hidden mask masters (games with visible "*" relay plates override skip_plane_master).
+			if (skip_plane_master(P))
 				continue
 		else
 			if (!mine)

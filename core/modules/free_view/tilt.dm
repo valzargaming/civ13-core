@@ -493,7 +493,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			continue
 		if (!s && N.density)
 			return N
-		for (var/obj/O in N)
+		for (var/obj/O in N) // any storey
 			if (O.loc == N && O.density && O.opacity && fv_storey_of(O) == s && !fv_is_opening(O))
 				return O
 	return null
@@ -507,7 +507,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	var/atom/ground = T
 	if (T.density)
 		walls["0"] = T
-	for (var/atom/movable/A in T)
+	for (var/atom/movable/A in T) // any storey
 		if (A.loc != T)
 			continue
 		var/s = fv_storey_of(A)
@@ -1604,7 +1604,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	var/list/walls = parts[1]
 	var/list/openings = parts[2]
 	var/list/ajar = list()
-	for (var/obj/D in T)
+	for (var/obj/D in T) // any storey
 		if (D.loc == T && fv_is_open_door(D))
 			var/ds = fv_storey_of(D)
 			if (fv_wall_beside(T, ds))
@@ -1667,7 +1667,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 /// Returns a change-detection stamp for T's walls, openings, and structures.
 /datum/free_view/proc/site_stamp(turf/T, list/parts)
 	. = "\ref[T.appearance]"
-	for (var/obj/A in T)
+	for (var/obj/A in T) // any storey
 		if (A.loc == T && !fv_is_item(A))
 			. += "\ref[A]\ref[A.appearance][A.density]"
 	if (parts)
@@ -1944,7 +1944,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 /datum/free_view/proc/raised_blanks_sync(turf/T, see_inv, blanks_sig, list/los_hidden, list/loft_blanked, list/fresh, list/gone)
 	var/list/old = islist(raised_blanks[T]) ? raised_blanks[T] : null
 	var/list/keep = null
-	for (var/obj/A in T)
+	for (var/obj/A in T) // any storey
 		if (A.loc == T && A.invisibility <= see_inv && !(los_hidden && los_hidden[A]) && !(loft_blanked && loft_blanked[A]) && fv_is_blankable_raised(A))
 			if (!keep)
 				keep = list()
@@ -1993,7 +1993,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	if (!skip_blanks)
 		var/see_inv = owner && owner.mob ? owner.mob.see_invisible : 100
 		var/list/los_hidden = fv_los_hidden()
-		for (var/obj/A in T)
+		for (var/obj/A in T) // any storey
 			if (A.loc == T && A.invisibility <= see_inv && !(los_hidden && los_hidden[A]) && fv_is_blankable_raised(A))
 				. += list(blank_piece(A))
 	var/list/next = null
@@ -2110,7 +2110,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 /// Builds a raised upper floor slab piece on storey s of T (collapsing to 1-pass when lighting is uniform).
 /datum/free_view/proc/floor_piece(turf/T, obj/boards, up, s)
 	var/obj/top = boards
-	for (var/obj/C in T)
+	for (var/obj/C in T) // any storey
 		if (floor_up(C) && fv_storey_of(C) == s)
 			top = C
 	. = raised_piece(fv_carrier(T), null, "#ffffff", "laid", up, 0, TILT_TOP, s)

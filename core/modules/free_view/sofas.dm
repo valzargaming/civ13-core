@@ -187,7 +187,7 @@ var/global/list/tilt_sofa_cache = null // lazy: icon ref = tilt_sofa_art()
 	if (!N)
 		return FALSE
 	var/a_storey = fv_storey_of(A)
-	for (var/obj/O in N)
+	for (var/obj/O in N) // any storey
 		if (O.loc == N && O.dir == A.dir && fv_solid_shape(O) == TILT_SHAPE_SOFA && fv_storey_of(O) == a_storey)
 			return TRUE
 	return FALSE
