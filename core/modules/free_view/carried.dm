@@ -56,6 +56,9 @@
 		for (var/turf/S in onto)
 			goes += onto[S]
 		free_view_carried(onto, goes)
+		for (var/client/V in active)
+			if (V.free_view && !V.free_view.straight)
+				V.free_view.fv_rows_look(moved)
 		return
 
 /// Refreshes leaning walls and solid furniture across all tilted clients.

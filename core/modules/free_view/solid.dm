@@ -315,14 +315,15 @@ var/global/list/tilt_seat_cache = null // lazy: chair/stool slices
 	return list(x, y, wide, 0, 0, deep)
 
 /// Returns the bitmask of cardinal directions facing the viewer at any step of the current leg.
-/datum/free_view/proc/sides_seen()
+/// lean: clockwise rotation in degrees of a leaning standing atom, for its own side directions.
+/datum/free_view/proc/sides_seen(lean = 0)
 	. = 0
 	var/list/angles = leg_angles()
 	if (angles.len > 1 && leg_nodes)
 		angles = angles + leg_nodes
 	for (var/off in angles)
-		var/x = -sin(quarter + off)
-		var/y = -cos(quarter + off)
+		var/x = -sin(quarter + off - lean)
+		var/y = -cos(quarter + off - lean)
 		if (abs(x) > SOLID_SEEN)
 			. |= x > 0 ? EAST : WEST
 		if (abs(y) > SOLID_SEEN)
@@ -648,7 +649,8 @@ var/global/list/tilt_seat_cache = null // lazy: chair/stool slices
 		seen_key = (ew & (NORTH | SOUTH)) ? (seen & (NORTH | SOUTH)) : (seen & (EAST | WEST))
 	else if (shape == TILT_SHAPE_DOOR)
 		seen_key = door_way(A) == SOUTH ? !!(seen & SOUTH) : !!(seen & EAST)
-	var/key = "[seen_key],[quarter],[A.dir],[A.x],[A.y],[A.z],[fv_ground_of(A)]"
+	var/swung = shape == TILT_SHAPE_CAR && swings[A]
+	var/key = "[seen_key],[quarter],[A.dir],[swung ? "swings" : "[A.x],[A.y],[A.z],[fv_ground_of(A)]"]"
 	if (shape == TILT_SHAPE_CLIMB)
 		climbs[A.loc] = A
 		var/list/cached_climb = solid_adj[A]
@@ -683,9 +685,9 @@ var/global/list/tilt_seat_cache = null // lazy: chair/stool slices
 				adj = ",[stand_way(A)]"
 			solid_adj[A] = list(A.loc, A.dir, adj, looks)
 			key += adj
-	if (had && had[SOLID_REC_LOOK] == A.appearance && had[SOLID_REC_KEY] == key)
+	if (had && (swung || had[SOLID_REC_LOOK] == A.appearance) && had[SOLID_REC_KEY] == key)
 		kept[A] = had
-		if (reorder && shape != TILT_SHAPE_PIT)
+		if (reorder && shape != TILT_SHAPE_PIT && !swung)
 			for (var/list/piece as anything in had[SOLID_REC_PIECES])
 				var/image/I = piece[1]
 				I.layer = tilt_layer(A, piece[6], piece[5])

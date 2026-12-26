@@ -42,6 +42,7 @@
 	old.dir = I.dir
 	old.override = TRUE
 	old.core = I.core
+	old.wheels_off = I.wheels_off
 	old.turns = I.turns
 	pic[FREE_PIC_IMAGE] = old
 
@@ -49,9 +50,11 @@
 /proc/free_view_swung(list/was_at, list/dirs, angle, time, steps, px, py)
 	for (var/client/C in core_hooks().free_view_clients())
 		if (C.free_view)
+			C.free_view.fv_swing_rows(was_at, angle, time, steps, px, py)
 			C.free_view.swung(was_at)
 			C.free_view.fv_swing_solids(was_at, dirs, angle, time, steps)
 			C.free_view.fv_swing_raised(was_at, angle, time, steps, px, py)
+			C.free_view.fv_rows_look(was_at)
 
 // ---------------------------------------------------------------------------
 // /datum/free_view lying overrides
@@ -63,14 +66,14 @@
 	return free_view_core(A)
 
 /datum/free_view/fv_lying_same(atom/A, image/free_view_picture/I)
-	return istype(I) && I.core && free_view_rides(A.transform) && I.core == free_view_core(A)
+	return istype(I) && I.core && free_view_rides(A.transform) && I.wheels_off == fv_lying_wheels_off(A) && I.core == free_view_core(A)
 
 /datum/free_view/fv_repaint_picture(image/old_img, list/pic)
 	free_view_repaint(old_img, pic)
 
 /// Repaints lying pictures in things whose dir changed during a vehicle turn.
 /datum/free_view/proc/swung(list/things)
-	if (!quarter || !owner || !shown.len)
+	if (!owner || !shown.len || (!quarter && owner.view_squash == 1))
 		return
 	for (var/atom/movable/A as anything in things)
 		var/list/had = shown[A]

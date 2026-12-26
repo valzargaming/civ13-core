@@ -3573,6 +3573,17 @@ var/global/smoke_failed = FALSE
 	var/datum/film_camera/fc = new(null)
 	qdel(fc)
 	smoke_check(QDELETED(fc), "filming.dm /datum/film_camera constructs and destroys cleanly")
+	// Free-view #10602/#10603 sync hooks: wheels_off, sides_seen(lean), order_shift 4th element, creature_light.
+	var/image/free_view_picture/fv_wo_old = new
+	var/image/free_view_picture/fv_wo_new = new
+	fv_wo_new.wheels_off = TRUE
+	free_view_repaint(fv_wo_old, list(fv_wo_new))
+	smoke_check(fv_wo_old.wheels_off == TRUE, "lying.dm free_view_repaint copies wheels_off")
+	smoke_check(fv.sides_seen(0) == SOUTH && (fv.sides_seen(45) & (SOUTH | EAST)) == (SOUTH | EAST), "solid.dm sides_seen(lean) shifts visible sides for leaning vehicles")
+	var/mob/smoke_traveller/fv_cl_mob = new(fv_turf)
+	fv.lights[fv_turf] = "#c0d0e0"
+	smoke_check(fv.creature_light(fv_cl_mob) == "#c0d0e0", "tilt.dm creature_light resolves cached tile lighting")
+	qdel(fv_cl_mob)
 	qdel(fv)
 	qdel(fv_box)
 

@@ -23,7 +23,7 @@
 	var/list/order_angles = null // angles order_steps was built for
 	var/list/order_steps = null // list(list(dsin, dcos), ...) relative to depth_bearing
 	var/list/order_steps_row = null // order_steps pre-multiplied by TILT_ROW
-	var/list/order_shift = null // temporary per-draw delta list(dsin, dcos, dzero)
+	var/list/order_shift = null // temporary per-draw delta list(dsin, dcos, dzero, was_bearing)
 
 /// Returns the remaining angles of leg_nodes from now so mid-leg pictures stay in lockstep.
 /datum/free_view/proc/leg_rest()
@@ -97,7 +97,7 @@
 	if (angles.len > 1 && !swing)
 		order_leg = angles
 	if (was != depth_bearing || was_zero != depth_zero)
-		order_shift = list(depth_sin - sin(was), depth_cos - cos(was), depth_zero - was_zero)
+		order_shift = list(depth_sin - sin(was), depth_cos - cos(was), depth_zero - was_zero, was)
 	if (ordered)
 		raised_for = order_key()
 
@@ -161,6 +161,8 @@
 	I.layer -= (A.x * order_shift[1] + A.y * order_shift[2] + order_shift[3]) * TILT_ROW
 	if (order_is_wide(A))
 		I.layer += (order_wide_rows(A, depth_sin, depth_cos) - order_wide_rows(A, depth_sin - order_shift[1], depth_cos - order_shift[2])) * TILT_ROW
+	if (fv_order_turns_in_tile(A))
+		I.layer += (fv_order_in_tile(A, depth_bearing) - fv_order_in_tile(A, order_shift[4])) * TILT_ROW
 	I.layer += order_inside(A, order_shift[1], order_shift[2])
 
 /// Returns sub-tile depth layer offset for a mob stepping inside its tile.
@@ -169,6 +171,11 @@
 		return 0
 	var/mob/M = A
 	return -clamp((M.step_x * s + M.step_y * c) / 32, -1, 1) * TILT_PART * 0.1
+
+/// Returns how many layers nearer than at the end of the leg A goes at step k of order_steps.
+/datum/free_view/proc/order_in_tile_step(atom/A, k)
+	var/list/step = order_steps[k]
+	return (fv_order_in_tile(A, arctan(depth_cos + step[2], depth_sin + step[1])) - fv_order_in_tile(A, depth_bearing)) * TILT_ROW
 
 /// Returns TRUE when A covers more than one 32x32 tile.
 /proc/order_is_wide(atom/A)
@@ -238,12 +245,15 @@
 		return null
 	var/list/slide = ismob(A) ? straight_slide_of(A) : null
 	var/wide = order_is_wide(A)
+	var/in_tile = fv_order_turns_in_tile(A)
 	. = list()
 	for (var/k = 1 to steps.len)
 		var/list/step = steps[k]
 		var/layer = I.layer - ((A.x - order_x) * step[1] + (A.y - order_y) * step[2]) * TILT_ROW
 		if (wide)
 			layer += (order_wide_rows(A, depth_sin + step[1], depth_cos + step[2]) - order_wide_rows(A, depth_sin, depth_cos)) * TILT_ROW
+		if (in_tile)
+			layer += order_in_tile_step(A, k)
 		if (slide)
 			layer += order_slide_rows(A, depth_sin + step[1], depth_cos + step[2], free_view_step_at(each, k - 2)) * TILT_ROW
 		layer += order_inside(A, step[1], step[2])
