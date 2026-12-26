@@ -29,6 +29,11 @@
 #define AGENT_API_MAX_LIST 200
 // BYOND holds replies <= 4096 bytes for ~100ms before sending; swift=1 pads short replies with trailing spaces.
 #define AGENT_API_SWIFT_BYTES 4200
+#define CORE_HAS_AGENT_API 1
+
+#ifndef PROC_REF
+#define PROC_REF(X) (nameof(.proc/##X))
+#endif
 
 var/global/agent_api_type = /datum/agent_api
 var/global/datum/agent_api/agent_api_instance = null
@@ -170,17 +175,42 @@ var/global/datum/agent_api/agent_api_instance = null
 /datum/agent_api/proc/before_change(datum/agent_identity/A, action)
 	return
 
+/// Maximum requests per second allowed for agent A. Return < 1 to refuse requests immediately.
+/datum/agent_api/proc/rate_limit_for(datum/agent_identity/A)
+	return AGENT_API_RATE_PER_SECOND
+
 /// TRUE when an agent may not read or change the variable name on target. Keys and tokens of the
 /// core's own services are never readable.
 /datum/agent_api/proc/protected_var(target, name)
-	if (name in list("token", "config_text", "agents", "current_agent", "computer_id", "lastKnownIP", "address", "agent_api_instance", "agent_api_type", "account_salt"))
+	if (name in list("token", "config_text", "agents", "current_agent", "computer_id", "lastKnownIP", "address", "agent_api_instance", "agent_api_type", "account_salt", "roster_key"))
 		return TRUE
+#ifdef CORE_HAS_DISCORD_BRIDGE
 	if (istype(target, /datum/discord_bridge))
 		return name in list("key", "queue")
+#else
+	if (name in list("key", "queue"))
+		var/bridge_type = text2path("/datum/discord_bridge")
+		if (bridge_type && istype(target, bridge_type))
+			return TRUE
+#endif
+#ifdef CORE_HAS_DISCORD_LINK
 	if (istype(target, /datum/discord_link))
 		return name == "key"
+#else
+	if (name == "key")
+		var/link_type = text2path("/datum/discord_link")
+		if (link_type && istype(target, link_type))
+			return TRUE
+#endif
+#ifdef CORE_HAS_DISCORD_VOICE
 	if (istype(target, /datum/discord_voice))
 		return name in list("roster_key", "last_roster", "clients_by_key", "keys_by_client", "poll_ids", "poll_next", "answers", "generations")
+#else
+	if (name in list("roster_key", "last_roster", "clients_by_key", "keys_by_client", "poll_ids", "poll_next", "answers", "generations"))
+		var/voice_type = text2path("/datum/discord_voice")
+		if (voice_type && istype(target, voice_type))
+			return TRUE
+#endif
 	return FALSE
 
 /// TRUE when an agent may read the variable name on target but not change it.
@@ -235,6 +265,15 @@ var/global/datum/agent_api/agent_api_instance = null
 				if (!read_line(words, line_number))
 					core_hooks().log_core("agent-api: ignored unknown line [line_number]")
 	return enabled()
+
+/// Reads settings from path and configures the API. Returns TRUE when enabled.
+/datum/agent_api/proc/load_config_file(path = "config/agent-control.txt")
+	if (!istext(path) || !length(path) || !fexists(path))
+		return FALSE
+	var/raw = file2text(path)
+	if (!istext(raw))
+		return FALSE
+	return configure(raw)
 
 /datum/agent_api/proc/enabled()
 	return length(agents) > 0
@@ -305,11 +344,16 @@ var/global/datum/agent_api/agent_api_instance = null
 			locked_until.Cut(1, 2)
 		return error("unauthorized", null, request_id)
 	failures -= host
+	var/rate_limit = rate_limit_for(A)
+	if (!isnum(rate_limit))
+		rate_limit = AGENT_API_RATE_PER_SECOND
+	else if (rate_limit < 1)
+		rate_limit = 0
 	var/now = world.timeofday
 	if (now - A.rate_window >= 10 || now < A.rate_window)
 		A.rate_window = now
 		A.rate_count = 0
-	if (++A.rate_count > AGENT_API_RATE_PER_SECOND)
+	if (++A.rate_count > rate_limit)
 		return error("rate_limited", null, request_id)
 	var/action_name = input["action"]
 	var/list/req = list()
@@ -528,7 +572,17 @@ var/global/datum/agent_api/agent_api_instance = null
 /// TRUE for the agent API's own state, which no agent may read, change or call. Games add the bodies
 /// their agents act through.
 /datum/agent_api/proc/protected_target(target)
-	return istype(target, /datum/agent_api) || istype(target, /datum/agent_identity) || istype(target, /datum/agent_job) || istype(target, /datum/agent_action)
+	if (istype(target, /datum/agent_api) || istype(target, /datum/agent_identity) || istype(target, /datum/agent_action))
+		return TRUE
+#ifdef CORE_HAS_AGENT_JOBS
+	if (istype(target, /datum/agent_job))
+		return TRUE
+#else
+	var/job_type = text2path("/datum/agent_job")
+	if (job_type && istype(target, job_type))
+		return TRUE
+#endif
+	return FALSE
 
 // ---------------------------------------------------------------------------
 // Core actions

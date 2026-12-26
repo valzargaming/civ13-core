@@ -21,6 +21,11 @@
 
 #define DISCORD_VOICE_KEY_MIN 32
 #define DISCORD_VOICE_KEY_MAX 64
+#define CORE_HAS_DISCORD_VOICE 1
+
+#ifndef PROC_REF
+#define PROC_REF(X) (nameof(.proc/##X))
+#endif
 
 var/global/discord_voice_type = /datum/discord_voice
 var/global/datum/discord_voice/discord_voice_instance = null
@@ -75,6 +80,16 @@ var/global/datum/discord_voice/discord_voice_instance = null
 /// TRUE when M can hear (for example any living person, even knocked out).
 /datum/discord_voice/proc/can_hear(mob/M)
 	return ismob(M)
+
+/// TRUE when listener and speaker are on the same storey (or z-level when places.dm is not included).
+/datum/discord_voice/proc/can_hear_storey(mob/listener, mob/speaker)
+#ifdef CORE_HAS_PLACES
+	return same_storey(listener, speaker)
+#else
+	var/turf/tl = get_step(listener, 0)
+	var/turf/tm = get_step(speaker, 0)
+	return tl && tm && tl.z == tm.z
+#endif
 
 /// M's team call, as short text, or null for none.
 /datum/discord_voice/proc/team_of(mob/M)
@@ -173,7 +188,11 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	else
 		LAZYREMOVE(of_age, key)
 	if (!roster_timer)
+#ifdef TIMER_STOPPABLE
+		roster_timer = addtimer(CALLBACK(src, PROC_REF(roster_tick)), roster_interval, TIMER_LOOP | TIMER_STOPPABLE)
+#else
 		roster_timer = addtimer(CALLBACK(src, PROC_REF(roster_tick)), roster_interval, TIMER_LOOP)
+#endif
 	return TRUE
 
 /// Unlinks C and forgets its voice state.
@@ -258,8 +277,8 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	. = list()
 	if (!can_hear(listener) || !isturf(listener.loc))
 		return
-	for (var/mob/M in hearers(range, listener)) // any storey: filtered by same_storey below
-		if (M == listener || !same_storey(listener, M) || !can_speak(M))
+	for (var/mob/M in hearers(range, listener)) // any storey: filtered by can_hear_storey below
+		if (M == listener || !can_hear_storey(listener, M) || !can_speak(M))
 			continue
 		var/id = speaker_id(M)
 		if (!id)

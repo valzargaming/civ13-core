@@ -32,6 +32,9 @@ var/global/datum/region_travel/region_travel_instance = null
 
 /// Returns this world's region travel service, made on first use.
 /proc/region_travel()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/region_travel // checked by DreamChecker; nothing at compile time
+#endif
 	if (!region_travel_instance)
 		region_travel_instance = new region_travel_type
 	return region_travel_instance

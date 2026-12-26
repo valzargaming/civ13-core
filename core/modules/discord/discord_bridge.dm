@@ -18,6 +18,11 @@
 
 #define DISCORD_BRIDGE_QUEUE_LIMIT 500
 #define DISCORD_BRIDGE_FIELD_SEPARATOR ":::"
+#define CORE_HAS_DISCORD_BRIDGE 1
+
+#ifndef PROC_REF
+#define PROC_REF(X) (nameof(.proc/##X))
+#endif
 
 var/global/discord_bridge_type = /datum/discord_bridge
 var/global/datum/discord_bridge/discord_bridge_instance = null

@@ -57,6 +57,9 @@ var/global/datum/tech_levels/tech_levels_instance = null
 
 /// The tech level service, made on first use.
 /proc/tech_levels()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/tech_levels // checked by DreamChecker; nothing at compile time
+#endif
 	if (!tech_levels_instance)
 		tech_levels_instance = new tech_levels_type
 	return tech_levels_instance

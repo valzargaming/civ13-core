@@ -113,6 +113,47 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/save_in_progress()
 	return FALSE
 
+/// Path to the rust_g native library if present on disk, or null when absent (fail closed).
+/datum/core_hooks/proc/rust_g_library()
+	var/arch_suffix = ""
+#ifdef OPENDREAM
+	arch_suffix = "64"
+#endif
+	if (world.system_type == UNIX)
+		var/list/candidates = list(
+			"./librust_g[arch_suffix].so",
+			"./rust_g[arch_suffix]",
+		)
+		var/home = world.GetConfig("env", "HOME")
+		if (istext(home) && length(home))
+			candidates += "[home]/.byond/bin/librust_g[arch_suffix].so"
+			candidates += "[home]/.byond/bin/rust_g[arch_suffix]"
+#ifdef OPENDREAM
+		candidates += list("./librust_g.so", "./rust_g")
+		if (istext(home) && length(home))
+			candidates += "[home]/.byond/bin/librust_g.so"
+			candidates += "[home]/.byond/bin/rust_g"
+#endif
+		for (var/path in candidates)
+			if (fexists(path))
+				return path
+		return null
+	var/list/win_candidates = list(
+		"./rust_g[arch_suffix].dll",
+		"rust_g[arch_suffix].dll",
+	)
+#ifdef OPENDREAM
+	win_candidates += list("./rust_g.dll", "rust_g.dll")
+#endif
+	for (var/path in win_candidates)
+		if (fexists(path))
+			return path
+	return null
+
+/// TRUE when the rust_g native library is present on disk. Fails closed when absent.
+/datum/core_hooks/proc/rust_g_available()
+	return !isnull(rust_g_library())
+
 /// One HTTP POST to a host helper on this machine. Returns the response body as text, or null when
 /// it could not be sent, did not answer within a few seconds or answered with an error status (not 2xx). Sleeps.
 /// The base has no HTTP client.

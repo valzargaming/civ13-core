@@ -10,6 +10,8 @@
 // job_output(A, J) collects what that mob was told while the call ran.
 // Ported from Civ13's agent control jobs.
 
+#define CORE_HAS_AGENT_JOBS 1
+
 /datum/agent_job
 	var/id = null
 	var/agent = null

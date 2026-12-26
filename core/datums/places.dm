@@ -13,6 +13,7 @@
 // connectors (code/modules/multiz/loft_storeys.dm) and generalised to z-levels.
 
 #define PLACES_MAX_STEPS 32 // the most floors a vertical walk crosses
+#define CORE_HAS_PLACES 1
 
 /datum/place
 	var/turf/turf = null

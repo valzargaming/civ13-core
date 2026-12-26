@@ -41,6 +41,8 @@
 #include "core\modules\host\host_countdown.dm"
 #include "core\modules\host\host_lifecycle.dm"
 #include "core\modules\host\sidecar_http.dm"
+#include "core\modules\host\http_client.dm"
+#include "core\modules\host\serverdata.dm"
 #include "core\modules\host\world_topic.dm"
 #include "core\modules\regions\region_directory.dm"
 #include "core\modules\regions\transfer_agent.dm"

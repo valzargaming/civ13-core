@@ -26,6 +26,14 @@
 // A movable's persistent id: given the first time a lazy reference or a
 // repository names it, and saved with it by the game's save code.
 #define CORE_HAS_LAZY_REF 1
+#ifndef PROC_REF
+#define PROC_REF(X) (nameof(.proc/##X))
+#endif
+#ifndef LAZY_REF_GONE
+#define LAZY_REF_GONE 0
+#define LAZY_REF_LOADED 1
+#define LAZY_REF_UNLOADED 2
+#endif
 /atom/movable/var/persistent_id = null
 
 // id -> weakref of the live object. Built on first use (global init limit).
@@ -41,6 +49,9 @@ var/global/datum/unloaded_store/lazy_ref_store = null
 	return lazy_ref_live
 
 /proc/lazy_ref_unloaded_store()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/unloaded_store // checked by DreamChecker; nothing at compile time
+#endif
 	if (!lazy_ref_store)
 		lazy_ref_store = new /datum/unloaded_store
 	return lazy_ref_store
@@ -94,13 +105,17 @@ var/global/datum/unloaded_store/lazy_ref_store = null
 		var/atom/movable/A = D
 		if (A.persistent_id)
 			lazy_ref_register(A)
+#ifdef CORE_HAS_LAZY_FIELDS
 	if (istype(D))
 		lazy_fields_restore(D)
+#endif
 
 /// Drops waiting links whose targets are neither live nor in the store. Runs when a world load ends.
 /// guess: first look for targets saved without an id where their links last saw them (not after a failed load).
 /proc/lazy_ref_settle_waiting(guess = TRUE)
+#ifdef CORE_HAS_LAZY_FIELDS
 	lazy_fields_adopt_waiting()
+#endif
 	if (lazy_ref_waiting)
 		var/datum/unloaded_store/S = lazy_ref_unloaded_store()
 		if (guess)
@@ -190,6 +205,9 @@ var/global/list/lazy_ref_settle_calls = null
 
 /// Returns a new lazy reference to A, or null when A is not a movable.
 /proc/lazy_ref(atom/movable/A)
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/lazy_ref // checked by DreamChecker; nothing at compile time
+#endif
 	if (!istype(A) || QDELETED(A))
 		return null
 	return new /datum/lazy_ref(A)
@@ -222,7 +240,10 @@ var/global/list/lazy_ref_settle_calls = null
 		last_x = T.x
 		last_y = T.y
 		last_z = T.z
-		last_storey = storey_of(A) // a held target is on its holder's storey
+		var/atom/movable/holder = A
+		while (istype(holder.loc, /atom/movable))
+			holder = holder.loc
+		last_storey = isturf(holder.loc) ? core_hooks().storey_of(holder) : 0 // a held target is on its holder's storey
 	if (istype(A.loc, /atom/movable))
 		var/atom/movable/holder = A.loc
 		// Only a holder that already has an id is named: giving every
@@ -282,14 +303,16 @@ var/global/list/lazy_ref_settle_calls = null
 
 /// Stops keeping the bound field up to date, and stops waiting for the target.
 /datum/lazy_ref/proc/unbind()
+#ifdef CORE_HAS_LAZY_FIELDS
 	var/datum/owner = bound_owner ? locate(bound_owner.reference) : null
 	if (owner && owner.weak_reference == bound_owner)
 		UnregisterSignal(owner, COMSIG_QDELETED)
-	bound_owner = null
-	bound_field = null
 	var/atom/movable/A = lazy_ref_live_object(target_id)
 	if (A)
 		UnregisterSignal(A, COMSIG_QDELETED)
+#endif
+	bound_owner = null
+	bound_field = null
 	if (lazy_ref_waiting && target_id)
 		var/list/waiting = lazy_ref_waiting[target_id]
 		if (waiting)
@@ -304,7 +327,9 @@ var/global/list/lazy_ref_settle_calls = null
 	unbind()
 	bound_owner = WEAKREF(owner)
 	bound_field = field
+#ifdef CORE_HAS_LAZY_FIELDS
 	RegisterSignal(owner, COMSIG_QDELETED, PROC_REF(on_owner_destroyed), TRUE)
+#endif
 	rebind()
 
 /// Applies the binding: the live target now, or null and a wait for it.
@@ -315,7 +340,9 @@ var/global/list/lazy_ref_settle_calls = null
 	var/atom/movable/A = resolve()
 	owner.vars[bound_field] = A
 	if (A)
+#ifdef CORE_HAS_LAZY_FIELDS
 		watch_target(A)
+#endif
 		return
 	if (!target_id)
 		return

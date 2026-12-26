@@ -18,6 +18,9 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 
 /// Returns the display frame, made on first use.
 /proc/mfd_frame()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/mfd_frame // checked by DreamChecker; nothing at compile time
+#endif
 	if (!mfd_frame_instance)
 		mfd_frame_instance = new mfd_frame_type
 	return mfd_frame_instance

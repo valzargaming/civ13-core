@@ -114,11 +114,25 @@
 
 // The round's rules service. A game may subtype it and set round_rules_type before world start-up.
 
+#ifndef ROUND_NOT_STARTED
+#define ROUND_NOT_STARTED "not started"
+#define ROUND_SETTING_UP "setting up"
+#define ROUND_RUNNING "running"
+#define ROUND_FINISHED "finished"
+#define COMSIG_ROUND_STARTED "round_started"
+#define COMSIG_ROUND_FINISHED "round_finished"
+#define RULE_SOURCE_RULESET "ruleset"
+#define RULE_SOURCE_STAFF "staff"
+#endif
+
 var/global/round_rules_type = /datum/round_rules
 var/global/datum/round_rules/round_rules_instance = null
 
 /// The round's rules, made on first use.
 /proc/round_rules()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/round_rules // checked by DreamChecker; nothing at compile time
+#endif
 	if (!round_rules_instance)
 		round_rules_instance = new round_rules_type
 	return round_rules_instance
@@ -131,6 +145,10 @@ var/global/datum/round_rules/round_rules_instance = null
 	var/next_check = 0
 	// Setting name -> value for this round (the ruleset's, then staff changes).
 	var/list/values = null
+#ifndef CORE_HAS_TRAITS
+	// Fallback rule name -> source list when core/datums/traits.dm is not included.
+	var/list/active_rules = null
+#endif
 	// id -> ruleset, made on first use.
 	var/list/by_id = null
 	var/list/by_type = null
@@ -178,11 +196,32 @@ var/global/datum/round_rules/round_rules_instance = null
 	var/datum/ruleset/R = find(key)
 	if (!R || !R.id)
 		return "There is no ruleset called [key]."
+#ifdef CORE_HAS_TRAITS
 	if (current)
 		_remove_traits_from(RULE_SOURCE_RULESET)
 	current = R
 	for (var/rule in R.resolved_rules())
 		_add_trait(rule, RULE_SOURCE_RULESET)
+#else
+	if (current && active_rules)
+		for (var/rule_name in active_rules.Copy())
+			var/list/sources = active_rules[rule_name]
+			if (islist(sources))
+				sources -= RULE_SOURCE_RULESET
+				if (!sources.len)
+					active_rules -= rule_name
+			else if (sources == RULE_SOURCE_RULESET)
+				active_rules -= rule_name
+	current = R
+	for (var/rule in R.resolved_rules())
+		if (!active_rules)
+			active_rules = list()
+		var/list/sources = active_rules[rule]
+		if (!islist(sources))
+			sources = list()
+			active_rules[rule] = sources
+		sources |= RULE_SOURCE_RULESET
+#endif
 	values = R.resolved_settings()
 	return null
 
@@ -222,7 +261,9 @@ var/global/datum/round_rules/round_rules_instance = null
 	next_check = world.time + current.check_wait
 	core_hooks().log_core("Round started: [current.name] ([current.id]).")
 	current.started()
+#ifdef SEND_SIGNAL
 	SEND_SIGNAL(src, COMSIG_ROUND_STARTED, current)
+#endif
 	return null
 
 /// Asks the ruleset whether the round is over, once every check_wait. The Round rules subsystem calls it.
@@ -245,13 +286,19 @@ var/global/datum/round_rules/round_rules_instance = null
 	finished_reason = reason
 	core_hooks().log_core("Round finished: [current.name][reason ? " - [reason]" : ""].")
 	current.finished(reason)
+#ifdef SEND_SIGNAL
 	SEND_SIGNAL(src, COMSIG_ROUND_FINISHED, current, reason)
+#endif
 	return TRUE
 
 /// Clears the round so another can be chosen (for worlds that run rounds without rebooting).
 /datum/round_rules/proc/reset()
+#ifdef CORE_HAS_TRAITS
 	_remove_traits_from(RULE_SOURCE_RULESET)
 	_remove_traits_from(RULE_SOURCE_STAFF)
+#else
+	active_rules = null
+#endif
 	state = ROUND_NOT_STARTED
 	current = null
 	started_at = 0
@@ -260,15 +307,32 @@ var/global/datum/round_rules/round_rules_instance = null
 
 /// TRUE when rule is on this round.
 /datum/round_rules/proc/rule(name)
+#ifdef CORE_HAS_TRAITS
 	return HAS_TRAIT(src, name) ? TRUE : FALSE
+#else
+	return active_rules && active_rules[name] ? TRUE : FALSE
+#endif
 
 /// Staff turn a rule on or off for this round. Turning off also drops the ruleset's source.
 /datum/round_rules/proc/set_rule(name, on)
+#ifdef CORE_HAS_TRAITS
 	if (on)
 		ADD_TRAIT(src, name, RULE_SOURCE_STAFF)
 	else
 		REMOVE_TRAIT(src, name, RULE_SOURCE_STAFF)
 		REMOVE_TRAIT(src, name, RULE_SOURCE_RULESET)
+#else
+	if (on)
+		if (!active_rules)
+			active_rules = list()
+		var/list/sources = active_rules[name]
+		if (!islist(sources))
+			sources = list()
+			active_rules[name] = sources
+		sources |= RULE_SOURCE_STAFF
+	else if (active_rules)
+		active_rules -= name
+#endif
 
 /// A setting for this round, or fallback when the ruleset doesn't set it.
 /datum/round_rules/proc/setting(name, fallback = null)
@@ -301,6 +365,7 @@ var/global/datum/round_rules/round_rules_instance = null
 /datum/round_rules/proc/report()
 	return current ? current.report(finished_reason) : list()
 
+#ifdef CORE_HAS_SCHEDULER
 /datum/subsystem/round_rules
 	name = "Round rules"
 	wait = 10
@@ -308,3 +373,4 @@ var/global/datum/round_rules/round_rules_instance = null
 
 /datum/subsystem/round_rules/fire(resumed)
 	round_rules().check()
+#endif

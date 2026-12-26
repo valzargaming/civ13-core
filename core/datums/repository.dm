@@ -27,6 +27,9 @@ var/global/list/repository_registry = null
 
 /// Returns the repository for kind, making it with repository_type the first time.
 /proc/repository(kind, repository_type = /datum/repository)
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/repository // checked by DreamChecker; nothing at compile time
+#endif
 	if (!kind)
 		return null
 	if (!repository_registry)
@@ -39,6 +42,9 @@ var/global/list/repository_registry = null
 
 /// Returns the repository of world objects keyed by persistent id.
 /proc/atom_repository()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/repository/atoms // checked by DreamChecker; nothing at compile time
+#endif
 	return repository("atoms", /datum/repository/atoms)
 
 // ---------------------------------------------------------------------------

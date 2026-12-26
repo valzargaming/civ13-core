@@ -9,6 +9,8 @@
 // logged, and the sender and the other handlers go on. Both sides
 // forget each other when either is destroyed (qdel()).
 
+#define CORE_HAS_SIGNALS 1
+
 /datum
 	// Signal -> the listener, or a list of listeners, registered on this datum.
 	var/tmp/list/_signal_listeners = null

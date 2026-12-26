@@ -27,6 +27,9 @@ var/global/datum/chat_translator/chat_translator_instance = null
 
 /// Returns the chat translator, made on first use.
 /proc/chat_translator()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/chat_translator // checked by DreamChecker; nothing at compile time
+#endif
 	if (!chat_translator_instance)
 		chat_translator_instance = new chat_translator_type
 	return chat_translator_instance

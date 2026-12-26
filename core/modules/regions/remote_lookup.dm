@@ -33,6 +33,9 @@ var/global/datum/remote_lookup/remote_lookup_instance = null
 
 /// This world's remote lookup service, made on first use.
 /proc/remote_lookup()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/remote_lookup // checked by DreamChecker; nothing at compile time
+#endif
 	if (!remote_lookup_instance)
 		remote_lookup_instance = new remote_lookup_type
 	return remote_lookup_instance

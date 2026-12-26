@@ -18,6 +18,12 @@
 // ---------------------------------------------------------------------------
 // Lazy fields
 
+#define CORE_HAS_LAZY_FIELDS 1
+
+#ifndef PROC_REF
+#define PROC_REF(X) (nameof(.proc/##X))
+#endif
+
 /// Sets the LAZY_VAR field named field to value (a movable, or null) and keeps its saved reference.
 /datum/proc/set_lazy_field(field, value)
 	var/ref_field = "[field]_ref"
@@ -279,6 +285,9 @@ var/global/datum/lazy_ref_report/lazy_ref_report_instance = null
 
 /// The raw reference report, made on first use.
 /proc/lazy_ref_report()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/lazy_ref_report // checked by DreamChecker; nothing at compile time
+#endif
 	if (!lazy_ref_report_instance)
 		lazy_ref_report_instance = new
 	return lazy_ref_report_instance

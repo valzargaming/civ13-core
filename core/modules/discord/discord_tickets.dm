@@ -13,11 +13,18 @@
 // names its round through the hooks below. Ported from Civ13's ahelp tickets
 // (code/modules/admin/verbs/ahelp_tickets.dm).
 
+#ifndef PROC_REF
+#define PROC_REF(X) (nameof(.proc/##X))
+#endif
+
 var/global/discord_tickets_type = /datum/discord_tickets
 var/global/datum/discord_tickets/discord_tickets_instance = null
 
 /// Returns the ticket service, made on first use.
 /proc/discord_tickets()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/discord_tickets // checked by DreamChecker; nothing at compile time
+#endif
 	if (!discord_tickets_instance)
 		discord_tickets_instance = new discord_tickets_type
 	return discord_tickets_instance
