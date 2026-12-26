@@ -198,3 +198,54 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /// Convenience wrapper for core_hooks().profile_snapshot(include_sendmaps).
 /proc/core_profile_snapshot(include_sendmaps = FALSE)
 	return core_hooks().profile_snapshot(include_sendmaps)
+
+// ---------------------------------------------------------------------------
+// Environmental simulation hooks (core/modules/env_sim/)
+
+/// TRUE when environmental simulation (atmos, radiation, gravity) is active on z-level z (0 = world default).
+/datum/core_hooks/proc/env_sim_enabled(z = 0)
+	return FALSE
+
+/// Ambient profile id for exterior or unenclosed cell (T, storey), or null for default/legacy handling.
+/datum/core_hooks/proc/env_ambient_id_at(turf/T, storey = 0)
+	return null
+
+/// TRUE when a wall, closed door, full window or solid turf blocks airflow across (T, storey).
+/datum/core_hooks/proc/env_cell_sealed(turf/T, storey = 0)
+	return isturf(T) ? T.density : TRUE
+
+/// TRUE when (T, storey) is an unenclosed exterior (vacuum, open space, open sea, planetary outside).
+/datum/core_hooks/proc/env_cell_is_exterior(turf/T, storey = 0)
+	return FALSE
+
+/// TRUE when (T, storey) has a solid floor or plating separating it from below.
+/datum/core_hooks/proc/env_cell_has_floor(turf/T, storey = 0)
+	return TRUE
+
+/// Structural pressure rating in kPa for hull integrity checks against external hydrostatic pressure.
+/datum/core_hooks/proc/env_cell_hull_rating_kpa(turf/T, storey = 0)
+	return 1000
+
+/// Overhead roof, hull or subterranean radiation shielding fraction (0..1) for a single cell.
+/datum/core_hooks/proc/env_cell_rad_shield(turf/T, storey = 0)
+	return 0
+
+/// Per-tile lateral barrier attenuation fraction (0..1) applied to local radiation emitters.
+/datum/core_hooks/proc/env_cell_rad_wall_atten(turf/T, storey = 0)
+	return (isturf(T) && T.density) ? 0.35 : 0
+
+/// Pulls an unanchored, non-anchored/non-magboot movable one step toward a breach portal. Returns TRUE if moved.
+/datum/core_hooks/proc/env_atom_breach_pull(atom/movable/AM, turf/toward, delta_kpa)
+	return FALSE
+
+/// Radiation profile datum (or profile id) for z-level z, or null to fall back to the ambient profile.
+/datum/core_hooks/proc/env_rad_profile_at(z = 0)
+	return null
+
+/// Base gravity scalar (in G) from area/map configuration at (T, storey), or null to fall back to ambient profile.
+/datum/core_hooks/proc/env_gravity_base_at(turf/T, storey = 0)
+	return null
+
+/// TRUE when AM has surface traction at T (magboots, shoe grip, or adjacent handholds) and should not drift in zero-G.
+/datum/core_hooks/proc/env_movable_has_traction(atom/movable/AM, turf/T)
+	return FALSE

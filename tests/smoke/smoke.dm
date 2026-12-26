@@ -3613,6 +3613,376 @@ var/global/smoke_failed = FALSE
 	qdel(fv)
 	qdel(fv_box)
 
+	smoke_run_env_sim()
+
+/datum/core_hooks/smoke_env
+	var/enabled = TRUE
+	var/default_ambient_id = ENV_AMBIENT_EARTH
+	var/list/sealed_cells = null
+	var/list/exterior_cells = null
+	var/list/ambient_overrides = null
+	var/hull_rating = 1000
+	var/cell_rad_shield = 0
+	var/datum/env_rad_profile/rad_prof = null
+	var/gravity_base = null
+	var/traction_on = FALSE
+	var/breach_pulls = 0
+	var/atom/movable/last_pulled = null
+
+/datum/core_hooks/smoke_env/New()
+	..()
+	sealed_cells = list()
+	exterior_cells = list()
+	ambient_overrides = list()
+
+/datum/core_hooks/smoke_env/env_sim_enabled(z = 0)
+	return enabled
+
+/datum/core_hooks/smoke_env/env_ambient_id_at(turf/T, storey = 0)
+	if (!T)
+		return default_ambient_id
+	var/key = "[T.x],[T.y],[T.z]"
+	if (ambient_overrides && ambient_overrides[key])
+		return ambient_overrides[key]
+	return default_ambient_id
+
+/datum/core_hooks/smoke_env/env_cell_sealed(turf/T, storey = 0)
+	if (!T)
+		return TRUE
+	var/key = "[T.x],[T.y],[T.z]"
+	if (sealed_cells && sealed_cells[key])
+		return TRUE
+	return T.density ? TRUE : FALSE
+
+/datum/core_hooks/smoke_env/env_cell_is_exterior(turf/T, storey = 0)
+	if (!T)
+		return FALSE
+	var/key = "[T.x],[T.y],[T.z]"
+	return (exterior_cells && exterior_cells[key]) ? TRUE : FALSE
+
+/datum/core_hooks/smoke_env/env_cell_has_floor(turf/T, storey = 0)
+	return !env_cell_is_exterior(T, storey)
+
+/datum/core_hooks/smoke_env/env_cell_hull_rating_kpa(turf/T, storey = 0)
+	return hull_rating
+
+/datum/core_hooks/smoke_env/env_cell_rad_shield(turf/T, storey = 0)
+	if (!T || env_cell_is_exterior(T, storey))
+		return 0
+	return cell_rad_shield
+
+/datum/core_hooks/smoke_env/env_cell_rad_wall_atten(turf/T, storey = 0)
+	return env_cell_sealed(T, storey) ? 0.5 : 0
+
+/datum/core_hooks/smoke_env/env_atom_breach_pull(atom/movable/AM, turf/toward, delta_kpa)
+	breach_pulls++
+	last_pulled = AM
+	if (AM && toward)
+		AM.loc = toward
+		return TRUE
+	return FALSE
+
+/datum/core_hooks/smoke_env/env_rad_profile_at(z)
+	return rad_prof
+
+/datum/core_hooks/smoke_env/env_gravity_base_at(turf/T, storey = 0)
+	return gravity_base
+
+/datum/core_hooks/smoke_env/env_movable_has_traction(atom/movable/AM, turf/T)
+	return traction_on
+
+/proc/smoke_run_env_sim()
+	var/datum/core_hooks/prev_hooks = core_hooks_instance
+	var/datum/core_hooks/smoke_env/eh = new
+	core_hooks_instance = eh
+
+	// 1. Ambient profiles: all 10 profiles exist as lazy singletons with 0 per-turf allocations.
+	var/list/all_ids = list(
+		ENV_AMBIENT_EARTH, ENV_AMBIENT_ORBIT_VACUUM, ENV_AMBIENT_LUNAR_VACUUM,
+		ENV_AMBIENT_MARS_THIN, ENV_AMBIENT_TOXIC_PLANET, ENV_AMBIENT_CRYO_PLANET,
+		ENV_AMBIENT_OCEAN_SHELF, ENV_AMBIENT_OCEAN_OPEN, ENV_AMBIENT_OCEAN_DEEP, ENV_AMBIENT_OCEAN_ABYSS,
+	)
+	for (var/pid in all_ids)
+		var/datum/env_ambient_profile/P = env_ambient_profile(pid)
+		smoke_check(istype(P) && P.id == pid && env_ambient_profile(pid) == P, "ambient profile [pid] resolves to a singleton")
+	var/datum/env_ambient_profile/p_earth = env_ambient_profile(ENV_AMBIENT_EARTH)
+	var/datum/env_ambient_profile/p_orbit = env_ambient_profile(ENV_AMBIENT_ORBIT_VACUUM)
+	var/datum/env_ambient_profile/p_lunar = env_ambient_profile(ENV_AMBIENT_LUNAR_VACUUM)
+	var/datum/env_ambient_profile/p_mars = env_ambient_profile(ENV_AMBIENT_MARS_THIN)
+	var/datum/env_ambient_profile/p_shelf = env_ambient_profile(ENV_AMBIENT_OCEAN_SHELF)
+	var/datum/env_ambient_profile/p_deep = env_ambient_profile(ENV_AMBIENT_OCEAN_DEEP)
+	smoke_check(abs(p_earth.pressure_kpa - ENV_ONE_ATM_KPA) < 1 && p_earth.gravity_g == ENV_GRAVITY_EARTH && !p_earth.is_liquid, "Earth ambient profile has 1 atm and 1.0 G")
+	smoke_check(p_orbit.pressure_kpa == 0 && p_orbit.gravity_g == 0 && abs(p_lunar.gravity_g - ENV_GRAVITY_MOON) < 0.01 && abs(p_mars.gravity_g - ENV_GRAVITY_MARS) < 0.01 && p_mars.co2_frac > 0.9, "vacuum, lunar and Mars ambient profiles match physics targets")
+	smoke_check(p_shelf.is_liquid && p_shelf.hydrostatic_kpa >= 250 && p_deep.is_liquid && p_deep.hydrostatic_kpa >= 2500, "ocean ambient profiles are liquid with hydrostatic depth pressure")
+
+	// Build a 2x2 room at (2..3, 2..3, 2) with sealed perimeter walls; (1,1,2) is isolated exterior.
+	for (var/x in 1 to 4)
+		for (var/y in 1 to 4)
+			if (x == 1 || x == 4 || y == 1 || y == 4)
+				eh.sealed_cells["[x],[y],2"] = TRUE
+	eh.sealed_cells -= "1,1,2"
+	eh.exterior_cells["1,1,2"] = TRUE
+
+	var/turf/ext_t = locate(1, 1, 2)
+	var/turf/r_sw = locate(2, 2, 2)
+	var/turf/r_se = locate(3, 2, 2)
+	var/turf/r_nw = locate(2, 3, 2)
+	var/turf/r_ne = locate(3, 3, 2)
+	var/turf/hull_e = locate(4, 3, 2)
+
+	smoke_check(isnull(env_zone_at(ext_t, 0, TRUE)) && isnull(ext_t.env_zone) && env_profile_at(ext_t, 0) == p_earth, "exterior turf returns null zone with 0 allocations")
+
+	// 2. Sealed room zone build, molar/thermal conservation, split & merge, to_list/from_list, steady-state sleep.
+	var/datum/env_zone/Z = env_zone_at(r_sw, 0, TRUE)
+	smoke_check(istype(Z) && Z.tile_count == 4 && Z.sealed && abs(Z.pressure_kpa() - ENV_ONE_ATM_KPA) < 1, "sealed 2x2 room builds a 4-tile zone at 1 atm")
+	var/moles_start = Z.total_moles()
+	Z.add_gas(5, 10, 1, 0, ENV_T20C)
+	smoke_check(abs(Z.total_moles() - (moles_start + 16)) < 0.01, "add_gas conserves exact moles")
+	var/list/removed = Z.remove_gas(16)
+	smoke_check(islist(removed) && abs(Z.total_moles() - moles_start) < 0.05, "remove_gas returns removed moles and conserves mass")
+	Z.apply_thermal(-99999)
+	smoke_check(Z.temp_k >= ENV_TCMB, "apply_thermal clamps lower temperature at ENV_TCMB")
+	Z.apply_thermal(99999)
+	smoke_check(Z.temp_k <= ENV_MAX_TEMP_K, "apply_thermal clamps upper temperature at ENV_MAX_TEMP_K")
+	Z.temp_k = ENV_T20C
+
+	var/list/saved = Z.to_list()
+	var/saved_json = json_encode(saved)
+	smoke_check(istext(saved_json) && length(saved_json) > 10, "env_zone to_list produces pure-scalar JSON-safe data")
+	var/datum/env_zone/Z_copy = new
+	Z_copy.from_list(saved)
+	smoke_check(abs(Z_copy.mol_o2 - Z.mol_o2) < 0.01 && abs(Z_copy.mol_n2 - Z.mol_n2) < 0.01 && abs(Z_copy.temp_k - Z.temp_k) < 0.01 && Z_copy.tile_count == Z.tile_count, "env_zone from_list restores exact molar and thermal state")
+	qdel(Z_copy)
+
+	// Split 2x2 room into two 1-tile zones (2,2) and (3,3) by sealing (3,2) and (2,3).
+	var/datum/subsystem/env_atmos/SSa = env_atmos_ss()
+	eh.sealed_cells["3,2,2"] = TRUE
+	eh.sealed_cells["2,3,2"] = TRUE
+	env_atmos_barrier_changed(r_se, 0)
+	env_atmos_barrier_changed(r_nw, 0)
+	SSa.step_once(1)
+	var/datum/env_zone/Za = env_zone_at(r_sw, 0, TRUE)
+	var/datum/env_zone/Zb = env_zone_at(r_ne, 0, TRUE)
+	smoke_check(Za && Zb && Za != Zb && Za.tile_count == 1 && Zb.tile_count == 1, "sealing interior partition splits room into two distinct zones")
+
+	// Enrich Za, then open (2,3) to merge Za + Zb into one 3-tile zone conserving moles.
+	Za.add_gas(10, 0, 0, 0, ENV_T20C + 40)
+	var/moles_ab = Za.total_moles() + Zb.total_moles()
+	eh.sealed_cells -= "2,3,2"
+	env_atmos_barrier_changed(r_nw, 0)
+	SSa.step_once(1)
+	var/datum/env_zone/Zm = env_zone_at(r_sw, 0, TRUE)
+	smoke_check(Zm && Zm == env_zone_at(r_ne, 0, TRUE) && Zm.tile_count == 3 && Zm.total_moles() >= moles_ab - 0.1, "unsealing partition merges zones and conserves total moles")
+
+	// Steady-state sleep check: converged sealed room goes inactive (0 active ticks).
+	for (var/i in 1 to 10)
+		SSa.step_once(1)
+	var/atmos_idle_ticks = SSa.ticks_active
+	smoke_check(!Zm.active && !(Zm in SSa.active_zones) && SSa.step_once(1) == 0 && SSa.ticks_active == atmos_idle_ticks, "converged sealed zone sleeps at 0 active ticks")
+
+	// Re-open (3,2) back to full 4-tile room.
+	eh.sealed_cells -= "3,2,2"
+	env_atmos_barrier_changed(r_se, 0)
+	SSa.step_once(1)
+	Z = env_zone_at(r_sw, 0, TRUE)
+	smoke_check(Z && Z.tile_count == 4, "re-opening returns full 4-tile room")
+
+	// 3. Orbital vacuum breach depressurization + bounded breach pull + pipe net + 7-state airlock FSM.
+	eh.default_ambient_id = ENV_AMBIENT_ORBIT_VACUUM
+	var/p_before_breach = Z.pressure_kpa()
+	var/obj/smoke_item/loose_box = new(r_ne)
+	eh.sealed_cells -= "4,3,2"
+	eh.exterior_cells["4,3,2"] = TRUE
+	env_atmos_barrier_changed(hull_e, 0)
+	for (var/step_i in 1 to 20)
+		SSa.step_once(1)
+	Z = env_zone_at(r_sw, 0, TRUE)
+	smoke_check(Z && Z.pressure_kpa() < p_before_breach * 0.5, "orbital vacuum hull breach depressurizes room")
+	smoke_check(eh.breach_pulls > 0, "orbital hull breach triggers bounded breach pull hook")
+	qdel(loose_box)
+
+	// Re-seal hull breach and restore breathable air.
+	eh.exterior_cells -= "4,3,2"
+	eh.sealed_cells["4,3,2"] = TRUE
+	env_atmos_barrier_changed(hull_e, 0)
+	SSa.step_once(1)
+	Z = env_zone_at(r_sw, 0, TRUE)
+
+	// Pipe net equalization with strict molar conservation.
+	var/datum/env_pipe_net/pipe = new
+	pipe.volume_m3 = 5
+	pipe.add_gas(210, 790, 0, 0, ENV_T20C)
+	var/combined_moles = pipe.total_moles() + Z.total_moles()
+	var/z_p_before_pipe = Z.pressure_kpa()
+	pipe.equalize_with_zone(Z, 0.5, 1)
+	smoke_check(Z.pressure_kpa() > z_p_before_pipe && abs((pipe.total_moles() + Z.total_moles()) - combined_moles) < 0.05, "pipe net equalizes into zone with strict molar conservation")
+	qdel(pipe)
+
+	// Airlock 7-state FSM: vacuum mode and wet/dry mode.
+	var/datum/env_zone/lock_ch = new
+	lock_ch.tile_count = 1
+	lock_ch.add_gas(21.83, 82.10, 0, 0, ENV_T20C)
+	var/datum/env_airlock_fsm/vac_fsm = new
+	vac_fsm.mode = "vacuum"
+	vac_fsm.target_pressure_kpa = ENV_ONE_ATM_KPA
+	vac_fsm.chamber = lock_ch
+	vac_fsm.request_cycle(TRUE)
+	var/act_vac1 = vac_fsm.step_fsm(1, 0, FALSE)
+	smoke_check((act_vac1 & ENV_AIRLOCK_ACT_PUMP_OUT) && vac_fsm.state == ENV_AIRLOCK_CYCLING_OUT, "vacuum airlock FSM pumps chamber down when cycling to vacuum")
+	lock_ch.remove_gas(lock_ch.total_moles())
+	var/act_vac2 = vac_fsm.step_fsm(1, 0, FALSE)
+	smoke_check((act_vac2 & ENV_AIRLOCK_ACT_OPEN_OUT) && vac_fsm.state == ENV_AIRLOCK_OPEN_OUT, "vacuum airlock FSM opens outer door once depressurized")
+	vac_fsm.request_cycle(FALSE)
+	var/act_vac3 = vac_fsm.step_fsm(1, 0, FALSE)
+	smoke_check((act_vac3 & ENV_AIRLOCK_ACT_PUMP_IN) && vac_fsm.state == ENV_AIRLOCK_CYCLING_IN, "vacuum airlock FSM pressurizes chamber when cycling in")
+	lock_ch.add_gas(21.83, 82.10, 0, 0, ENV_T20C)
+	var/act_vac4 = vac_fsm.step_fsm(1, 0, FALSE)
+	smoke_check((act_vac4 & ENV_AIRLOCK_ACT_OPEN_IN) && vac_fsm.state == ENV_AIRLOCK_OPEN_IN, "vacuum airlock FSM opens inner door once pressurized")
+
+	var/datum/env_airlock_fsm/wet_fsm = new
+	wet_fsm.mode = "wet_dry"
+	wet_fsm.target_pressure_kpa = ENV_ONE_ATM_KPA
+	wet_fsm.chamber = lock_ch
+	wet_fsm.request_cycle(TRUE)
+	var/act_wet1 = wet_fsm.step_fsm(1, 300, TRUE)
+	smoke_check((act_wet1 & ENV_AIRLOCK_ACT_FLOOD) && wet_fsm.state == ENV_AIRLOCK_FLOODING, "wet/dry airlock FSM floods chamber when cycling out to ocean")
+	lock_ch.add_water(1, 285)
+	var/act_wet2 = wet_fsm.step_fsm(1, 300, TRUE)
+	smoke_check((act_wet2 & ENV_AIRLOCK_ACT_OPEN_OUT) && wet_fsm.state == ENV_AIRLOCK_OPEN_OUT, "wet/dry airlock FSM opens outer hatch once flooded")
+	wet_fsm.request_cycle(FALSE)
+	var/act_wet3 = wet_fsm.step_fsm(1, 300, TRUE)
+	smoke_check((act_wet3 & ENV_AIRLOCK_ACT_DRAIN) && wet_fsm.state == ENV_AIRLOCK_DRAINING, "wet/dry airlock FSM drains chamber when cycling back in")
+	lock_ch.remove_water(1)
+	var/act_wet4 = wet_fsm.step_fsm(1, 300, TRUE)
+	smoke_check((act_wet4 & ENV_AIRLOCK_ACT_OPEN_IN) && wet_fsm.state == ENV_AIRLOCK_OPEN_IN, "wet/dry airlock FSM opens inner hatch once drained")
+	qdel(vac_fsm)
+	qdel(wet_fsm)
+	qdel(lock_ch)
+
+	// 4. Underwater shelf/deep hydrostatic pressure + hull crush leak + air-pocket compression + draining.
+	eh.default_ambient_id = ENV_AMBIENT_OCEAN_SHELF
+	var/hyd_shelf = env_hydrostatic_kpa(ext_t, 0)
+	eh.default_ambient_id = ENV_AMBIENT_OCEAN_DEEP
+	var/hyd_deep = env_hydrostatic_kpa(ext_t, 0)
+	smoke_check(hyd_shelf >= 250 && hyd_deep >= 2500 && hyd_deep > hyd_shelf, "env_hydrostatic_kpa returns shelf and deep hydrostatic pressures")
+
+	// Direct air-pocket compression & draining check on sealed zone.
+	Z.remove_water(Z.water_tiles)
+	Z.remove_gas(Z.total_moles())
+	Z.add_gas(85, 320, 0, 0, ENV_T20C)
+	var/p_dry = Z.pressure_kpa()
+	var/v_dry = Z.air_volume_m3()
+	Z.add_water(2, 280)
+	smoke_check(Z.air_volume_m3() < v_dry * 0.6 && Z.pressure_kpa() > p_dry * 1.8, "water ingress shrinks air volume and compresses trapped air pocket")
+	Z.remove_water(2)
+	smoke_check(Z.water_tiles <= ENV_EPSILON_WATER && abs(Z.pressure_kpa() - p_dry) < 1, "draining water restores dry volume and pressure")
+
+	// Hull crush breach leak: sealed zone under deep ocean (3000 kPa > hull_rating 1000 kPa) springs a structural leak automatically!
+	eh.hull_rating = 1000
+	Z.hull_rating_kpa = 1000
+	Z.ambient_profile_id = ENV_AMBIENT_OCEAN_DEEP
+	Z.wake()
+	for (var/uw_i in 1 to 10)
+		SSa.step_once(1)
+	smoke_check(istype(Z.hull_leak_portal) && Z.water_tiles > 0 && Z.pressure_kpa() > p_dry, "deep ocean hydrostatic pressure crushes over-depth hull, creating leak and compressing trapped air pocket")
+	eh.default_ambient_id = ENV_AMBIENT_EARTH
+	Z.ambient_profile_id = ENV_AMBIENT_EARTH
+	Z.wake()
+	SSa.step_once(1)
+	Z.remove_water(Z.water_tiles)
+
+	// 5. Solar wind baseline + CME flare escalation + cached roof/water shielding + local inverse-square source + dosimeter smoothing.
+	eh.default_ambient_id = ENV_AMBIENT_ORBIT_VACUUM
+	var/datum/env_rad_profile/rprof = new
+	rprof.base_solar_flux = 10
+	rprof.cme_multiplier = 8
+	rprof.mag_shield = 0
+	rprof.atmo_shield = 0
+	eh.rad_prof = rprof
+	var/datum/subsystem/env_radiation/SSr = env_radiation_ss()
+	SSr.force_solar_state(ENV_SOLAR_CALM, 100)
+	var/list/s_calm = env_rad_sample_at(ext_t, 0)
+	SSr.force_solar_state(ENV_SOLAR_CME_STORM, 100)
+	var/list/s_storm = env_rad_sample_at(ext_t, 0)
+	smoke_check(s_calm["solar_rate"] > 0 && s_storm["solar_state"] == ENV_SOLAR_CME_STORM && s_storm["solar_rate"] > s_calm["solar_rate"] * 2, "CME storm escalates solar wind radiation rate above calm baseline")
+
+	eh.cell_rad_shield = 0.8
+	env_rad_compute_zone_shield(Z)
+	var/list/s_roof = env_rad_sample_at(r_sw, 0)
+	smoke_check(Z.rad_shield_factor >= 0.75 && s_roof["solar_rate"] < s_storm["solar_rate"] * 0.35, "cached zone roof shielding attenuates solar radiation")
+
+	eh.default_ambient_id = ENV_AMBIENT_OCEAN_SHELF
+	var/list/s_water = env_rad_sample_at(ext_t, 0)
+	smoke_check(s_water["solar_rate"] < s_storm["solar_rate"] * 0.1, "water column exponentially attenuates solar radiation")
+
+	eh.default_ambient_id = ENV_AMBIENT_ORBIT_VACUUM
+	eh.cell_rad_shield = 0
+	SSr.force_solar_state(ENV_SOLAR_CALM, 0)
+	var/datum/env_rad_source/rsrc = new
+	rsrc.x = 2
+	rsrc.y = 2
+	rsrc.z = 2
+	rsrc.storey = 0
+	rsrc.intensity = 100
+	rsrc.radius = 6
+	rsrc.active = TRUE
+	env_rad_register_source(rsrc)
+	var/r_at0 = env_rad_sample_at(r_sw, 0)["local_rate"]
+	var/r_at1 = env_rad_sample_at(r_se, 0)["local_rate"]
+	eh.sealed_cells -= "4,2,2"
+	var/r_at2_open = env_rad_sample_at(locate(4, 2, 2), 0)["local_rate"]
+	eh.sealed_cells["3,2,2"] = TRUE
+	var/r_at2_walled = env_rad_sample_at(locate(4, 2, 2), 0)["local_rate"]
+	smoke_check(r_at0 > r_at1 && r_at1 > r_at2_open && r_at2_open > 0 && r_at2_walled < r_at2_open, "localized rad source follows inverse-square falloff and wall attenuation")
+	eh.sealed_cells -= "3,2,2"
+	eh.sealed_cells["4,2,2"] = TRUE
+	env_rad_unregister_source(rsrc)
+	smoke_check(env_rad_sample_at(r_sw, 0)["local_rate"] == 0, "unregistered rad source contributes 0 local radiation")
+	qdel(rsrc)
+
+	var/g_sm1 = env_rad_geiger_smooth(0, 100, 1)
+	var/g_sm2 = env_rad_geiger_smooth(g_sm1, 100, 1)
+	smoke_check(g_sm1 > 0 && g_sm1 < 100 && g_sm2 > g_sm1 && g_sm2 < 100, "env_rad_geiger_smooth smoothly tracks radiation target")
+
+	// 6. Gravity resolver (0.0, 0.16, 0.38, 1.0, zone/z overrides) + demand-driven zero-G drift + traction auto-stop + idle-at-0.
+	eh.gravity_base = null
+	env_gravity_set_z(2, null)
+	env_gravity_set_zone(Z, null)
+	eh.default_ambient_id = ENV_AMBIENT_ORBIT_VACUUM
+	smoke_check(env_gravity_at(null, ext_t, 0) == 0, "orbit vacuum resolves to 0.0 G")
+	eh.default_ambient_id = ENV_AMBIENT_LUNAR_VACUUM
+	smoke_check(abs(env_gravity_at(null, ext_t, 0) - ENV_GRAVITY_MOON) < 0.01, "lunar vacuum resolves to 0.16 G")
+	eh.default_ambient_id = ENV_AMBIENT_MARS_THIN
+	smoke_check(abs(env_gravity_at(null, ext_t, 0) - ENV_GRAVITY_MARS) < 0.01, "Mars thin resolves to 0.38 G")
+	eh.default_ambient_id = ENV_AMBIENT_EARTH
+	smoke_check(abs(env_gravity_at(null, ext_t, 0) - ENV_GRAVITY_EARTH) < 0.01, "Earth resolves to 1.0 G")
+
+	env_gravity_set_z(2, 0.5)
+	smoke_check(abs(env_gravity_at(null, r_sw, 0) - 0.5) < 0.01, "z-level gravity override takes precedence over ambient")
+	env_gravity_set_zone(Z, 1.5)
+	smoke_check(abs(env_gravity_at(null, r_sw, 0) - 1.5) < 0.01, "zone gravity override takes precedence over z-level override")
+	env_gravity_set_zone(Z, null)
+	env_gravity_set_z(2, null)
+
+	eh.default_ambient_id = ENV_AMBIENT_ORBIT_VACUUM
+	eh.traction_on = FALSE
+	var/datum/subsystem/env_gravity/SSg = env_gravity_ss()
+	var/obj/smoke_item/drifter = new(r_sw)
+	env_gravity_start_drift(drifter, EAST)
+	SSg.step_once()
+	smoke_check(drifter.x == 3 && drifter.y == 2, "zero-G drift moves unanchored movable step by step")
+	eh.traction_on = TRUE
+	SSg.step_once()
+	var/g_ticks_idle = SSg.ticks_active
+	smoke_check(!length(SSg.drifters) && SSg.step_once() == 0 && SSg.ticks_active == g_ticks_idle, "traction auto-stops zero-G drift and idles queue at 0")
+	qdel(drifter)
+
+	// Restore previous hooks cleanly.
+	eh.rad_prof = null
+	qdel(rprof)
+	core_hooks_instance = prev_hooks
+	qdel(eh)
+
 /datum/smoke_http_client_transport
 	var/calls = 0
 	var/last_method = null

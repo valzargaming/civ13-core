@@ -118,7 +118,7 @@ def main():
             '#define CORE_OPTIN_STOREY_INDEX 1\n' + core_dme + '\n#include "smoke_storey_probe.dm"\n',
             encoding='utf-8',
         )
-        for name in ('core_timers.dme', 'core_base.dme'):
+        for name in ('core_timers.dme', 'core_base.dme', 'core_env_sim.dme'):
             shutil.copy2(root / name, work)
         shutil.copytree(root / 'core', work / 'core')
         shutil.copytree(root / 'tests', work / 'tests')

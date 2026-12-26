@@ -1,0 +1,21 @@
+// Environmental simulation core: unified zone-graph atmospherics, underwater hydrostatics,
+// solar wind and radiation, and gravity. Include after core_timers.dme (or use core.dme).
+// BEGIN_INCLUDE
+#include "core\__defines\env_atmos.dm"
+#include "core\__defines\env_gravity.dm"
+#include "core\__defines\env_radiation.dm"
+#include "core\modules\env_sim\ambient_profiles.dm"
+#include "core\modules\env_sim\env_airlock_fsm.dm"
+#include "core\modules\env_sim\env_gravity.dm"
+#include "core\modules\env_sim\env_pipe_net.dm"
+#include "core\modules\env_sim\env_portal.dm"
+#include "core\modules\env_sim\env_rad_profiles.dm"
+#include "core\modules\env_sim\env_rad_shielding.dm"
+#include "core\modules\env_sim\env_rad_source.dm"
+#include "core\modules\env_sim\env_topology.dm"
+#include "core\modules\env_sim\env_underwater.dm"
+#include "core\modules\env_sim\env_zone.dm"
+#include "core\modules\env_sim\ss_env_atmos.dm"
+#include "core\modules\env_sim\ss_env_gravity.dm"
+#include "core\modules\env_sim\ss_env_radiation.dm"
+// END_INCLUDE
