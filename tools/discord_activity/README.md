@@ -1,0 +1,150 @@
+# Discord Activity Proxy & Web Client
+
+A game-neutral [Discord Activity](https://docs.discord.com/developers/activities/overview)
+proxy and browser/WebGL2 client for BYOND games using `core/modules/discord/discord_activity.dm`.
+**My character** shows a player the 15x15 tiles around their character, live, and **Play**
+lets them play it from Discord or a normal browser. Beside the chat line they pick Say, Emote
+or Command (`commands.js`). Optional game plugins (such as `planners` or `hotel`) can be
+wired by a consuming game repository without modifying `core`.
+
+```
+Discord client -> Discord's proxy -> HTTPS tunnel -> server.mjs (127.0.0.1) -> each world's world/Topic
+```
+
+- **Who is asking** comes from Discord. Inside Discord, with proxy authentication on, its
+  proxy signs every request with the application's key. Opened in a browser, the page asks
+  the visitor to sign in with Discord using OAuth2 with PKCE (no client secret) and keeps a
+  signed session cookie; the Discord access token is used once to identify them and is not
+  stored. A request with neither gets only the page, or a JSON `signed_out` refusal.
+- **Who may see what** is decided by the game on every frame: a player sees the characters
+  of the BYOND keys verified to their Discord account, nobody else's.
+- **Someone without a BYOND key** can make one character when the game allows it, once
+  the bot vouches for their Discord account. The page keeps a random device ID in a cookie,
+  which bans follow.
+- **Its token** (`<group root>/discordplay-token.txt`, or `token_file` per game) can only
+  watch, play, and run optional planner actions for the player who asks. It stays on the host
+  and is never sent to the page or logged. A world that refuses it is left alone for ten
+  minutes, because five refusals lock the host's other tools out too.
+- **Discord's page rules** (Content-Security-Policy) run script files and code made while
+  running, but no inline scripts. `page-shim.js` runs game-window scripts as files and wires
+  up `on...` attributes, and `dialog-bridge.js` routes `alert`/`confirm`/`prompt` to modal
+  `<dialog>` elements.
+- **The view** is drawn with WebGL 2 (`scene.js` works out what lies where, `paint.js`
+  draws it), as smoothly as the device can: walks slide between the game's updates. A
+  device without WebGL 2 uses `byond-devtools`' renderer in a worker (`draw.js`). Each
+  picture is sent once, and whole icon files are never sent.
+- **Frames**: the page keeps four requests open, each answered with one frame, so frames keep
+  coming however long an answer travels. The service asks a world 20 times a second for each
+  viewer; more viewers share what the world says it can take (`rate`).
+- **Playing** works for a player's own saved characters while nobody plays them in the game.
+  `play.js` sends clicks, steps, hotkeys, the right-click menu (press and hold on a phone),
+  chat and answers, and shows chat, inspector panels, questions and windows. `keys.js` lists
+  the keys and buttons and `choices.js` lays menus out in columns with number keys. Windows
+  are the game's own pages in a sandboxed frame (`game-page.js`).
+- **Moving limbs** (`limbs.js`) and **Tilted view** (`tilt.js`) render animated limbs and
+  angled walls/objects when the world supplies `limbs`/`walls` frame metadata.
+- **Sound** (`sound.js`) fetches audio files from `/sound/` and plays them by distance and
+  panning.
+
+## Run it
+
+Needs Node 22 or newer and a checkout of `byond-devtools` on the machine that hosts the
+worlds.
+
+```
+node tools/discord_activity/server.mjs --config D:/private/discord-activity.json
+```
+
+```json
+{
+  "port": 47302,
+  "application_id": "<Discord application ID>",
+  "public_key": "<its public key, from General Information>",
+  "public_url": "https://discord-app.example.com",
+  "group_root": "D:/Worlds/group",
+  "devtools": "D:/GitHub/byond-devtools",
+  "servers": ["<Discord server ID>"]
+}
+```
+
+- `servers` lists the Discord servers whose members may use it. `players` (user IDs) lets
+  single people in anywhere, and `"everyone": true` lets in anyone who can open it. With none
+  of them it answers nobody.
+- `public_url` is the address browsers use to reach it. Discord sign-in returns to
+  `<public_url>/auth/callback`. If omitted, the service derives it from forwarded host/proto
+  headers.
+- When `games` is omitted, `group_root` is served as the single default game (`default_game_id`,
+  default `civ13`). To host one or more custom games, pass a `games` map:
+
+```json
+{
+  "port": 47302,
+  "application_id": "<Discord application ID>",
+  "public_key": "<its public key, from General Information>",
+  "devtools": "D:/GitHub/byond-devtools",
+  "servers": ["<Discord server ID>"],
+  "profile_origin": null,
+  "games": {
+    "kepler-station": {
+      "name": "Kepler Station",
+      "group_root": "D:/KeplerStation",
+      "token_file": "D:/KeplerStation/discordplay-token.txt",
+      "tgui_dir": "tgui/public",
+      "tgui_regex": "^(tgui(?:-common|-panel)?\\.bundle)\\.(js|css)$",
+      "slots": [],
+      "planners": false,
+      "single_world": { "id": "station", "port": 2506 }
+    }
+  }
+}
+```
+
+  `single_world` is used only when `launcher-host-status.json` is absent. Window assets are
+  served from `/window/<game>/<land>/<name>` (and `/window/<land>/<name>` for the first
+  configured game) and restricted to `tgui_dir` and `tgui_regex` with symlink-escape checks.
+
+## Parameterization & Optional Plugins
+
+Game-specific defaults can be overridden via config keys, CLI flags, `createApp(config, options)`,
+or environment variables:
+
+| Setting | Config key | CLI flag | Env var | Default |
+| :--- | :--- | :--- | :--- | :--- |
+| Default game ID | `default_game_id` | `--game-id` | `DISCORD_ACTIVITY_GAME_ID` | `civ13` |
+| Default game name | `default_game_name` | `--game-name` | `DISCORD_ACTIVITY_GAME_NAME` | `Civ13` |
+| Page title | `app_name` | `--app-name` | - | First game name |
+| Default TGUI dir | `default_tgui_dir` | `--tgui-dir` | `DISCORD_ACTIVITY_TGUI_DIR` | `UI/tgui` |
+| Default TGUI regex | `default_tgui_regex` | `--tgui-regex` | `DISCORD_ACTIVITY_TGUI_REGEX` | `^(civ13-tgui(?:-bootstrap)?)(?:\\.[0-9a-f]{1,32})?\\.(js|css)$` |
+| Profile proxy origin | `profile_origin` | `--profile-origin` / `--no-profile` | `DISCORD_ACTIVITY_PROFILE_ORIGIN` | `https://civ13.com` |
+| Session cookie | `session_cookie` | `--session-cookie` | `DISCORD_ACTIVITY_SESSION_COOKIE` | `civ13_session` |
+| OAuth state cookie | `state_cookie` | `--state-cookie` | `DISCORD_ACTIVITY_STATE_COOKIE` | `civ13_oauth_state` |
+| Device cookie | `device_cookie` | `--device-cookie` | `DISCORD_ACTIVITY_DEVICE_COOKIE` | `civ13_device` |
+| Plugin base dir | `plugin_dir` | `--plugin-dir` | `DISCORD_ACTIVITY_PLUGIN_DIR` | Module dir |
+| Planners module | `planners_module` | `--planners-module` / `--no-planners` | `DISCORD_ACTIVITY_PLANNERS_MODULE` | `<plugin_dir>/planners.mjs` |
+| Hotel module | `hotel_module` | `--hotel-module` | `DISCORD_ACTIVITY_HOTEL_MODULE` | `<plugin_dir>/hotel.mjs` |
+| Hotel static dir | `hotel_dir` | `--hotel-dir` | `DISCORD_ACTIVITY_HOTEL_DIR` | `<plugin_dir>/hotel` |
+| Extra static dirs | `public_dirs` | `--public-dir` | `DISCORD_ACTIVITY_PUBLIC_DIRS` | `[]` |
+| Fallback repo root | `repo_root` | `--repo-root` | - | `../..` |
+
+`planners` and `hotel` are loaded dynamically at startup when configured; if the plugin modules
+or static folders are absent on disk, startup continues cleanly with those features disabled.
+`public/app.js` also loads `./planners.js` dynamically on demand and hides the Planners tab
+when the plugin is absent or disabled for the active game.
+
+## Browser sign-in
+
+Outside Discord the page shows a **Sign in with Discord** prompt linking to `/auth/login`.
+That sends the browser to Discord's OAuth2 authorization page and returns to `/auth/callback`,
+where the one-time code is exchanged with S256 PKCE and no client secret.
+
+`GET /api/auth/me` reports whether the visitor is signed in. `POST /api/auth/logout` and
+`GET /auth/logout` clear the browser session.
+
+## Tests
+
+Run the standalone server, topic, sprite, and plugin tests (mocking `decodeDmi`, Topic TCP,
+and optional plugins with zero external checkouts or npm installs):
+
+```
+node --test tools/discord_activity/test_server.mjs
+```

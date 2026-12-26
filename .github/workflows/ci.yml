@@ -45,6 +45,8 @@ jobs:
           source "$BYOND_BIN/byondsetup"
           DreamMaker -max_errors 0 core.dme | tee compile.log
           grep -qE '0 errors, 0 warnings' compile.log
+          DreamMaker -DCORE_OPTIN_STOREY_INDEX -max_errors 0 core.dme | tee compile_storey.log
+          grep -qE '0 errors, 0 warnings' compile_storey.log
       - name: Boot smoke test
         run: |
           source "$BYOND_BIN/byondsetup"
@@ -58,6 +60,24 @@ jobs:
         run: |
           python3 tools/refs/test_check_refs.py
           python3 tools/refs/test_ci_review.py
+
+      - name: Storage, build, and local-CI tool tests
+        run: |
+          python3 -m unittest tools/storage/test_unloaded_store_gateway.py tools/build/test_rigmesh_build_sync.py tools/ci/test_local_ci_attest.py
+
+      - name: Savestream C and Python tests
+        run: |
+          gcc --version
+          python3 -m unittest discover -s tools/savestream/tests -v
+
+      - name: Setup Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Discord activity proxy tests
+        run: |
+          node --test tools/discord_activity/test_server.mjs
 
   windows:
     name: Compile and boot (Windows)
@@ -78,10 +98,12 @@ jobs:
         shell: pwsh
         run: |
           & "$env:BYOND_BIN\dm.exe" -max_errors 0 core.dme | Tee-Object compile.log
-          if (-not (Select-String -Path compile.log -Pattern '0 errors, 0 warnings' -Quiet)) { exit 1 }
+          if ($LASTEXITCODE -ne 0 -or -not (Select-String -Path compile.log -Pattern '0 errors, 0 warnings' -Quiet)) { exit 1 }
+          & "$env:BYOND_BIN\dm.exe" -DCORE_OPTIN_STOREY_INDEX -max_errors 0 core.dme | Tee-Object compile_storey.log
+          if ($LASTEXITCODE -ne 0 -or -not (Select-String -Path compile_storey.log -Pattern '0 errors, 0 warnings' -Quiet)) { exit 1 }
       - name: Boot smoke test
         shell: pwsh
-        run: python tools/ci/smoke.py --byond-bin "$env:BYOND_BIN"
+        run: py -3 tools/ci/smoke.py --byond-bin "$env:BYOND_BIN"
 
   reactphp_sidecars:
     name: ReactPHP Sidecars (PHPUnit)

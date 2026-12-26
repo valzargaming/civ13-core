@@ -2872,6 +2872,65 @@ var/global/smoke_failed = FALSE
 	qdel(act_prop)
 	qdel(act_mob)
 
+	// Wave 3: async_files (fail-closed when savestream library is absent, fallback file2text, watch).
+	smoke_check(!async_files_ready() && isnull(async_file_call("savestream_version", list())) && async_file_result("1") == "ERR:no answer", "async_files fails closed when savestream native library is absent")
+	smoke_check(isnull(async_file_copy("smoke_missing_src.txt", "smoke_missing_dst.txt")) && isnull(async_file_text("smoke_missing_src.txt")) && isnull(async_file_text(null)), "async_file_copy and async_file_text fail safely on missing library or paths")
+	text2file("async-smoke-line", "smoke_async.txt")
+	smoke_check(trim(async_file_text("smoke_async.txt")) == "async-smoke-line", "async_file_text falls back to file2text when async_files_ready() is FALSE")
+	var/datum/async_file_watch/afw = new("smoke_async.txt")
+	smoke_check(!afw.look() && !afw.looking() && !afw.changed(), "async_file_watch refuses look() and reports idle when savestream library is absent")
+	fdel("smoke_async.txt")
+
+	// Wave 3: save_stream (scratch dir hook, normalization, put_savefile_text, fail-closed without shim/helper).
+	smoke_check(persistence_normalize_scratch_dir("C:\\tmp\\smoke\\") == "C:/tmp/smoke/" && persistence_normalize_scratch_dir("/tmp/smoke///") == "/tmp/smoke/", "persistence_normalize_scratch_dir normalizes valid absolute paths")
+	smoke_check(isnull(persistence_normalize_scratch_dir("relative/path")) && isnull(persistence_normalize_scratch_dir("/tmp/../etc")) && isnull(persistence_normalize_scratch_dir("/tmp/bad\"path")) && isnull(persistence_normalize_scratch_dir("//unc/share")) && isnull(persistence_normalize_scratch_dir("")), "persistence_normalize_scratch_dir rejects relative, traversal, UNC, and invalid paths")
+	var/datum/core_hooks/ss_old_hooks = core_hooks_instance
+	var/datum/core_hooks/smoke_scratch/ss_hooks = new
+	ss_hooks.scratch_dir = "relative/rejected"
+	core_hooks_instance = ss_hooks
+	persistence_scratch_base = null
+	persistence_scratch_run = null
+	smoke_check(persistence_scratch_root() == "data/scratch-saves/", "persistence_scratch_root falls back to default when hook returns invalid path")
+	var/env_temp = world.GetConfig("env", "TEMP") || world.GetConfig("env", "TMP")
+	if (istext(env_temp) && length(env_temp))
+		var/custom_dir = "[persistence_normalize_scratch_dir(env_temp)]"
+		ss_hooks.scratch_dir = custom_dir
+		persistence_scratch_base = null
+		persistence_scratch_run = null
+		smoke_check(persistence_scratch_root() == custom_dir && findtext(persistence_scratch_dir(), custom_dir) == 1, "persistence_scratch_root honors valid writable persistence_scratch_dir() hook")
+	persistence_scratch_base = null
+	persistence_scratch_run = null
+	core_hooks_instance = ss_old_hooks
+
+	var/datum/save_stream/bad_ss = new("missing_savestream.dll", "missing_helper.exe")
+	smoke_check(!bad_ss.available() && findtext(bad_ss.last_error, "missing") && !bad_ss.probe() && !bad_ss.open_write("out.stream") && !bad_ss.open_read("out.stream") && isnull(bad_ss.stats()), "save_stream fails closed when shim or helper is missing")
+	smoke_check(bad_ss.failed("ERR:boom") && bad_ss.last_error == "boom" && bad_ss.failed(null) && bad_ss.last_error == "no reply", "save_stream failed() parses ERR: prefixes and null replies")
+	smoke_check(save_stream_child_name("foo = 1\n") == "foo" && isnull(save_stream_child_name("\"quoted\"")) && isnull(save_stream_child_name("a/b")), "save_stream_child_name extracts plain child names and rejects escaped/path names")
+	var/tok_list = bad_ss.encode(list("k" = 5))
+	var/list/dec_list = bad_ss.decode(tok_list, list(1))
+	smoke_check(bad_ss.encode(null) == "N" && islist(dec_list) && dec_list["k"] == 5 && bad_ss.decode_number("inf") == 1.#INF && bad_ss.decode_number("-inf") == -1.#INF && bad_ss.decode_number("42") == 42, "save_stream encode/decode round-trips lists and special numbers")
+	var/list/inline_app = bad_ss.decode_inline_appearance(". = mutable_appearance(alpha = 128, name = \"Ghost\")")
+	smoke_check(islist(inline_app) && inline_app.len == 1, "save_stream decode_inline_appearance rebuilds plain mutable_appearance text")
+
+	var/datum/save_stream/buf_ss = new("missing_savestream.dll", "missing_helper.exe")
+	buf_ss.id = "smoke-1"
+	buf_ss.mode = "write"
+	buf_ss.batch_limit = 99999999
+	var/savefile/sf_text = new
+	sf_text["/a/x"] << 42
+	sf_text["/a/label"] << "hi"
+	smoke_check(buf_ss.put_savefile_text(sf_text, "/a") && buf_ss.text_pieces == 1 && buf_ss.records == 1 && buf_ss.batch.len == 1 && copytext(buf_ss.batch[1], 1, 2) == "T" && sf_text.cd == "/", "save_stream put_savefile_text emits a single T token when subtree fits max_text")
+	buf_ss.batch.Cut()
+	buf_ss.batch_bytes = 0
+	buf_ss.text_pieces = 0
+	sf_text["/b/c1"] << "alpha"
+	sf_text["/b/c2"] << "beta"
+	sf_text["/b/c3"] << "gamma"
+	sf_text["/b/c4"] << "delta"
+	smoke_check(buf_ss.put_savefile_text(sf_text, "/b", 40) && buf_ss.text_pieces >= 2 && buf_ss.batch.len >= 2 && sf_text.cd == "/", "save_stream put_savefile_text splits oversized subtrees across multiple T tokens")
+	buf_ss.id = null
+	buf_ss.mode = null
+
 /datum/smoke_http_client_transport
 	var/calls = 0
 	var/last_method = null
@@ -3031,3 +3090,9 @@ var/global/smoke_failed = FALSE
 
 /datum/discord_activity/smoke/can_walk(datum/discord_watch/W, mob/M, d)
 	return TRUE
+
+/datum/core_hooks/smoke_scratch
+	var/scratch_dir = null
+
+/datum/core_hooks/smoke_scratch/persistence_scratch_dir()
+	return scratch_dir
