@@ -501,10 +501,14 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	if (heard.len > max_sounds)
 		heard.Cut(1, 2)
 
-/// Sets or clears (at volume <= 0 or null file) a looping sound channel.
-/datum/discord_watch/proc/hear_loop(channel, file, volume)
+/// Sets or clears (at volume <= 0 or null file) a looping or tracked sound channel.
+/// When repeat is FALSE, offset (seconds) sets playback start; music flags optional music-bus routing.
+/datum/discord_watch/proc/hear_loop(channel, file, volume, repeat = TRUE, offset = 0, music = FALSE)
 	if (file && volume > 0)
-		loops["[channel]"] = list("[file]", volume)
+		if (repeat && !offset && !music)
+			loops["[channel]"] = list("[file]", volume)
+		else
+			loops["[channel]"] = list("[file]", volume, repeat ? 1 : 0, max(0, round(offset, 0.1)), music ? 1 : 0)
 	else
 		loops -= "[channel]"
 

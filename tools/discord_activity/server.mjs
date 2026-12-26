@@ -984,6 +984,36 @@ export async function createApp(raw, options = {}) {
   }
 
   const SOUND_TYPES = { '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav' };
+  const SPRITE_DIRS = new Set([1, 2, 4, 8, 5, 6, 9, 10]);
+
+  /** One state/direction frame of an allowlisted icon file as PNG: /sprite/<game>/<land>?source=...&state=...&dir=... or /sprite/<land>?... */
+  async function spriteFile(pathname, searchParams) {
+    const three = /^\/sprite\/([a-z0-9_-]{1,24})\/([a-z0-9_-]{1,24})$/.exec(pathname);
+    const useThree = three && games.has(three[1]);
+    const two = useThree ? null : /^\/sprite\/([a-z0-9_-]{1,24})$/.exec(pathname);
+    const gameId = useThree ? three[1] : two ? defaultGameId : null;
+    const land = useThree ? three[2] : two ? two[1] : null;
+    const source = searchParams.get('source') ?? '';
+    const state = searchParams.get('state') ?? '';
+    const rawDir = Number(searchParams.get('dir') ?? 2);
+    const dir = SPRITE_DIRS.has(rawDir) ? rawDir : 2;
+    if (!gameId || !land || !/^icons\/[^\\\0]{1,160}\.(?:dmi|png)$/i.test(source) || state.length > 64) return null;
+    const gameEntry = games.get(gameId);
+    if (!gameEntry) return null;
+    const fallbackRoot = gameEntry.config.repo_root ?? (gameId === defaultGameId ? repoRoot : null);
+    const roots = [
+      path.join(gameEntry.config.group_root, land),
+      ...(gameEntry.config.single_world ? [gameEntry.config.group_root] : []),
+      ...(fallbackRoot ? [fallbackRoot] : []),
+    ];
+    for (const root of roots) {
+      const icon = await app.files.load(root, { source });
+      if (!icon) continue;
+      const body = pngOf(icon, state, dir);
+      if (body) return { body, type: 'image/png' };
+    }
+    return null;
+  }
 
   /** One of a game's sound files: /sound/<game>/<land>/<path> or legacy /sound/<land>/<path>. */
   async function soundFile(url) {
@@ -1192,6 +1222,9 @@ export async function createApp(raw, options = {}) {
     }
     if (req.method === 'GET' && url.pathname.startsWith('/sound/')) {
       return soundFile(url.pathname).then(file => file ? send(req, res, 200, file.body, file.type, 'public, max-age=86400') : send(req, res, 404, { error: 'not_found' }));
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/sprite/')) {
+      return spriteFile(url.pathname, url.searchParams).then(file => file ? send(req, res, 200, file.body, file.type, 'public, max-age=86400') : send(req, res, 404, { error: 'not_found' }));
     }
     if (!url.pathname.startsWith('/api/')) return send(req, res, 404, { error: 'not_found' });
     api(req, res, url).catch(error => {

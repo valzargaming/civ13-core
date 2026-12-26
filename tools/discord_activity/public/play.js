@@ -17,6 +17,7 @@ const el = (tag, props = {}, ...inside) => { const e = Object.assign(document.cr
 
 const sounds = new Sounds();
 let loops = {}, land = '', soundScope = ''; // what goes on and on where the character is
+let aimCross = null, aimUrl = '', aimPointer = null; // dynamic gun aiming cross, positioned client-side
 let link = null; // {scene, post(body), note(text)}, from app.js
 let playing = false, asleep = false, sending = false;
 let line = []; // what the player did that isn't sent yet
@@ -379,6 +380,44 @@ canvas.onpointerdown = event => {
   clearTimeout(holding);
   if (event.pointerType !== 'mouse') holding = setTimeout(() => { const from = down; down = null; if (from) openMenu(from); }, HOLD_MS);
 };
+function updateAimCross() {
+  const img = $('aim-cross');
+  if (!img) return;
+  const visible = playing && aimCross && aimPointer && precise.matches && $('menu').hidden && !document.querySelector('dialog[open]');
+  if (!visible) {
+    img.hidden = true;
+    return;
+  }
+  const stage = $('stage'), box = canvas.getBoundingClientRect(), stageBox = stage.getBoundingClientRect();
+  if (!box.width || !box.height) {
+    img.hidden = true;
+    return;
+  }
+  const scale = box.width / VIEW;
+  const size = 32 * scale;
+  const px = Math.max(box.left, Math.min(box.right, aimPointer.x)) - stageBox.left - size / 2;
+  const py = Math.max(box.top, Math.min(box.bottom, aimPointer.y)) - stageBox.top - size / 2;
+  img.style.width = `${size.toFixed(2)}px`;
+  img.style.height = `${size.toFixed(2)}px`;
+  img.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
+  img.hidden = false;
+}
+function setAimCross(spec) {
+  const img = $('aim-cross');
+  if (!spec || !spec.icon || !spec.state || !soundScope) {
+    aimCross = null;
+    aimUrl = '';
+    if (img) img.hidden = true;
+    return;
+  }
+  aimCross = spec;
+  const url = `/sprite/${soundScope}?source=${encodeURIComponent(spec.icon)}&state=${encodeURIComponent(spec.state)}&dir=2`;
+  if (img && aimUrl !== url) {
+    aimUrl = url;
+    img.src = url;
+  }
+  updateAimCross();
+}
 canvas.onpointermove = event => {
   if (event.pointerType === 'touch' && touches.has(event.pointerId)) {
     touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -391,11 +430,13 @@ canvas.onpointermove = event => {
   }
   if (down && Math.hypot(event.clientX - down.at[0], event.clientY - down.at[1]) > SLOP) clearTimeout(holding);
   if (event.pointerType === 'mouse' && playing) {
+    aimPointer = { x: event.clientX, y: event.clientY };
+    updateAimCross();
     const { hit } = aim(event);
     setHover(hoverLabelForHit(hit, hinted));
   }
 };
-canvas.onpointerleave = () => setHover('');
+canvas.onpointerleave = () => { aimPointer = null; updateAimCross(); setHover(''); };
 canvas.onpointercancel = event => { clearTimeout(holding); down = null; endTouch(event); };
 canvas.onpointerup = event => {
   clearTimeout(holding);
@@ -443,6 +484,7 @@ let menus = 0;
 function closeMenu(returnFocus = false) {
   menus++;
   $('menu').hidden = true;
+  updateAimCross();
   if (returnFocus) canvas.focus({ preventScroll: true });
 }
 function place(at) {
@@ -600,6 +642,7 @@ async function openMenu(aimed) {
   renderGroups('');
   $('menu').replaceChildren(...nodes);
   place(at);
+  updateAimCross();
   if (precise.matches) {
     const firstItem = menuFocusables().find(node => node.classList.contains('item'));
     firstItem?.focus();
@@ -869,7 +912,8 @@ async function openCommands() {
   if (precise.matches) list.querySelector('button')?.focus(); else find.blur(); // or the keyboard covers half of a phone
 }
 $('choose-close').onclick = () => $('choose').close();
-$('choose').onclose = () => canvas.focus({ preventScroll: true });
+$('choose').onclose = () => { updateAimCross(); canvas.focus({ preventScroll: true }); };
+addEventListener('resize', updateAimCross);
 
 function openKeys() {
   const groups = new Map(['Moving', 'This page', 'Hands', 'Bags', 'Talking', 'Fighting'].map(name => [name, []]));
@@ -902,6 +946,10 @@ function openKeys() {
 setInterval(() => { if (playing) sounds.loops(soundScope, loops); }, 500);
 $('volume').value = sounds.volume;
 $('volume').oninput = () => { sounds.volume = Number($('volume').value); };
+if ($('music-volume')) {
+  $('music-volume').value = sounds.musicVolume;
+  $('music-volume').oninput = () => { sounds.musicVolume = Number($('music-volume').value); };
+}
 $('wake').onclick = () => send({ do: 'press', key: 'wake' });
 
 // --- Chat --------------------------------------------------------------------------------
@@ -1162,6 +1210,7 @@ export function hear(frame) {
   asleep = Boolean(frame.asleep);
   land = frame.land;
   soundScope = frame.game ? `${frame.game}/${frame.land}` : frame.land;
+  if ('aim_cross' in frame) setAimCross(frame.aim_cross);
   buttons();
   if (frame.screen) read(link.scene);
   const news = frame.play;
@@ -1210,6 +1259,8 @@ export function quiet() {
   renderVerbsPanel();
   resetZoom();
   loops = {};
+  setAimCross(null);
+  aimPointer = null;
   sounds.quiet();
   held.clear();
   clearInterval(steps);

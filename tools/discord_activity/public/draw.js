@@ -17,7 +17,16 @@ onmessage = ({ data: { news, dump } }) => {
     appearances.push(...more);
   }
   const shown = appearances.slice();
+  const drawIcons = icons.slice();
+  let screen = dump.screen;
+  if (dump.fov?.pixels) {
+    const fovSprite = { width: dump.fov.width, height: dump.fov.height, dirs: { 2: [0] }, pixels: [dump.fov.pixels] };
+    const fovStates = new Map([['fov', fovSprite]]);
+    drawIcons.push({ width: fovSprite.width, height: fovSprite.height, states: fovStates, findState: name => fovStates.get(name) ?? null, frame: state => state.pixels[0] });
+    shown.push({ icon: drawIcons.length, icon_state: 'fov', dir: 2, layer: dump.fov.layer ?? 18, plane: dump.fov.plane ?? 15, pixel_x: 0, pixel_y: 0, pixel_w: 0, pixel_z: 0, color: null, alpha: 255, blend_mode: 1, appearance_flags: 0, invisibility: 0, filters: 0, maptext: 0, mouse_opacity: 0, overlays: [], underlays: [] });
+    screen = [[shown.length, '1,1'], ...screen];
+  }
   for (const id of dump.still) shown[id - 1] = { ...shown[id - 1], alpha: 255 };
-  const { width, height, rgba } = renderIngame({ ...dump, appearances: shown, icons: [] }, icons);
+  const { width, height, rgba } = renderIngame({ ...dump, screen, appearances: shown, icons: [] }, drawIcons);
   postMessage({ width, height, rgba, region: dump.region, center: dump.center }, [rgba.buffer]);
 };

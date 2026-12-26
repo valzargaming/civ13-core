@@ -724,3 +724,65 @@ test('exposes /api/modes with summaries, modes_file precedence, join job validat
     await rm(rootMissing, { recursive: true, force: true });
   }
 });
+
+test('serves safe /sprite/ PNGs with direction fallback, music volume UI, and fov/aim_cross client hooks', async () => {
+  const dirCalls = [];
+  const dirAwareDecode = () => ({
+    width: 2,
+    height: 2,
+    sheet: { width: 2, height: 2 },
+    findState: name => (name === 'combat' || name === 'cross3' ? { name, frames: 1, dirs: 4 } : null),
+    frameIndex: (_state, dir) => ([1, 2, 4, 8].includes(dir) ? 0 : -1),
+    frame: (_state, dir) => {
+      dirCalls.push(dir);
+      return new Uint8Array([
+        dir * 20, 0, 0, 255, 0, 255, 0, 255,
+        0, 0, 255, 255, 255, 255, 255, 255,
+      ]);
+    },
+  });
+  const app = await createApp(
+    { port: 0, application_id: APP, public_key: PUBLIC, group_root: tempRoot, servers: [SERVER] },
+    { decodeDmi: dirAwareDecode, ingameRender: 'export {};', profileOrigin: null },
+  );
+  const base = await listenApp(app);
+  try {
+    const ok = await fetch(`${base}/sprite/civ13/gaia?source=${encodeURIComponent('icons/a.dmi')}&state=combat&dir=4`);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('content-type'), 'image/png');
+    assert.equal(Buffer.from(await ok.arrayBuffer()).subarray(1, 4).toString(), 'PNG');
+    assert.equal(dirCalls.at(-1), 4);
+
+    // Invalid dir falls back to south (2)
+    const fallback = await fetch(`${base}/sprite/gaia?source=${encodeURIComponent('icons/a.dmi')}&state=combat&dir=99`);
+    assert.equal(fallback.status, 200);
+    assert.equal(dirCalls.at(-1), 2);
+
+    // Traversal, symlink, non-icons prefix, and non-image extensions are rejected
+    for (const bad of [
+      '/sprite/gaia?source=../secret.dmi&state=combat',
+      '/sprite/gaia?source=icons/../../secret.dmi&state=combat',
+      '/sprite/gaia?source=icons/link.dmi&state=combat',
+      '/sprite/gaia?source=sound/a.ogg&state=combat',
+      '/sprite/gaia?source=icons/a.txt&state=combat',
+    ]) {
+      assert.equal((await fetch(`${base}${bad}`)).status, 404, bad);
+    }
+
+    const html = await (await fetch(`${base}/`)).text();
+    assert.match(html, /id="music-volume"/);
+    assert.match(html, /id="aim-cross"/);
+  } finally {
+    await closeApp(app);
+  }
+
+  const coreDm = await readFile(new URL('../../core/modules/discord/discord_activity.dm', import.meta.url), 'utf8');
+  assert.match(coreDm, /proc\/hear_loop\(channel, file, volume, repeat = TRUE, offset = 0, music = FALSE\)/);
+  const soundJs = await readFile(new URL('./public/sound.js', import.meta.url), 'utf8');
+  assert.match(soundJs, /MUSIC_VOLUME/);
+  assert.match(soundJs, /#musicOut/);
+  assert.match(soundJs, /loop\.finished/);
+  const playJs = await readFile(new URL('./public/play.js', import.meta.url), 'utf8');
+  assert.match(playJs, /aim_cross/);
+  assert.match(playJs, /music-volume/);
+});
