@@ -63,6 +63,17 @@
 #define FREE_PIC_MODEL 6
 #define FREE_PIC_AT 7
 
+// Climb record kinds and indices (climb.dm).
+#define CLIMB_STEPS "steps"
+#define CLIMB_SLOPE "slope"
+#define CLIMB_LADDER "ladder"
+#define CLIMB_FLOOR "floor"
+#define CLIMB_KIND 1
+#define CLIMB_FROM 2
+#define CLIMB_TO 3
+#define CLIMB_WAY 4
+#define CLIMB_LAST 5
+
 // ---------------------------------------------------------------------------
 // Viewport map rotation defaults (map_turn.dm)
 

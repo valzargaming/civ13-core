@@ -697,8 +697,17 @@ var/global/list/free_view_avg_colours = null
 	var/datum/map_turn/T = fv_get_turner()
 	return T ? T.get_view_string() : (owner ? owner.view : 15)
 
+/datum/free_view/proc/fv_pivot_at(k)
+	return list(0, 0)
+
 /datum/free_view/proc/fv_ground_matrix(off, step_k)
-	return free_view_ground_matrix(off, squash_at(step_k))
+	var/list/at = fv_pivot_at(step_k)
+	var/matrix/G = map_turn_matrix(-off, at[1], at[2])
+	if (owner && owner.view_squash != 1)
+		G.Scale(1, squash_at(step_k))
+		if (view_storey || view_ground)
+			G.Translate(0, -(view_storey * TILT_STOREY + view_ground) * tip_of(step_k))
+	return G
 
 /datum/free_view/proc/fv_on_destroy(client/C)
 	return
@@ -896,6 +905,36 @@ var/global/list/free_view_avg_colours = null
 
 /datum/free_view/proc/fv_swings_done()
 	return
+
+/datum/free_view/proc/fv_swing_solids(list/things, list/dirs, angle, time, steps)
+	return
+
+/datum/free_view/proc/fv_swing_raised(list/was_at, angle, time, steps, px, py)
+	return
+
+/datum/free_view/proc/fv_raised_place(side, joined = FALSE)
+	switch (side)
+		if ("front")
+			return list(0, -16, 1, 0)
+		if ("left")
+			return list(-16, 0, 0, -1)
+		if ("right")
+			return list(16, 0, 0, 1)
+		if ("back")
+			return list(0, 16, -1, 0)
+		if ("laid")
+			var/matrix/M = matrix()
+			M.Turn(-quarter)
+			return list(0, 0, M.a, M.b, M.d, M.e)
+	return list(0, 0, 1, 0, 0, 1)
+
+/datum/free_view/proc/fv_turn_swing_done(elapsed, duration, steps)
+	return duration > 0 ? clamp(elapsed / duration, 0, 1) * steps : steps
+
+/datum/free_view/proc/fv_turn_swing_offset(dx, dy, degrees)
+	var/c = cos(degrees)
+	var/s = sin(degrees)
+	return list(dx * c + dy * s, dy * c - dx * s)
 
 /datum/free_view/proc/fv_rides(matrix/T)
 	return FALSE
