@@ -128,6 +128,40 @@ export class Game {
       .map(([id, r]) => ({ id, port: r.port }));
   }
 
+  /** Read-only status summary for the modes hub: status, world counts, and reported player total. */
+  async summary(now = Date.now() / 1000) {
+    let status;
+    try { status = JSON.parse(await readFile(path.join(this.root, 'launcher-host-status.json'), 'utf8')); } catch (error) {
+      if (error?.code === 'ENOENT' && this.singleWorld && /^[a-z0-9_-]{1,24}$/.test(this.singleWorld.id) &&
+        Number.isInteger(this.singleWorld.port) && this.singleWorld.port > 0 && this.singleWorld.port < 65536) {
+        return { status: 'awake', worlds: 1, awake_worlds: 1, players: null };
+      }
+      return { status: 'unknown', worlds: 0, awake_worlds: 0, players: null };
+    }
+    const age = now - status?.sampled_at;
+    if (status?.schema !== 1 || !(age <= STATUS_MAX_AGE_S && age >= -60)) {
+      return { status: 'unknown', worlds: 0, awake_worlds: 0, players: null };
+    }
+    let worlds = 0, awake = 0, asleep = 0, playerSum = 0, sawPlayers = false;
+    for (const [id, r] of Object.entries(status.status?.regions ?? {})) {
+      if (!/^[a-z0-9_-]{1,24}$/.test(id) || !r || r.keep_down) continue;
+      worlds++;
+      if (r.state === 'awake') awake++;
+      else if (r.state === 'asleep') asleep++;
+      const count = r.region_view?.players;
+      if (Number.isInteger(count) && count >= 0) {
+        playerSum += count;
+        sawPlayers = true;
+      }
+    }
+    return {
+      status: awake > 0 ? 'awake' : asleep > 0 ? 'asleep' : 'offline',
+      worlds,
+      awake_worlds: awake,
+      players: sawPlayers ? playerSum : null,
+    };
+  }
+
   async #readToken() {
     if (this.#token) return this.#token;
     let text = '';

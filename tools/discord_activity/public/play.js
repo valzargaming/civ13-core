@@ -1233,9 +1233,9 @@ export async function start() {
   return '';
 }
 /** Starts the character that was set up. Answers why it can't, or ''. */
-export async function join() {
+export async function join(job = null) {
   while (playing && (line.length || sending)) { flush(); await new Promise(done => setTimeout(done, 20)); } // the last edits first
-  const answer = await link.post({ op: 'join' });
+  const answer = await link.post({ op: 'join', ...(job ? { job } : {}) });
   if (answer.error) return answer.message;
   canvas.focus({ preventScroll: true });
   return '';

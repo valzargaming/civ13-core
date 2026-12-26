@@ -265,13 +265,21 @@ export class Planners {
     try {
       assert.equal(app.hotel, true);
       const home = await (await fetch(`${base}/`)).text();
-      assert.match(home, /<a href="hotel\/">Hotel<\/a>/);
+      assert.doesNotMatch(home, /<a href="hotel\/">Hotel<\/a>/);
       assert.equal((await fetch(`${base}/hotel/`)).status, 200);
       assert.equal((await fetch(`${base}/hotel/app.js`)).status, 200);
       assert.equal((await fetch(`${base}/planners.js`)).status, 200);
 
       const gamesRes = await (await fetch(`${base}/api/games`, { headers: signedHeaders() })).json();
       assert.equal(gamesRes.games[0].planners, true);
+
+      const modesRes = await (await fetch(`${base}/api/modes`, { headers: signedHeaders() })).json();
+      const hotelMode = modesRes.modes.find(m => m.id === 'hotel');
+      assert.ok(hotelMode);
+      assert.equal(hotelMode.kind, 'page');
+      assert.equal(hotelMode.href, '/hotel/');
+      assert.equal(hotelMode.name, 'Social Lounge');
+      assert.equal(hotelMode.category, 'Social');
 
       const planRes = await fetch(`${base}/api/plan`, {
         method: 'POST',
@@ -575,5 +583,144 @@ test('supports hotel_root config, validation, and --hotel-root CLI override', as
   } finally {
     await rm(pluginDir, { recursive: true, force: true });
     await rm(separateRoot, { recursive: true, force: true });
+  }
+});
+
+test('exposes /api/modes with summaries, modes_file precedence, join job validation, and hub UI', async () => {
+  assert.deepEqual(parseCliArgs(['--config', 'c.json', '--modes-file', 'modes.json']).overrides, {
+    modes_file: 'modes.json',
+  });
+  assert.deepEqual(playRequest({ op: 'join' }), { op: 'join' });
+  assert.deepEqual(playRequest({ op: 'join', job: 'Engineer' }), { op: 'join', job: 'Engineer' });
+  assert.deepEqual(playRequest({ op: 'join', job: '  Scout  ' }), { op: 'join', job: 'Scout' });
+  for (const bad of ['', '   ', 'x'.repeat(65), 123, null]) {
+    assert.equal(playRequest({ op: 'join', job: bad }), null);
+  }
+
+  const rootA = await mkdtemp(path.join(os.tmpdir(), 'civ13-core-mode-a-'));
+  const rootB = await mkdtemp(path.join(os.tmpdir(), 'civ13-core-mode-b-'));
+  const rootC = await mkdtemp(path.join(os.tmpdir(), 'civ13-core-mode-c-'));
+  const rootMissing = await mkdtemp(path.join(os.tmpdir(), 'civ13-core-mode-missing-'));
+  const modesFile = path.join(rootA, 'modes.json');
+  try {
+    const now = Date.now() / 1000;
+    await writeFile(path.join(rootA, 'launcher-host-status.json'), JSON.stringify({
+      schema: 1,
+      sampled_at: now,
+      status: {
+        regions: {
+          alpha: { state: 'awake', port: 1234, region_view: { players: 5 } },
+          beta: { state: 'asleep', port: 1235, region_view: { players: 2 } },
+          down: { state: 'offline', keep_down: true, region_view: { players: 99 } },
+        },
+      },
+    }));
+    await writeFile(path.join(rootB, 'launcher-host-status.json'), JSON.stringify({
+      schema: 1,
+      sampled_at: now,
+      status: { regions: { main: { state: 'asleep', port: 2345 } } },
+    }));
+    await writeFile(path.join(rootC, 'launcher-host-status.json'), JSON.stringify({
+      schema: 1,
+      sampled_at: now,
+      status: { regions: { main: { state: 'offline', port: 3456 } } },
+    }));
+    assert.deepEqual(await new Game(rootA).summary(now), { status: 'awake', worlds: 2, awake_worlds: 1, players: 7 });
+    assert.deepEqual(await new Game(rootB).summary(now), { status: 'asleep', worlds: 1, awake_worlds: 0, players: null });
+    assert.deepEqual(await new Game(rootC).summary(now), { status: 'offline', worlds: 1, awake_worlds: 0, players: null });
+    assert.deepEqual(await new Game(rootMissing).summary(now), { status: 'unknown', worlds: 0, awake_worlds: 0, players: null });
+
+    await writeFile(modesFile, JSON.stringify({
+      modes: {
+        alpha: {
+          name: 'Should Lose To Config Games',
+          kind: 'live',
+          group_root: rootC,
+        },
+        shared: {
+          name: 'From File',
+          kind: 'external',
+          join_url: 'byond://example.test:1981',
+        },
+        arena: {
+          name: 'Arena',
+          description: 'Short match arena.',
+          category: 'Matches',
+          kind: 'live',
+          group_root: rootB,
+          slots: [],
+          planners: false,
+          join_url: 'byond://example.test:1961',
+        },
+      },
+    }));
+
+    const app = await createApp(
+      {
+        port: 0,
+        application_id: APP,
+        public_key: PUBLIC,
+        servers: [SERVER],
+        default_game_id: 'alpha',
+        games: {
+          alpha: {
+            name: 'Alpha World',
+            description: 'Main persistent world.',
+            category: 'Persistent',
+            group_root: rootA,
+            slots: [1, 2],
+            planners: false,
+          },
+        },
+        modes: {
+          shared: {
+            name: 'From Config Modes',
+            description: 'External desktop mode.',
+            category: 'External',
+            kind: 'external',
+            group_root: rootC,
+            join_url: 'byond://example.test:1999',
+          },
+        },
+        modes_file: modesFile,
+      },
+      { decodeDmi: mockDecodeDmi, ingameRender: 'export {};', profileOrigin: null },
+    );
+    const base = await listenApp(app);
+    try {
+      const html = await (await fetch(`${base}/`)).text();
+      assert.match(html, /id="hub"/);
+      assert.match(html, /id="tab-hub"/);
+      assert.match(html, /id="birth-job"/);
+      assert.doesNotMatch(html, /<a href="hotel\/">/);
+
+      const unauth = await fetch(`${base}/api/modes`);
+      assert.equal(unauth.status, 401);
+
+      const modesBody = await (await fetch(`${base}/api/modes`, { headers: signedHeaders() })).json();
+      assert.equal(modesBody.default_mode, 'alpha');
+      const byId = Object.fromEntries(modesBody.modes.map(m => [m.id, m]));
+      assert.equal(byId.alpha.name, 'Alpha World');
+      assert.equal(byId.alpha.primary, true);
+      assert.equal(byId.alpha.status, 'awake');
+      assert.equal(byId.alpha.players, 7);
+      assert.equal(byId.alpha.awake_worlds, 1);
+      assert.equal(byId.alpha.worlds, 2);
+      assert.equal(byId.shared.name, 'From Config Modes');
+      assert.equal(byId.shared.kind, 'external');
+      assert.equal(byId.shared.status, 'offline');
+      assert.equal(byId.shared.join_url, 'byond://example.test:1999');
+      assert.equal(byId.arena.name, 'Arena');
+      assert.equal(byId.arena.kind, 'live');
+      assert.equal(byId.arena.status, 'asleep');
+      assert.equal(byId.arena.join_url, 'byond://example.test:1961');
+    } finally {
+      await closeApp(app);
+    }
+  } finally {
+    await rm(rootA, { recursive: true, force: true });
+    await rm(rootB, { recursive: true, force: true });
+    await rm(rootC, { recursive: true, force: true });
+    await rm(rootMissing, { recursive: true, force: true });
   }
 });
