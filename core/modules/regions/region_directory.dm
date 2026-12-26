@@ -24,11 +24,18 @@
 #define REGION_POLL_INTERVAL 600
 #define REGION_REFRESH_FLOOR 150
 
+#ifndef PROC_REF
+#define PROC_REF(X) (nameof(.proc/##X))
+#endif
+
 var/global/region_directory_type = /datum/region_directory
 var/global/datum/region_directory/region_directory_instance = null
 
 /// Returns this world's region directory, made on first use.
 /proc/region_directory()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/region_directory // checked by DreamChecker; nothing at compile time
+#endif
 	if (!region_directory_instance)
 		region_directory_instance = new region_directory_type
 	return region_directory_instance

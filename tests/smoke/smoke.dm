@@ -416,6 +416,12 @@ var/global/list/smoke_timer_hits = null
 /datum/agent_action/smoke_label/perform(datum/agent_api/api, datum/agent_identity/A, list/req)
 	return "[api.agent_label(A)] [req["_request_id"]]"
 
+/datum/agent_api/smoke_rate
+	var/custom_rate = 2
+
+/datum/agent_api/smoke_rate/rate_limit_for(datum/agent_identity/A)
+	return custom_rate
+
 /proc/smoke_agent(datum/agent_api/api, agent, token, action, list/args, addr = "127.0.0.1:5000")
 	var/list/input = list("agent" = agent, "token" = token, "action" = action, "request_id" = "r1")
 	if (args)
@@ -497,6 +503,23 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 
 /datum/host_lifecycle/smoke/stop_world(operation)
 	stopped = operation
+
+/datum/host_lifecycle/smoke_nomad
+	default_keyword = "nomads_lifecycle"
+	token_path = "smoke_lifecycle_token.txt"
+	revision_path = "smoke_lifecycle_revision.txt"
+	var/list/mock_players = null
+
+/datum/host_lifecycle/smoke_nomad/players_info(list/state)
+	if (islist(mock_players))
+		state["players"] = mock_players.Copy()
+		return
+	..()
+
+/datum/host_lifecycle/smoke_nomad/extra_action(action, list/input)
+	if (action == "smoke_custom")
+		return list("ok" = TRUE, "custom" = input["tag"])
+	return ..()
 
 /datum/host_countdown/smoke
 	var/list/said = list()
@@ -1519,6 +1542,25 @@ var/global/smoke_failed = FALSE
 	var/unpadded_raw = api.handle(list("agent" = "bot", "token" = good, "action" = "status", "swift" = "0"), "127.0.0.1:5000")
 	smoke_check(length(unpadded_raw) < 4200 && !api.swift, "swift=0 leaves replies unpadded and clears the swift flag")
 	smoke_check(api.protected_var(keyed, "account_salt"), "protected_var protects account_salt without depending on /datum/player_help")
+	var/datum/discord_voice/voiced_key = new
+	voiced_key.roster_key = "secret-roster-key"
+	smoke_check(api.protected_var(voiced_key, "roster_key") && api.protected_var(keyed, "roster_key") && !findtext(json_encode(smoke_agent(api, "bot", good, "get_vars", list("target" = REF(voiced_key)))), "secret-roster-key"), "roster_key is protected both directly and across datums")
+	qdel(voiced_key)
+	var/datum/agent_api/smoke_rate/rate_api = new
+	smoke_check(!rate_api.load_config_file(null) && !rate_api.load_config_file("") && !rate_api.load_config_file("no_such_agent_config.txt"), "load_config_file refuses missing or invalid paths")
+	text2file("agent rater [good] observe\n", "smoke_agent_config.txt")
+	smoke_check(rate_api.load_config_file("smoke_agent_config.txt") && rate_api.enabled() && rate_api.rate_limit_for(rate_api.agents["rater"]) == 2, "load_config_file reads agent settings from disk and rate_limit_for overrides the default")
+	fdel("smoke_agent_config.txt")
+	smoke_check(smoke_agent(rate_api, "rater", good, "status")["ok"] && smoke_agent(rate_api, "rater", good, "status")["ok"] && smoke_agent(rate_api, "rater", good, "status")["error"] == "rate_limited", "rate_limit_for enforces a custom per-agent request limit")
+	rate_api.custom_rate = 0
+	var/datum/agent_identity/rater_id = rate_api.agents["rater"]
+	rater_id.rate_window = -100
+	rater_id.rate_count = 0
+	smoke_check(smoke_agent(rate_api, "rater", good, "status")["error"] == "rate_limited", "rate_limit_for < 1 fails safe to immediate rate_limited")
+	rate_api.custom_rate = -5
+	rater_id.rate_window = -100
+	rater_id.rate_count = 0
+	smoke_check(smoke_agent(rate_api, "rater", good, "status")["error"] == "rate_limited", "negative rate_limit_for fails safe to immediate rate_limited")
 
 	// Multi-function displays.
 	mfd_frame_type = /datum/mfd_frame/smoke
@@ -2369,9 +2411,21 @@ var/global/smoke_failed = FALSE
 	smoke_check(life_reply["error"] == "refused:seconds" && life_reply2["error"] == "refused:nothing_to_cancel", "a notice needs whole seconds and there is nothing to call off yet")
 	life_reply = smoke_life("planned_notice", list("seconds" = "600"))
 	sleep(1)
-	smoke_check(life_reply["ok"] && life_reply["shutdown_in"] == 600 && countdown.remaining() >= 599 && (countdown.status_text() in list("10:00", "9:59")) && ("update:600:1" in countdown.said), "a planned notice counts the players down to an update")
+	smoke_check(life_reply["ok"] && life_reply["notice"] == "started" && life_reply["shutdown_in"] == 600 && life_reply["shutdown_kind"] == "update" && countdown.remaining() >= 599 && (countdown.status_text() in list("10:00", "9:59")) && ("update:600:1" in countdown.said), "a planned notice counts the players down to an update")
 	life_reply = smoke_life("cancel_notice", null)
-	smoke_check(life_reply["ok"] && isnull(countdown.remaining()) && countdown.events.len == 2 && countdown.events[2] == "cancelled", "the host or staff can call a planned notice off")
+	smoke_check(life_reply["ok"] && isnull(life_reply["shutdown_in"]) && isnull(life_reply["shutdown_kind"]) && isnull(countdown.remaining()) && countdown.events.len == 2 && countdown.events[2] == "cancelled", "the host or staff can call a planned notice off")
+	life_reply = smoke_life("players", null)
+	smoke_check(life_reply["ok"] && islist(life_reply["players"]) && !length(life_reply["players"]), "players action populates default player list")
+	life_reply = json_decode(world_topic_router().route("nomads_lifecycle=1&token=[smoke_lifecycle_token]&action=status", "127.0.0.1:5000"))
+	smoke_check(life_reply["ok"] && life_reply["map"] == "Smoke Station", "nomads_lifecycle topic alias routes to host_lifecycle")
+	var/datum/host_lifecycle/smoke_nomad/nomad = new
+	var/list/nomad_status = json_decode(nomad.handle(list("nomads_lifecycle" = "1", "token" = smoke_lifecycle_token, "action" = "status"), "127.0.0.1:5000"))
+	var/list/nomad_wrong_kw = json_decode(nomad.handle(list("host_lifecycle" = "1", "token" = smoke_lifecycle_token, "action" = "status"), "127.0.0.1:5000"))
+	nomad.mock_players = list(list("ckey" = "alice", "key" = "Alice", "name" = "Alice"))
+	var/list/nomad_players = json_decode(nomad.handle(list("nomads_lifecycle" = "1", "token" = smoke_lifecycle_token, "action" = "players"), "127.0.0.1:5000"))
+	var/list/nomad_custom = json_decode(nomad.handle(list("nomads_lifecycle" = "1", "token" = smoke_lifecycle_token, "action" = "smoke_custom", "tag" = "v1"), "127.0.0.1:5000"))
+	var/list/nomad_unknown = json_decode(nomad.handle(list("nomads_lifecycle" = "1", "token" = smoke_lifecycle_token, "action" = "no_such_action"), "127.0.0.1:5000"))
+	smoke_check(nomad_status["ok"] && nomad_wrong_kw["error"] == "malformed_request" && length(nomad_players["players"]) == 1 && nomad_players["players"][1]["ckey"] == "alice" && nomad_custom["ok"] && nomad_custom["custom"] == "v1" && nomad_unknown["error"] == "malformed_request", "host_lifecycle supports default_keyword, players_info() override, and extra_action() hook")
 	var/op1 = md5("smoke-op-1")
 	life_reply = smoke_life("save_shutdown", list("session" = "0123456789abcdef0123456789abcdef", "operation" = op1))
 	smoke_check(life_reply["error"] == "invalid_session_or_operation" && !life.busy, "a stop meant for another boot is refused")
@@ -2510,10 +2564,131 @@ var/global/smoke_failed = FALSE
 	smoke_check(sidecar_t.last_url == "http://127.0.0.1:45301/request" && sidecar_t.calls == 1, "sidecar_http posts to loopback /request once")
 	sidecar_h.disable()
 
+	// core_http_client and fail-closed rust_g guard.
+	var/datum/core_http_client/http_c = core_http_client()
+	http_c.http_transport = null
+	smoke_check(!core_rust_g_available() && isnull(core_hooks().rust_g_library()), "core_rust_g_available fails closed when rust_g is absent")
+	smoke_check(isnull(http_c.request("GET", "https://example.invalid/ping")) && http_c.last_error == "rust_g_unavailable", "core_http_client fails closed without sidecar or rust_g")
+	smoke_check(isnull(http_c.request("TRACE", "https://example.invalid/ping")) && http_c.last_error == "invalid_method" && isnull(http_c.request("GET", "ftp://127.0.0.1/x")) && http_c.last_error == "invalid_url", "core_http_client validates HTTP method and scheme")
+	smoke_check(http_c.service_key_for("https://api.example.org:8443/v1") == "api.example.org:8443" && http_c.service_key_for("https://api.example.org/v1", "svc") == "svc", "core_http_client derives per-service bucket keys")
+	http_c.abandoned_by_service = list("api.example.org" = list("1", "2"))
+	http_c.capped_services = list("api.example.org" = TRUE)
+	http_c.prune_abandoned("api.example.org", null)
+	smoke_check(isnull(http_c.abandoned_by_service) && isnull(http_c.capped_services) && http_c.abandoned_limit == CORE_HTTP_ABANDONED_LIMIT, "core_http_client prunes stale abandoned handles and clears cap flags")
+	var/datum/smoke_http_client_transport/raw_t = new
+	http_c.http_transport = CALLBACK(raw_t, TYPE_PROC_REF(/datum/smoke_http_client_transport, handle))
+	sidecar_t.calls = 0
+	sidecar_h.configure(45301, sidecar_t.expected_token)
+	sidecar_h.http_transport = CALLBACK(sidecar_t, TYPE_PROC_REF(/datum/smoke_sidecar_http_transport, handle))
+	smoke_check(http_c.request("POST", "https://example.invalid/hook", "{\"ok\":1}") == "routed-ok" && sidecar_t.calls == 1 && raw_t.calls == 0, "core_http_client routes non-loopback requests through sidecar_http")
+	smoke_check(http_c.request("GET", "http://127.0.0.1:45301/health") == "raw-ok" && raw_t.calls == 1 && sidecar_t.calls == 1, "core_http_client sends loopback URLs via send_raw without sidecar recursion")
+	sidecar_t.force_status = 502
+	smoke_check(isnull(http_c.request("GET", "https://example.invalid/down")) && http_c.last_error == "http_status_502" && raw_t.calls == 1, "sidecar 5xx failure never falls back to send_raw/rust_g")
+	sidecar_t.force_status = 200
+	sidecar_t.force_ok = FALSE
+	smoke_check(isnull(http_c.request("GET", "https://example.invalid/refused")) && http_c.last_error == "request_refused" && raw_t.calls == 1, "sidecar refusal never falls back to send_raw/rust_g")
+	sidecar_t.force_ok = TRUE
+	sidecar_h.http_transport = null
+	var/datum/smoke_http_client_transport/loop_sidecar_t = new
+	loop_sidecar_t.reply = json_encode(list("ok" = TRUE, "status" = 200, "body" = "via-send-raw"))
+	http_c.http_transport = CALLBACK(loop_sidecar_t, TYPE_PROC_REF(/datum/smoke_http_client_transport, handle))
+	smoke_check(http_c.request("POST", "https://example.invalid/loop", "{}") == "via-send-raw" && loop_sidecar_t.calls == 1 && loop_sidecar_t.last_url == "http://127.0.0.1:45301/request", "sidecar_http uses core_http_client.send_raw without recursion")
+	http_c.http_transport = null
+	sidecar_h.disable()
+
+	// serverdata_writer.
+	var/datum/serverdata_writer/default_sd = serverdata_writer()
+	smoke_check(istype(default_sd) && default_sd.should_write() && !default_sd.is_approved_only() && default_sd.has_map(), "serverdata_writer singleton initializes with default hooks")
+	var/datum/serverdata_writer/smoke/sd = new
+	smoke_check(sd.sanitize_field("a;b\nc[ascii2text(13)]d") == "a,b c d" && sd.sanitize_field(null) == "" && sd.sanitize_field(42) == "42", "serverdata_writer sanitizes semicolons and line breaks")
+	smoke_check(sd.format_round_timer(0) == "00:00" && sd.format_round_timer(-500) == "00:00" && sd.format_round_timer(39000) == "01:05" && sd.format_round_timer(360000) == "10:00", "serverdata_writer formats round timers as hh:mm")
+	sd.mock_ckeys = list("alice", "bob")
+	sd.extra = list("custom=1")
+	var/sd_text = sd.build()
+	smoke_check(copytext(sd_text, length(sd_text)) == ";" && findtext(sd_text, "<b>Map</b>: Smoke,Map One;") && !findtext(sd_text, "<b>Approved only</b>: Enabled;") && findtext(sd_text, ";round_timer=01:05;") && findtext(sd_text, ";map=Smoke,Map One;epoch=Stone;season=Spring;") && findtext(sd_text, ";ckey_list=alice&bob;allow_vote_restart=1;custom=1;"), "serverdata_writer build emits sanitized semicolon-delimited record with trailing semicolon")
+	sd.approved_only_value = TRUE
+	sd.has_map_value = FALSE
+	sd.extra = null
+	var/sd_nomap = sd.build()
+	smoke_check(findtext(sd_nomap, ";<b>Approved only</b>: Enabled;") && !findtext(sd_nomap, ";map=") && !findtext(sd_nomap, ";epoch=") && !findtext(sd_nomap, ";season="), "serverdata_writer honors is_approved_only() and has_map() hooks")
+	text2file("stale-serverdata-that-must-not-be-appended\n", sd.file_path)
+	var/wrote_sd = sd.write()
+	var/disk_sd = file2text(sd.file_path)
+	var/trimmed_sd = trim(disk_sd)
+	smoke_check(wrote_sd && istext(disk_sd) && !findtext(disk_sd, "stale-serverdata") && copytext(trimmed_sd, 1, 29) == "<b>Server Status</b>: Online" && findtext(trimmed_sd, ";<b>Approved only</b>: Enabled;") && copytext(trimmed_sd, length(trimmed_sd)) == ";", "serverdata_writer write overwrites existing file via fdel instead of appending ([disk_sd])")
+	sd.should_write_value = FALSE
+	fdel(sd.file_path)
+	text2file("keep-me", sd.file_path)
+	smoke_check(!sd.write() && trim(file2text(sd.file_path)) == "keep-me", "serverdata_writer write skips disk write when should_write() is FALSE")
+	fdel(sd.file_path)
+
+/datum/smoke_http_client_transport
+	var/calls = 0
+	var/last_method = null
+	var/last_url = null
+	var/reply = "raw-ok"
+
+/datum/smoke_http_client_transport/proc/handle(method, url, body, list/headers)
+	calls++
+	last_method = method
+	last_url = url
+	return reply
+
+/datum/serverdata_writer/smoke
+	file_path = "smoke_serverdata.txt"
+	var/title_value = "Smoke;Map\nOne"
+	var/mode_value = "Classic"
+	var/epoch_value = "Stone"
+	var/season_value = "Spring"
+	var/elapsed_value = 39000
+	var/vote_restart_value = TRUE
+	var/approved_only_value = FALSE
+	var/has_map_value = TRUE
+	var/should_write_value = TRUE
+	var/list/mock_ckeys = null
+	var/list/extra = null
+
+/datum/serverdata_writer/smoke/server_title()
+	return title_value
+
+/datum/serverdata_writer/smoke/gamemode()
+	return mode_value
+
+/datum/serverdata_writer/smoke/epoch()
+	return epoch_value
+
+/datum/serverdata_writer/smoke/season()
+	return season_value
+
+/datum/serverdata_writer/smoke/elapsed_ds()
+	return elapsed_value
+
+/datum/serverdata_writer/smoke/allow_vote_restart()
+	return vote_restart_value
+
+/datum/serverdata_writer/smoke/is_approved_only()
+	return approved_only_value
+
+/datum/serverdata_writer/smoke/has_map()
+	return has_map_value
+
+/datum/serverdata_writer/smoke/should_write()
+	return should_write_value
+
+/datum/serverdata_writer/smoke/ckey_list()
+	return islist(mock_ckeys) ? mock_ckeys.Copy() : ..()
+
+/datum/serverdata_writer/smoke/extra_fields(list/fields)
+	if (islist(extra))
+		for (var/item in extra)
+			fields += item
+
 /datum/smoke_sidecar_http_transport
 	var/expected_token = ""
 	var/last_url = ""
 	var/calls = 0
+	var/force_ok = TRUE
+	var/force_status = 200
 
 /datum/smoke_sidecar_http_transport/proc/handle(method, url, body, list/headers)
 	calls++
@@ -2522,4 +2697,6 @@ var/global/smoke_failed = FALSE
 		return json_encode(list("ok" = FALSE, "error" = "bad_target"))
 	if (!islist(headers) || headers["X-Service-Token"] != expected_token)
 		return json_encode(list("ok" = FALSE, "error" = "unauthorized"))
-	return json_encode(list("ok" = TRUE, "stubbed" = TRUE, "status" = 200, "body" = "routed-ok"))
+	if (!force_ok)
+		return json_encode(list("ok" = FALSE, "error" = "refused"))
+	return json_encode(list("ok" = TRUE, "stubbed" = TRUE, "status" = force_status, "body" = "routed-ok"))

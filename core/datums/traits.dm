@@ -9,6 +9,8 @@
 // Trait names are a game's own; the core defines none. Modelled on tg's traits; the storage is
 // one lazy list per datum.
 
+#define CORE_HAS_TRAITS 1
+
 /datum
 	// trait -> list of sources.
 	var/tmp/list/_traits = null

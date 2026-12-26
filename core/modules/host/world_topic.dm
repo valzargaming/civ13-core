@@ -20,6 +20,9 @@ var/global/datum/world_topic_router/world_topic_router_instance = null
 
 /// Returns the Topic router, made on first use.
 /proc/world_topic_router()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/world_topic_router // checked by DreamChecker; nothing at compile time
+#endif
 	if (!world_topic_router_instance)
 		world_topic_router_instance = new world_topic_router_type
 	return world_topic_router_instance

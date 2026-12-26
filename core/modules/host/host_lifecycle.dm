@@ -17,16 +17,24 @@
 // by subtyping /datum/host_lifecycle and setting host_lifecycle_type.
 // Ported from Civ13's lifecycle control (nomads_lifecycle.dm).
 
+#ifndef PROC_REF
+#define PROC_REF(X) (nameof(.proc/##X))
+#endif
+
 var/global/host_lifecycle_type = /datum/host_lifecycle
 var/global/datum/host_lifecycle/host_lifecycle_instance = null
 
 /// Returns the host lifecycle control, made on first use.
 /proc/host_lifecycle()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/host_lifecycle // checked by DreamChecker; nothing at compile time
+#endif
 	if (!host_lifecycle_instance)
 		host_lifecycle_instance = new host_lifecycle_type
 	return host_lifecycle_instance
 
 /datum/host_lifecycle
+	var/default_keyword = "host_lifecycle"
 	var/token_path = "config/lifecycle-token.txt"
 	var/revision_path = "config/lifecycle-revision.txt"
 	var/tmp/session = null
@@ -67,6 +75,18 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 /// running stop_wait after this returns plays on, with error "stop_failed".
 /datum/host_lifecycle/proc/stop_world(operation)
 	shutdown()
+
+/// Populates state["players"] for the "players" action.
+/datum/host_lifecycle/proc/players_info(list/state)
+	var/list/players = list()
+	for (var/client/C)
+		players += list(list("ckey" = C.ckey, "key" = C.key, "name" = C.mob ? C.mob.name : null))
+	state["players"] = players
+
+/// Handles dynamic custom actions not registered as /datum/host_action subtypes.
+/// Return a response list to encode as JSON, or null for malformed_request.
+/datum/host_lifecycle/proc/extra_action(action, list/input)
+	return null
 
 // ---------------------------------------------------------------------------
 
@@ -147,14 +167,22 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 		. += name
 
 /// Answers one request. keyword is the Topic keyword that routed it here.
-/datum/host_lifecycle/proc/handle(list/input, addr, keyword = "host_lifecycle")
+/datum/host_lifecycle/proc/handle(list/input, addr, keyword = null)
+	if (!keyword)
+		keyword = default_keyword
 	// BYOND gives IPv4 peers as 127.0.0.1:port; IPv6 is not accepted.
 	var/peer = istext(addr) ? splittext(addr, ":")[1] : ""
 	var/token = peer == "127.0.0.1" ? read_token() : null // no file is read for another machine
 	if (peer != "127.0.0.1" || !host_lifecycle_hex(token, 32) || input["token"] != token || !host_lifecycle_hex(read_revision(), 40))
 		return json_encode(list("ok" = FALSE, "error" = "unauthorized_or_disabled"))
-	var/datum/host_action/A = action_list()[input["action"]]
-	if (!A || input[keyword] != "1")
+	if (input[keyword] != "1")
+		return json_encode(snapshot(FALSE, "malformed_request"))
+	var/action = input["action"]
+	var/datum/host_action/A = action_list()[action]
+	if (!A)
+		var/list/custom = extra_action(action, input)
+		if (islist(custom))
+			return json_encode(custom)
 		return json_encode(snapshot(FALSE, "malformed_request"))
 	var/list/allowed = list(keyword, "token", "action")
 	if (A.operation != HOST_OP_NONE)
@@ -249,12 +277,23 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 /datum/host_action/status
 	name = "status"
 
+/datum/host_action/players
+	name = "players"
+	operation = HOST_OP_NONE
+
+/datum/host_action/players/perform(datum/host_lifecycle/L, list/input, list/state)
+	L.players_info(state)
+
 // Counts the players down to an update the host will carry out when it ends. Staff can call it
 // off, which the host reads from shutdown_in going back to null.
 /datum/host_action/planned_notice
 	name = "planned_notice"
 	params = list("seconds")
 	optional = list("kind")
+
+/datum/host_action/planned_notice/proc/start_countdown(kind, seconds)
+	set waitfor = FALSE
+	host_countdown().countdown(kind, seconds, "requested by the host")
 
 /datum/host_action/planned_notice/perform(datum/host_lifecycle/L, list/input, list/state)
 	var/seconds = seconds_param(input["seconds"], 1)
@@ -265,8 +304,8 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 		return "refused:kind"
 	if (L.is_busy())
 		return "refused:busy"
-	spawn(0)
-		host_countdown().countdown(kind, seconds, "requested by the host")
+	start_countdown(kind, seconds)
+	state["notice"] = "started"
 	state["shutdown_in"] = seconds
 	state["shutdown_kind"] = kind
 
@@ -308,9 +347,18 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 
 // ---------------------------------------------------------------------------
 
+#ifndef CORE_HOST_LIFECYCLE_EXTERNAL_TOPIC
 /datum/world_topic/host_lifecycle
 	keyword = "host_lifecycle"
 	private = TRUE
 
 /datum/world_topic/host_lifecycle/Run(list/input, addr)
 	return host_lifecycle().handle(input, addr, keyword)
+
+/datum/world_topic/nomads_lifecycle
+	keyword = "nomads_lifecycle"
+	private = TRUE
+
+/datum/world_topic/nomads_lifecycle/Run(list/input, addr)
+	return host_lifecycle().handle(input, addr, keyword)
+#endif

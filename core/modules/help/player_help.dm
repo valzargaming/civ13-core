@@ -30,6 +30,9 @@ var/global/datum/player_help/player_help_instance = null
 
 /// Returns the Ask for Help service, made on first use.
 /proc/player_help()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/player_help // checked by DreamChecker; nothing at compile time
+#endif
 	if (!player_help_instance)
 		player_help_instance = new player_help_type
 	return player_help_instance
@@ -90,8 +93,16 @@ var/global/datum/player_help/player_help_instance = null
 /// The salted hash the bridge knows an account by, or null for guests.
 /datum/player_help/proc/account_key(key)
 	key = ckey(key)
-	if (!length(key) || is_guest_account(key))
+	if (!length(key))
 		return null
+#ifdef CORE_HAS_DISCORD_LINK
+	if (is_guest_account(key))
+		return null
+#else
+	var/static/regex/guest = regex(@"^guestw?[0-9]*$")
+	if (guest.Find(key))
+		return null
+#endif
 	if (!account_salt)
 		account_salt = "[world.realtime]-[rand(1, 1000000000)]"
 	return md5("[account_salt]:[key]")
@@ -320,7 +331,11 @@ var/global/datum/player_help/player_help_instance = null
 	if (answer_format == "plain-v1")
 		return "<pre>[html_encode(answer)]</pre>"
 	if (answer_format == "markdown-basic-v1")
+#ifdef CORE_HAS_MARKDOWN
 		return markdown_to_html(answer)
+#else
+		return html_encode(answer)
+#endif
 	return null
 
 /// Collects answers and timeouts for every question in flight.
@@ -368,6 +383,7 @@ var/global/datum/player_help/player_help_instance = null
 		else
 			refused(asker, "The helper could not answer that. [try_again("in a moment")]", question, "failed")
 
+#ifdef CORE_HAS_SCHEDULER
 /// Polls the spool twice a second while Ask for Help is on.
 /datum/subsystem/player_help
 	name = "Ask for Help"
@@ -378,6 +394,7 @@ var/global/datum/player_help/player_help_instance = null
 /datum/subsystem/player_help/fire(resumed)
 	if (player_help_instance && player_help_instance.root)
 		player_help_instance.poll()
+#endif
 
 #undef PLAYER_HELP_SLOTS
 #undef PLAYER_HELP_MAX_REQUEST

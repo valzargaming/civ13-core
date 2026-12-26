@@ -8,10 +8,15 @@
 // own /datum/markdown) to allow links only to its own sites.
 // Ported from Civ13's Ask for Help answer renderer.
 
+#define CORE_HAS_MARKDOWN 1
+
 var/global/datum/markdown/markdown_instance = null
 
 /// The shared Markdown renderer, made on first use.
 /proc/markdown()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/markdown // checked by DreamChecker; nothing at compile time
+#endif
 	if (!markdown_instance)
 		markdown_instance = new /datum/markdown
 	return markdown_instance

@@ -28,6 +28,9 @@ var/global/datum/scheduler/scheduler_instance = null
 
 /// Returns the scheduler, made on first use.
 /proc/scheduler()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/scheduler // checked by DreamChecker; nothing at compile time
+#endif
 	if (!scheduler_instance)
 		scheduler_instance = new scheduler_type
 	return scheduler_instance

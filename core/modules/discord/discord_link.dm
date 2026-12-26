@@ -10,6 +10,7 @@
 // Ported from Civ13's Verify Discord (code/modules/client/discord_verify.dm).
 
 #define DISCORD_LINK_COOLDOWN 100
+#define CORE_HAS_DISCORD_LINK 1
 
 var/global/discord_link_type = /datum/discord_link
 var/global/datum/discord_link/discord_link_instance = null

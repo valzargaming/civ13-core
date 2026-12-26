@@ -31,6 +31,9 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 
 /// Returns this world's transfer agent client, made on first use.
 /proc/transfer_agent()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/transfer_agent // checked by DreamChecker; nothing at compile time
+#endif
 	if (!transfer_agent_instance)
 		transfer_agent_instance = new transfer_agent_type
 	return transfer_agent_instance
