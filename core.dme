@@ -3,6 +3,7 @@
 // core_timers.dme or core_base.dme alone.
 #include "core_timers.dme"
 // BEGIN_INCLUDE
+#include "core\__defines\free_view.dm"
 #include "core\__defines\host.dm"
 #include "core\__defines\limbs.dm"
 #include "core\__defines\vehicles.dm"
@@ -38,6 +39,8 @@
 #include "core\modules\limbs\limb_ways.dm"
 #include "core\modules\limbs\limb_person.dm"
 #include "core\modules\limbs\limb_instruments.dm"
+#include "core\modules\free_view\map_turn.dm"
+#include "core\modules\free_view\creature_depth.dm"
 #include "core\modules\mfd\mfd.dm"
 #include "core\modules\persistence\save_stream.dm"
 #include "core\modules\persistence\unloaded_store.dm"
