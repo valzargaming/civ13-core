@@ -3519,6 +3519,60 @@ var/global/smoke_failed = FALSE
 	var/list/fv_dw_gone = list()
 	fv.door_wall_anew(fv_box, fv_dw_gone)
 	smoke_check(!fv.raised[fv_turf] && isnull(fv.raised_from) && fv_dw_gone.len == 1, "door_wall_anew drops existing wall on shut door turf so wall redraws after door blank")
+
+	// Free-view PR 3 opt-in sub-modules: hills, climb, rising, lying, swinging, carried, follow, filming.
+	var/matrix/fv_hm = tilt_hill_matrix(12, 6, 0, 0, 0, 1, 0, TILT_SQUASH, 1)
+	var/list/fv_hc = tilt_hill_colour(0, TILT_SQUASH, 1)
+	smoke_check(abs(fv_hm.f - (12 / TILT_SQUASH)) < 0.05 && fv_hc.len == 20 && abs(fv_hc[2] - 1) < 0.01, "hills.dm tilt_hill_matrix and tilt_hill_colour compute displacement ramps")
+	fv.ground_base = 0
+	var/list/fv_hp = fv.hill_pieces(fv_turf, list(0, 12, 0, 12))
+	smoke_check(fv_hp.len == 1 && istype(fv_hp[1][1], /image/free_view_picture), "hills.dm hill_pieces builds heightmap ramp images")
+	fv.ground_base = null
+	var/icon/fv_wdg = tilt_wedge('core/icons/free_view_tiles.dmi')
+	smoke_check(istype(fv_wdg) && isnull(fv_wdg.GetPixel(1, 32)) && !isnull(fv_wdg.GetPixel(32, 1)), "climb.dm tilt_wedge creates lower-right triangular ramp wedge")
+	var/list/fv_cl_steps = fv.fv_climb_pieces(fv_box, list(CLIMB_STEPS, 0, TILT_STOREY, NORTH, TRUE), NORTH | SOUTH | EAST | WEST, 0, 0)
+	var/list/fv_cl_slope = fv.fv_climb_pieces(fv_box, list(CLIMB_SLOPE, 0, TILT_STOREY, EAST, TRUE), NORTH | SOUTH | EAST | WEST, 0, 0)
+	var/list/fv_cl_ladder = fv.fv_climb_pieces(fv_box, list(CLIMB_LADDER, 0, TILT_STOREY, NORTH, TRUE), NORTH | SOUTH | EAST | WEST, 0, 0)
+	var/list/fv_cl_floor = fv.fv_climb_pieces(fv_box, list(CLIMB_FLOOR, 16, 16, 0, TRUE), NORTH | SOUTH | EAST | WEST, 0, 0)
+	smoke_check(fv_cl_steps.len >= 12 && fv_cl_slope.len >= 3 && fv_cl_ladder.len == 1 && fv_cl_floor.len >= 5, "climb.dm builds 3D stairs, slope, ladder, and raised floor pieces")
+	var/list/fv_risen = fv.risen_matrices(fv_rpi, list(matrix()), list(0), list(list(0, 0, 16), list(0, 0, 32)))
+	smoke_check(fv_risen.len == 2 && abs(fv_risen[2].f - 32) < 0.05, "rising.dm risen_matrices offsets pictures across climb waypoints")
+	var/matrix/fv_rot45 = matrix()
+	fv_rot45.Turn(45)
+	var/matrix/fv_skew = matrix(1, 0, 0, 0, 2, 0)
+	smoke_check(free_view_rides(fv_rot45) && !free_view_rides(fv_skew), "lying.dm free_view_rides accepts uniform rotation and rejects non-uniform scale")
+	var/list/fv_tp = tilt_place_turned(list(0, -16, 1, 0), 90)
+	smoke_check(abs(fv_tp[1] + 16) < 0.05 && abs(fv_tp[2]) < 0.05 && tilt_faces_viewer(list(0, -16, 1, 0), 0) && !tilt_faces_viewer(list(0, 16, -1, 0), 0), "swinging.dm tilt_place_turned and tilt_faces_viewer rotate and cull upright faces")
+	fv_box.transform = fv_rot45
+	smoke_check(abs(tilt_lean(fv_box) - 45) < 0.5, "swinging.dm tilt_lean extracts clockwise rotation angle")
+	fv_box.transform = null
+	var/turf/fv_turf2 = locate(4, 3, 1)
+	var/list/fv_ca_src = list()
+	fv_ca_src[fv_turf] = "carried-val"
+	var/list/fv_ca_goes = list()
+	fv_ca_goes[fv_turf] = fv_turf2
+	var/list/fv_ca_out = free_view_take_along(fv_ca_src, fv_ca_goes)
+	smoke_check(fv_ca_out[fv_turf2] == "carried-val" && isnull(fv_ca_src[fv_turf]), "carried.dm free_view_take_along transfers keyed turf entries cleanly")
+	fv.solids[fv_box] = list(fv_box.appearance, "", fv_sp_face, fv_box.density)
+	var/image/free_view_picture/fv_sl_img = fv_sp_face[1][1]
+	var/fv_sl_old_key = fv_sl_img.tilt_key
+	fv_box.transform = fv_rot45
+	fv.run_later = TRUE
+	fv.solid_leaned(list(0), 0)
+	fv.run_later = FALSE
+	fv_box.transform = null
+	smoke_check(fv_sp_face[1][2] == fv_sl_img.tilt_key && fv_sl_img.tilt_key != fv_sl_old_key && findtext(fv_sl_img.tilt_key, ",[fv_sp_face[1][3]],[fv_sp_face[1][4]]"), "carried.dm solid_leaned updates piece key with up/tall and syncs tilt_key")
+	fv.solids -= fv_box
+	var/list/fv_nodes = fv.follow_swing_nodes(10, 4)
+	smoke_check(fv_nodes.len >= 5 && fv_nodes[1] == 0 && fv_nodes[fv_nodes.len] == 10, "follow.dm follow_swing_nodes builds monotonic segment timeline")
+	var/list/fv_fparts = film_turn_parts(90, 8, 1)
+	var/fv_ftotal = 0
+	for (var/list/fp in fv_fparts)
+		fv_ftotal += fp[1]
+	smoke_check(fv_fparts.len == 9 && abs(fv_ftotal - 90) < 0.05, "filming.dm film_turn_parts ramps in/out and sums to exact target degrees")
+	var/datum/film_camera/fc = new(null)
+	qdel(fc)
+	smoke_check(QDELETED(fc), "filming.dm /datum/film_camera constructs and destroys cleanly")
 	qdel(fv)
 	qdel(fv_box)
 

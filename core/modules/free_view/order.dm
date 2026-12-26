@@ -184,23 +184,49 @@
 	var/atom/movable/AM = A
 	return max(0, (1 - AM.bound_width / 32) * s) + max(0, (1 - AM.bound_height / 32) * c)
 
-/// Returns how many rows nearer the previous tile of a sliding mob lies so raised floors do not clip its legs.
-/datum/free_view/proc/order_slide_rows(atom/A, s, c)
+/// Returns how many rows nearer the previous tile of a sliding mob lies so raised floors/car sills do not clip its legs.
+/datum/free_view/proc/order_slide_rows(atom/A, s, c, later = 0)
 	if (!ismob(A))
 		return 0
 	var/mob/M = A
 	var/list/S = M.straight_slide
-	if (!S || world.time >= S[3] + S[4])
+	if (!S || world.time + later >= S[3] + S[4])
 		return 0
-	. = -(S[1] * s + S[2] * c) / 32
-	if (. > 0)
-		return fv_car_over(M.loc) ? 0 : .
+	var/list/sill = order_sill(M)
+	if (!sill)
+		return fv_car_over(M.loc) ? 0 : max(0, -(S[1] * s + S[2] * c) / 32)
+	if (world.time + later >= sill[3])
+		return 0
+	. = -(sill[1] * s + sill[2] * c)
+	if (. < 0 && fv_car_over(M.loc))
+		return 0
+
+/// Returns how many deciseconds from now order_slide_rows() holds for sliding mob M.
+/datum/free_view/proc/order_slide_left(mob/M)
+	var/list/S = M.straight_slide
+	if (!S)
+		return 0
+	var/list/sill = order_sill(M)
+	return max(0, (sill ? sill[3] : S[3] + S[4]) - world.time)
+
+/// Returns list(tiles_east, tiles_north, moment) when sliding mob M crosses a car sill boundary, or null.
+/datum/free_view/proc/order_sill(mob/M)
+	var/list/S = M.straight_slide
 	var/turf/T = M.loc
+	if (!isturf(T))
+		return null
 	var/from_x = round((M.step_x + S[1]) / 32, 1)
 	var/from_y = round((M.step_y + S[2]) / 32, 1)
-	if (!. || !isturf(T) || !(from_x || from_y) || fv_car_over(T) || !fv_car_over(locate(T.x + from_x, T.y + from_y, T.z)))
-		return 0
-	return -(from_x * s + from_y * c)
+	var/inside = !!fv_car_over(T)
+	for (var/n = 1 to max(abs(from_x), abs(from_y)))
+		var/east = clamp(from_x, -n, n)
+		var/north = clamp(from_y, -n, n)
+		if (!!fv_car_over(locate(T.x + east, T.y + north, T.z)) == inside)
+			continue
+		var/across = abs(S[1]) > abs(S[2])
+		var/off = abs(across ? M.step_x + S[1] : M.step_y + S[2]) - (n * 32 - 16)
+		return list(east, north, S[3] + S[4] * clamp(off / max(1, abs(across ? S[1] : S[2])), 0, 1))
+	return null
 
 /// Returns picture I's layer at each of angles, or null when layers stay constant.
 /datum/free_view/proc/order_layers(image/I, list/angles, each = 0)
@@ -218,7 +244,7 @@
 		var/layer = I.layer - ((A.x - order_x) * step[1] + (A.y - order_y) * step[2]) * TILT_ROW
 		if (wide)
 			layer += (order_wide_rows(A, depth_sin + step[1], depth_cos + step[2]) - order_wide_rows(A, depth_sin, depth_cos)) * TILT_ROW
-		if (slide && free_view_step_at(each, k - 2) < slide[3] + slide[4] - world.time)
-			layer += order_slide_rows(A, depth_sin + step[1], depth_cos + step[2]) * TILT_ROW
+		if (slide)
+			layer += order_slide_rows(A, depth_sin + step[1], depth_cos + step[2], free_view_step_at(each, k - 2)) * TILT_ROW
 		layer += order_inside(A, step[1], step[2])
 		. += layer
