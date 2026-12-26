@@ -479,6 +479,33 @@ static int resolve_root_dir(const char *raw, char *out, size_t out_cap) {
 #endif
 }
 
+#ifdef _WIN32
+static int has_reparse_in_subpath(const char *root_real, const char *full_path) {
+	size_t rl = strlen(root_real);
+	char tmp[NATIVE_OPS_MAX_PATH_BYTES];
+	if (strlen(full_path) >= sizeof tmp) return 1;
+	strcpy(tmp, full_path);
+	for (size_t i = rl; tmp[i]; i++) {
+		if (!is_sep(tmp[i])) continue;
+		if (i == rl) continue;
+		char saved = tmp[i];
+		tmp[i] = '\0';
+		DWORD attr = GetFileAttributesA(tmp);
+		if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT)) return 1;
+		tmp[i] = saved;
+	}
+	DWORD attr = GetFileAttributesA(tmp);
+	if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT)) return 1;
+	return 0;
+}
+#else
+static void normalize_seps_posix(char *p) {
+	for (; *p; p++) {
+		if (*p == '\\') *p = '/';
+	}
+}
+#endif
+
 static int join_confined_read(const char *root_real, const char *rel, char *out, size_t out_cap) {
 	if (!rel_path_valid(rel)) return 0;
 	char joined[NATIVE_OPS_MAX_PATH_BYTES + 2];
@@ -488,12 +515,12 @@ static int join_confined_read(const char *root_real, const char *rel, char *out,
 	char full[NATIVE_OPS_MAX_PATH_BYTES];
 	if (!_fullpath(full, joined, sizeof full)) return 0;
 	if (!path_is_within(root_real, full)) return 0;
-	DWORD attr = GetFileAttributesA(full);
-	if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+	if (has_reparse_in_subpath(root_real, full)) return 0;
 	if (strlen(full) >= out_cap) return 0;
 	strcpy(out, full);
 	return 1;
 #else
+	normalize_seps_posix(joined);
 	char resolved[PATH_MAX];
 	if (!realpath(joined, resolved)) return 0;
 	if (!path_is_within(root_real, resolved)) return 0;
@@ -541,17 +568,18 @@ static int join_confined_write(const char *root_real, const char *rel, int creat
 	char full[NATIVE_OPS_MAX_PATH_BYTES];
 	if (!_fullpath(full, joined, sizeof full)) return 0;
 	if (!path_is_within(root_real, full)) return 0;
+	if (has_reparse_in_subpath(root_real, full)) return 0;
 	if (create_parents && !ensure_parent_dirs(root_real, full)) return 0;
-	DWORD attr = GetFileAttributesA(full);
-	if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+	if (has_reparse_in_subpath(root_real, full)) return 0;
 	if (strlen(full) >= out_cap) return 0;
 	strcpy(out, full);
 	return 1;
 #else
+	normalize_seps_posix(joined);
 	if (create_parents) {
 		char clean[NATIVE_OPS_MAX_PATH_BYTES + 2];
 		strcpy(clean, joined);
-		ensure_parent_dirs(root_real, clean);
+		if (!ensure_parent_dirs(root_real, clean)) return 0;
 	}
 	/* Verify parent directory resolves inside root_real (or equals root_real) and target is not a symlink. */
 	char parent[NATIVE_OPS_MAX_PATH_BYTES + 2];
@@ -907,29 +935,36 @@ static void handle_hash_batch(char *payload, buf_t *out) {
 	char *line;
 	char *paths[NATIVE_OPS_MAX_BATCH_FILES];
 	size_t npaths = 0;
+	int opts_done = 0;
 
 	while ((line = next_line(&cur)) != NULL) {
 		if (!line[0]) continue;
-		if (strncmp(line, "root=", 5) == 0 && npaths == 0) {
-			if (strlen(line + 5) >= sizeof root_raw) {
-				free(io_buf);
-				buf_err(out, "root path too long");
-				return;
+		if (!opts_done && npaths == 0) {
+			if (strcmp(line, "--") == 0) {
+				opts_done = 1;
+				continue;
 			}
-			strcpy(root_raw, line + 5);
-			continue;
-		}
-		if (strncmp(line, "algo=", 5) == 0 && npaths == 0) {
-			const char *a = line + 5;
-			if (strcmp(a, "both") == 0) { do_fnv = 1; do_sha = 1; }
-			else if (strcmp(a, "fnv1a64") == 0) { do_fnv = 1; do_sha = 0; }
-			else if (strcmp(a, "sha256") == 0) { do_fnv = 0; do_sha = 1; }
-			else {
-				free(io_buf);
-				buf_err(out, "invalid algo (both|fnv1a64|sha256)");
-				return;
+			if (strncmp(line, "root=", 5) == 0) {
+				if (strlen(line + 5) >= sizeof root_raw) {
+					free(io_buf);
+					buf_err(out, "root path too long");
+					return;
+				}
+				strcpy(root_raw, line + 5);
+				continue;
 			}
-			continue;
+			if (strncmp(line, "algo=", 5) == 0) {
+				const char *a = line + 5;
+				if (strcmp(a, "both") == 0) { do_fnv = 1; do_sha = 1; }
+				else if (strcmp(a, "fnv1a64") == 0) { do_fnv = 1; do_sha = 0; }
+				else if (strcmp(a, "sha256") == 0) { do_fnv = 0; do_sha = 1; }
+				else {
+					free(io_buf);
+					buf_err(out, "invalid algo (both|fnv1a64|sha256)");
+					return;
+				}
+				continue;
+			}
 		}
 		if (npaths >= NATIVE_OPS_MAX_BATCH_FILES) {
 			free(io_buf);
@@ -1333,24 +1368,31 @@ static void handle_dmi_strip_batch(unsigned char *raw_payload, size_t payload_le
 	int in_place = 0;
 	char *entries[NATIVE_OPS_MAX_BATCH_FILES];
 	size_t nentries = 0;
+	int opts_done = 0;
 
 	char *cur = (char *)raw_payload;
 	char *line;
 	while ((line = next_line(&cur)) != NULL) {
 		if (!line[0]) continue;
-		if (strncmp(line, "root=", 5) == 0 && nentries == 0) {
-			if (strlen(line + 5) >= sizeof root_raw) { buf_err(out, "root path too long"); return; }
-			strcpy(root_raw, line + 5);
-			continue;
-		}
-		if (strncmp(line, "out_dir=", 8) == 0 && nentries == 0) {
-			if (strlen(line + 8) >= sizeof out_dir_raw) { buf_err(out, "out_dir path too long"); return; }
-			strcpy(out_dir_raw, line + 8);
-			continue;
-		}
-		if (strncmp(line, "in_place=", 9) == 0 && nentries == 0) {
-			in_place = (line[9] == '1');
-			continue;
+		if (!opts_done && nentries == 0) {
+			if (strcmp(line, "--") == 0) {
+				opts_done = 1;
+				continue;
+			}
+			if (strncmp(line, "root=", 5) == 0) {
+				if (strlen(line + 5) >= sizeof root_raw) { buf_err(out, "root path too long"); return; }
+				strcpy(root_raw, line + 5);
+				continue;
+			}
+			if (strncmp(line, "out_dir=", 8) == 0) {
+				if (strlen(line + 8) >= sizeof out_dir_raw) { buf_err(out, "out_dir path too long"); return; }
+				strcpy(out_dir_raw, line + 8);
+				continue;
+			}
+			if (strncmp(line, "in_place=", 9) == 0) {
+				in_place = (line[9] == '1');
+				continue;
+			}
 		}
 		if (nentries >= NATIVE_OPS_MAX_BATCH_FILES) {
 			buf_err(out, "too many items in batch");
@@ -1510,15 +1552,22 @@ static void handle_dmi_info_batch(unsigned char *raw_payload, size_t payload_len
 	char root_raw[NATIVE_OPS_MAX_PATH_BYTES] = "";
 	char *entries[NATIVE_OPS_MAX_BATCH_FILES];
 	size_t nentries = 0;
+	int opts_done = 0;
 
 	char *cur = (char *)raw_payload;
 	char *line;
 	while ((line = next_line(&cur)) != NULL) {
 		if (!line[0]) continue;
-		if (strncmp(line, "root=", 5) == 0 && nentries == 0) {
-			if (strlen(line + 5) >= sizeof root_raw) { buf_err(out, "root path too long"); return; }
-			strcpy(root_raw, line + 5);
-			continue;
+		if (!opts_done && nentries == 0) {
+			if (strcmp(line, "--") == 0) {
+				opts_done = 1;
+				continue;
+			}
+			if (strncmp(line, "root=", 5) == 0) {
+				if (strlen(line + 5) >= sizeof root_raw) { buf_err(out, "root path too long"); return; }
+				strcpy(root_raw, line + 5);
+				continue;
+			}
 		}
 		if (nentries >= NATIVE_OPS_MAX_BATCH_FILES) {
 			buf_err(out, "too many items in batch");
@@ -1845,20 +1894,27 @@ static void handle_png_greyscale_batch(unsigned char *raw_payload, size_t payloa
 	char out_dir_raw[NATIVE_OPS_MAX_PATH_BYTES] = "";
 	char *entries[NATIVE_OPS_MAX_BATCH_FILES];
 	size_t nentries = 0;
+	int opts_done = 0;
 
 	char *cur = (char *)raw_payload;
 	char *line;
 	while ((line = next_line(&cur)) != NULL) {
 		if (!line[0]) continue;
-		if (strncmp(line, "root=", 5) == 0 && nentries == 0) {
-			if (strlen(line + 5) >= sizeof root_raw) { buf_err(out, "root path too long"); return; }
-			strcpy(root_raw, line + 5);
-			continue;
-		}
-		if (strncmp(line, "out_dir=", 8) == 0 && nentries == 0) {
-			if (strlen(line + 8) >= sizeof out_dir_raw) { buf_err(out, "out_dir path too long"); return; }
-			strcpy(out_dir_raw, line + 8);
-			continue;
+		if (!opts_done && nentries == 0) {
+			if (strcmp(line, "--") == 0) {
+				opts_done = 1;
+				continue;
+			}
+			if (strncmp(line, "root=", 5) == 0) {
+				if (strlen(line + 5) >= sizeof root_raw) { buf_err(out, "root path too long"); return; }
+				strcpy(root_raw, line + 5);
+				continue;
+			}
+			if (strncmp(line, "out_dir=", 8) == 0) {
+				if (strlen(line + 8) >= sizeof out_dir_raw) { buf_err(out, "out_dir path too long"); return; }
+				strcpy(out_dir_raw, line + 8);
+				continue;
+			}
 		}
 		if (nentries >= NATIVE_OPS_MAX_BATCH_FILES) {
 			buf_err(out, "too many items in batch");

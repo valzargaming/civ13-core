@@ -210,9 +210,7 @@ static int spawn_helper(session_t *s, const char *helper, char *err, size_t errl
 		return 0;
 	}
 	snprintf(cmd, cl, "\"%s\"", helper);
-	char workdir[1200];
-	resolve_path(".", workdir, sizeof workdir);
-	BOOL ok = CreateProcessA(helper, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, workdir, &si, &pi);
+	BOOL ok = CreateProcessA(helper, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
 	free(cmd);
 	CloseHandle(child_in_r);
 	CloseHandle(child_out_w);

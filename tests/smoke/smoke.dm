@@ -3127,6 +3127,7 @@ var/global/smoke_failed = FALSE
 	smoke_check(isnull(bad_nops.noise_grid(0, 8)) && findtext(bad_nops.last_error, "dimensions") && isnull(bad_nops.noise_grid(4, 4, 0, 0.1, 1, 0.5, 2, "value", "quant8")), "native_ops noise_grid rejects invalid dimensions and binary DM format")
 	smoke_check(isnull(bad_nops.hash_files(list("../secret.txt"))) && findtext(bad_nops.last_error, "rejected"), "native_ops hash_files rejects path traversal before calling shim")
 	smoke_check(isnull(bad_nops.strip_dmi_batch(list("a.dmi\nroot=/tmp"))) && findtext(bad_nops.last_error, "invalid"), "native_ops rejects newline option injection in batch entries")
+	smoke_check(bad_nops.build_batch_payload(list("root=/tmp"), "/safe") == "root=/safe\n--\nroot=/tmp", "native_ops build_batch_payload emits '--' option terminator before entries")
 	smoke_check(isnull(bad_nops.strip_dmi_batch(list("b64:AAAA"))) && isnull(bad_nops.dmi_info_batch(list("b64:AAAA"))) && isnull(bad_nops.greyscale_png_batch(list("b64:AAAA"))), "native_ops batch helpers fail closed when helper is missing")
 	qdel(bad_nops)
 

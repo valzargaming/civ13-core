@@ -284,6 +284,59 @@ class TestNativeOpsHelper(unittest.TestCase):
         if symlink_name:
             self.assertEqual(by_path[symlink_name]["error"], "path rejected")
 
+    def test_batch_option_terminator_and_backslash_write(self):
+        root = self.tmp / "opt_term_root"
+        out_dir = self.tmp / "opt_term_out"
+        sub = root / "sub"
+        sub.mkdir(parents=True, exist_ok=True)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        dmi = make_test_dmi(16, 16, with_metadata=True, with_dmi_ztxt=True)
+        (sub / "nested.dmi").write_bytes(dmi)
+
+        # After '--', strings matching option syntax must be treated as entries, not options.
+        hres = json.loads(self.client.request(
+            "H",
+            f"root={root}\n--\nroot=/etc\nalgo=fnv1a64",
+        ).decode("utf-8"))
+        self.assertEqual(hres["count"], 2)
+        self.assertEqual(hres["errors"], 2)
+        self.assertEqual(hres["files"][0]["path"], "root=/etc")
+        self.assertEqual(hres["files"][0]["error"], "path rejected")
+        self.assertEqual(hres["files"][1]["path"], "algo=fnv1a64")
+
+        # Backslash relative path must normalize cleanly on POSIX and write inside out_dir/sub/.
+        sres = json.loads(self.client.request(
+            "S",
+            f"root={root}\nout_dir={out_dir}\n--\nroot=/etc\nsub\\nested.dmi",
+        ).decode("utf-8"))
+        self.assertEqual(sres["count"], 2)
+        self.assertEqual(sres["errors"], 1)
+        self.assertEqual(sres["items"][0]["input"], "root=/etc")
+        self.assertEqual(sres["items"][0]["error"], "path rejected")
+        self.assertEqual(sres["items"][1]["wrote"], 1)
+        self.assertTrue((out_dir / "sub" / "nested.dmi").is_file())
+        if os.name != "nt":
+            self.assertFalse((out_dir / "sub\\nested.dmi").exists())
+
+        ires = json.loads(self.client.request(
+            "I",
+            f"root={root}\n--\nroot=/etc",
+        ).decode("utf-8"))
+        self.assertEqual(ires["count"], 1)
+        self.assertEqual(ires["errors"], 1)
+        self.assertEqual(ires["items"][0]["input"], "root=/etc")
+        self.assertEqual(ires["items"][0]["error"], "path rejected")
+
+        if self.zlib_enabled:
+            gres = json.loads(self.client.request(
+                "G",
+                f"root={root}\nout_dir={out_dir}\n--\nroot=/etc",
+            ).decode("utf-8"))
+            self.assertEqual(gres["count"], 1)
+            self.assertEqual(gres["errors"], 1)
+            self.assertEqual(gres["items"][0]["input"], "root=/etc")
+            self.assertEqual(gres["items"][0]["error"], "path rejected")
+
     def test_dmi_strip_batch_preserves_ztxt_and_verifies_crc(self):
         root = self.tmp / "dmi_strip_root"
         out_dir = self.tmp / "dmi_strip_out"

@@ -189,6 +189,7 @@ var/global/datum/native_ops/core_native_ops_instance = null
 				last_error = "invalid batch option"
 				return null
 			lines += opt
+	lines += "--"
 	for (var/item in items)
 		if (!istext(item) || !length(item) || findtext(item, "\n") || findtext(item, cr))
 			last_error = "invalid batch entry"
