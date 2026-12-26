@@ -2491,3 +2491,35 @@ var/global/smoke_failed = FALSE
 	smoke_check(!life_reply["busy"] && isnull(life_reply["operation"]) && life_reply["error"] == "save_failed", "a throwing save_for_stop still clears busy and operation")
 	slow_job = smoke_agent(api, "bot", good, "job", list("job" = slow_id))
 	smoke_check(slow_job["ok"] && slow_job["result"]["done"] && slow_job["result"]["result"] == 42, "a job reports its result once the call finishes")
+
+	// sidecar_http: game-neutral loopback proc-http client validation and round-trip.
+	var/datum/smoke_sidecar_http_transport/sidecar_t = new
+	sidecar_t.expected_token = "fedcba9876543210fedcba9876543210"
+	var/datum/sidecar_http/sidecar_h = core_sidecar_http()
+	sidecar_h.disable()
+	smoke_check(!sidecar_h.configure(80, sidecar_t.expected_token) && sidecar_h.last_error == "invalid_port", "sidecar_http refuses privileged ports")
+	smoke_check(!sidecar_h.configure(45301, "short") && sidecar_h.last_error == "invalid_token", "sidecar_http refuses short tokens")
+	smoke_check(sidecar_h.configure(45301, sidecar_t.expected_token), "sidecar_http accepts valid loopback config")
+	sidecar_h.http_transport = CALLBACK(sidecar_t, /datum/smoke_sidecar_http_transport/proc/handle)
+	smoke_check(sidecar_h.should_route_url("https://example.invalid/webhook"), "sidecar_http routes outbound https URLs")
+	smoke_check(!sidecar_h.should_route_url("http://127.0.0.1:45300/objects/a"), "sidecar_http refuses loopback recursion")
+	smoke_check(!sidecar_h.should_route_url("file:///etc/passwd"), "sidecar_http refuses non-http schemes")
+	smoke_check(isnull(sidecar_h.send_request("GET", "file:///etc/passwd")) && sidecar_h.last_error == "invalid_url", "sidecar_http send_request fails closed on file URL")
+	var/list/sidecar_res = sidecar_h.send_request("POST", "https://example.invalid/hook", "{\"ok\":1}", list("X-Test" = "1"))
+	smoke_check(islist(sidecar_res) && sidecar_res["ok"] && sidecar_res["status_code"] == 200 && sidecar_res["body"] == "routed-ok" && sidecar_res["stubbed"], "sidecar_http unwraps sink envelope")
+	smoke_check(sidecar_t.last_url == "http://127.0.0.1:45301/request" && sidecar_t.calls == 1, "sidecar_http posts to loopback /request once")
+	sidecar_h.disable()
+
+/datum/smoke_sidecar_http_transport
+	var/expected_token = ""
+	var/last_url = ""
+	var/calls = 0
+
+/datum/smoke_sidecar_http_transport/proc/handle(method, url, body, list/headers)
+	calls++
+	last_url = url
+	if (method != "POST" || url != "http://127.0.0.1:45301/request")
+		return json_encode(list("ok" = FALSE, "error" = "bad_target"))
+	if (!islist(headers) || headers["X-Service-Token"] != expected_token)
+		return json_encode(list("ok" = FALSE, "error" = "unauthorized"))
+	return json_encode(list("ok" = TRUE, "stubbed" = TRUE, "status" = 200, "body" = "routed-ok"))
