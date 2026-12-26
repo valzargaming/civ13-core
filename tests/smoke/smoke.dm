@@ -241,6 +241,61 @@
 	SIGNAL_HANDLER
 	CRASH("smoke bad handler")
 
+/datum/smoke_ear/proc/on_ring_null(datum/source)
+	SIGNAL_HANDLER
+	heard++
+	return null
+
+/datum/smoke_ear/proc/on_ring_unreg(datum/source, datum/smoke_ear/other)
+	SIGNAL_HANDLER
+	heard++
+	other.UnregisterSignal(source, "sm_reent")
+	return 1
+
+/datum/component/smoke_keyed
+	dupe_key = "smoke_custom_key"
+
+/datum/component/smoke_unique
+	dupe_mode = COMPONENT_DUPE_UNIQUE
+
+/datum/subsystem/smoke_reentrant_probe
+	name = null
+	wait = 1
+	priority = 50
+	var/datum/scheduler/host = null
+	var/runs = 0
+	var/reenter = FALSE
+	var/reentered = FALSE
+
+/datum/subsystem/smoke_reentrant_probe/fire(resumed)
+	runs++
+	if (reenter && host)
+		reenter = FALSE
+		reentered = TRUE
+		next_fire = world.time + 9999
+		host.run_tick()
+
+/datum/subsystem/smoke_bg_probe
+	name = null
+	wait = 1
+	priority = 10
+	flags = SS_BACKGROUND
+	var/runs = 0
+
+/datum/subsystem/smoke_bg_probe/fire(resumed)
+	runs++
+
+/datum/subsystem/smoke_more_probe
+	name = null
+	wait = 1
+	priority = 40
+	var/runs = 0
+
+/datum/subsystem/smoke_more_probe/fire(resumed)
+	runs++
+	if (!resumed)
+		share_spent()
+
 /datum/component/smoke_heat
 	var/heat = 0
 
@@ -2195,8 +2250,8 @@ var/global/smoke_failed = FALSE
 	tag_a.RemoveElement(/datum/element/smoke_tag, "red")
 	qdel(tag_b)
 	smoke_check(!HAS_TRAIT(tag_a, "tagged_red") && HAS_TRAIT(tag_a, "tagged_blue") && !HAS_TRAIT(tag_b, "tagged_red"), "an element detaches when removed and when its target is destroyed")
-	smoke_check(isnull(tag_a.AddElement(/datum/element/smoke_objects_only)) && isnull(element_instances()["[/datum/element/smoke_objects_only]"]) && new /obj/smoke_item(locate(1, 1, 1)).AddElement(/datum/element/smoke_objects_only), "an element can refuse a target without caching the refused instance")
-	smoke_check(element_key(/datum/element/smoke_tag, list(list(1, 2))) != element_key(/datum/element/smoke_tag, list(list(1, 3))), "bespoke element keys distinguish list arguments")
+	smoke_check(isnull(tag_a.AddElement(/datum/element/smoke_objects_only)) && isnull(element_instances()[/datum/element/smoke_objects_only]) && isnull(element_instances()["[/datum/element/smoke_objects_only]"]) && new /obj/smoke_item(locate(1, 1, 1)).AddElement(/datum/element/smoke_objects_only) && istype(element_instances()[/datum/element/smoke_objects_only], /datum/element/smoke_objects_only), "an element can refuse a target without caching the refused instance and caches non-bespoke elements by path")
+	smoke_check(element_key(/datum/element/smoke_objects_only, null) == /datum/element/smoke_objects_only && element_key(/datum/element/smoke_tag, list(list(1, 2))) != element_key(/datum/element/smoke_tag, list(list(1, 3))), "non-bespoke element_key returns path and bespoke element keys distinguish list arguments")
 
 	// Rulesets.
 	var/datum/round_rules/rr = round_rules()
@@ -3612,6 +3667,144 @@ var/global/smoke_failed = FALSE
 	qdel(fv_cl_mob)
 	qdel(fv)
 	qdel(fv_box)
+
+	// DM core hotpath optimization parity checks.
+	// 1. Scheduler init tick limit, single-tick init wait_for_tick, post-init backoff, and run_tick scratch queue reuse/re-entrancy.
+	smoke_check(scheduler_init_tick_limit == 95, "scheduler_init_tick_limit defaults to 95")
+	var/saved_opt_init = sched.initialized
+	var/saved_opt_tick_lim = scheduler_tick_limit
+	var/saved_opt_init_lim = scheduler_init_tick_limit
+	sched.initialized = FALSE
+	scheduler_tick_limit = -1
+	scheduler_init_tick_limit = 1000
+	sleep(1)
+	var/t_opt_start = world.time
+	CHECK_TICK
+	smoke_check(world.time == t_opt_start, "CHECK_TICK uses scheduler_init_tick_limit while uninitialized")
+	scheduler_init_tick_limit = -1
+	sleep(1)
+	t_opt_start = world.time
+	wait_for_tick()
+	smoke_check(world.time - t_opt_start <= world.tick_lag * 1.5, "wait_for_tick sleeps only one tick while uninitialized")
+	sched.initialized = TRUE
+	sleep(1)
+	t_opt_start = world.time
+	wait_for_tick()
+	smoke_check(world.time - t_opt_start >= world.tick_lag * 6, "wait_for_tick keeps 1+2+4 tick exponential backoff after initialization")
+	sched.initialized = saved_opt_init
+	scheduler_tick_limit = saved_opt_tick_lim
+	scheduler_init_tick_limit = saved_opt_init_lim
+	// run_tick scratch queue reuse, priority/background/wants_more ordering, and re-entrancy.
+	var/datum/scheduler/opt_sched = new
+	var/datum/subsystem/smoke_reentrant_probe/opt_main = new
+	var/datum/subsystem/smoke_bg_probe/opt_bg = new
+	var/datum/subsystem/smoke_more_probe/opt_more = new
+	opt_main.host = opt_sched
+	opt_sched.subsystems = list(opt_main, opt_more, opt_bg)
+	for (var/datum/subsystem/S in opt_sched.subsystems)
+		S.initialized = TRUE
+		S.next_fire = 0
+	opt_sched.run_tick()
+	smoke_check(opt_main.runs == 1 && opt_bg.runs == 1 && opt_more.runs == 2 && opt_sched._tick_queue && opt_sched._tick_queue.len == 0 && opt_sched._tick_background && opt_sched._tick_background.len == 0, "run_tick reuses scratch queues across priority, background, and wants_more")
+	opt_main.reenter = TRUE
+	opt_main.next_fire = 0
+	opt_bg.next_fire = world.time + 9999
+	opt_more.next_fire = world.time + 9999
+	opt_sched.run_tick()
+	smoke_check(opt_main.runs == 2 && opt_main.reentered && opt_bg.runs == 1 && opt_sched._tick_queue && opt_sched._tick_queue.len == 0, "run_tick handles re-entrant invocation without clobbering outer scratch queues")
+
+	// 2. Signals: single & multi register/unregister, empty list, null return, single-listener error catch, re-entrant unregister, multi-del pruning, and direct _clear_signals().
+	var/datum/smoke_bell/sig_t1 = new
+	var/datum/smoke_bell/sig_t2 = new
+	var/datum/smoke_ear/sig_l1 = new
+	var/datum/smoke_ear/sig_l2 = new
+	var/datum/smoke_ear/sig_l3 = new
+	sig_l1.RegisterSignal(sig_t1, list(), TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	smoke_check(isnull(sig_l1._signal_procs) && isnull(sig_t1._signal_listeners), "RegisterSignal ignores empty signal list without allocating")
+	sig_l1.RegisterSignal(sig_t1, list("sm_a", "sm_b"), TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	smoke_check(sig_l1.is_registered(sig_t1, "sm_a") && sig_l1.is_registered(sig_t1, "sm_b") && SEND_SIGNAL(sig_t1, "sm_a", 2) == 2 && SEND_SIGNAL(sig_t1, "sm_b", 3) == 2 && sig_l1.heard == 5, "multi-signal RegisterSignal registers every signal")
+	sig_l1.UnregisterSignal(sig_t1, list("sm_a", "sm_b"))
+	smoke_check(isnull(sig_l1._signal_procs) && isnull(sig_t1._signal_listeners), "multi-signal UnregisterSignal clears empty maps")
+	sig_l1.RegisterSignal(sig_t1, "sm_null", TYPE_PROC_REF(/datum/smoke_ear, on_ring_null))
+	var/sm_null_res = SEND_SIGNAL(sig_t1, "sm_null")
+	smoke_check(!isnull(sm_null_res) && sm_null_res == 0 && sig_l1.heard == 6, "single-listener handler returning null coerces to 0")
+	sig_l1.RegisterSignal(sig_t1, "sm_bad", TYPE_PROC_REF(/datum/smoke_ear, on_ring_badly))
+	var/sm_bad_res = SEND_SIGNAL(sig_t1, "sm_bad")
+	smoke_check(!isnull(sm_bad_res) && sm_bad_res == 0, "single-listener handler error is caught cleanly")
+	sig_l1.RegisterSignal(sig_t1, "sm_reent", TYPE_PROC_REF(/datum/smoke_ear, on_ring_unreg))
+	sig_l2.RegisterSignal(sig_t1, "sm_reent", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	var/reent_res = SEND_SIGNAL(sig_t1, "sm_reent", sig_l2)
+	smoke_check(reent_res == 1 && !sig_l2.is_registered(sig_t1, "sm_reent") && sig_t1._signal_listeners["sm_reent"] == sig_l1, "multi-listener re-entrant unregister skips removed listener")
+	var/datum/smoke_ear/del_a = new
+	var/datum/smoke_ear/del_b = new
+	del_a.RegisterSignal(sig_t2, "sm_del2", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	del_b.RegisterSignal(sig_t2, "sm_del2", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	sig_l3.RegisterSignal(sig_t2, "sm_del2", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	del(del_a)
+	del(del_b)
+	smoke_check(SEND_SIGNAL(sig_t2, "sm_del2", 1) == 2 && sig_t2._signal_listeners["sm_del2"] == sig_l3, "multi-listener deferred prune removes multiple deleted listeners and collapses to lone survivor")
+	del_a = new
+	del_b = new
+	del_a.RegisterSignal(sig_t2, "sm_del0", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	del_b.RegisterSignal(sig_t2, "sm_del0", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	del(del_a)
+	del(del_b)
+	smoke_check(SEND_SIGNAL(sig_t2, "sm_del0", 1) == 0 && (!sig_t2._signal_listeners || !("sm_del0" in sig_t2._signal_listeners)), "multi-listener deferred prune drops key when all listeners are deleted")
+	// Direct _clear_signals() with self-signal, single/multi outgoing, and single/multi incoming.
+	sig_l1.RegisterSignal(sig_l1, "sm_self", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	sig_l1.RegisterSignal(sig_t1, "sm_mix", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	sig_l2.RegisterSignal(sig_t1, "sm_mix", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	sig_l3.RegisterSignal(sig_l1, "sm_in", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	sig_l2.RegisterSignal(sig_l1, "sm_in", TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	sig_l1._clear_signals()
+	smoke_check(isnull(sig_l1._signal_procs) && isnull(sig_l1._signal_listeners) && sig_t1._signal_listeners["sm_mix"] == sig_l2 && !sig_l3.is_registered(sig_l1, "sm_in") && sig_l3.is_registered(sig_t2, "sm_del2") && !sig_l2.is_registered(sig_l1, "sm_in"), "_clear_signals tears down self, outgoing, and incoming registrations cleanly")
+	qdel(sig_t1)
+	qdel(sig_t2)
+	qdel(sig_l1)
+	qdel(sig_l2)
+	qdel(sig_l3)
+
+	// 3. Components & elements fast paths.
+	var/datum/smoke_bell/ce_host = new
+	var/datum/component/smoke_keyed/ck = ce_host.AddComponent(/datum/component/smoke_keyed)
+	smoke_check(ck && ce_host.GetComponent(/datum/component/smoke_keyed) == ck && ce_host._components["smoke_custom_key"] == ck, "AddComponent caches keyed no-arg component cleanly")
+	var/datum/component/smoke_unique/cu = ce_host.AddComponent(/datum/component/smoke_unique)
+	smoke_check(ce_host.AddComponent(/datum/component/smoke_unique, "ignored") == cu, "COMPONENT_DUPE_UNIQUE returns existing instance without copying args")
+	var/datum/component/smoke_once/co = ce_host.AddComponent(/datum/component/smoke_once, 4)
+	smoke_check(ce_host.AddComponent(/datum/component/smoke_once, 6) == co && co.times == 10, "COMPONENT_DUPE_UNIQUE_PASSARGS forwards args via Insert")
+	var/obj/smoke_item/el_obj = new(locate(1, 1, 1))
+	var/datum/element/el_inst = el_obj.AddElement(/datum/element/smoke_objects_only)
+	smoke_check(el_inst && element_instances()[/datum/element/smoke_objects_only] == el_inst && isnull(element_instances()["[/datum/element/smoke_objects_only]"]), "non-bespoke AddElement keys by path without string formatting")
+	el_obj.RemoveElement(/datum/element/smoke_objects_only)
+	el_obj.RemoveElement(null)
+	smoke_check(!el_inst.is_registered(el_obj, COMSIG_QDELETED), "non-bespoke RemoveElement detaches cleanly and ignores non-paths")
+	qdel(ce_host)
+	qdel(el_obj)
+
+	// 4. Places scalar vertical walk & open-below / in-range parity.
+	var/datum/core_hooks/places_old_hooks = core_hooks_instance
+	core_hooks_instance = new /datum/core_hooks/smoke
+	smoke_floors = list("2,2,1,0")
+	smoke_holes = list("3,2")
+	var/turf/pc_a = locate(2, 2, 1)
+	var/turf/pc_b = locate(3, 2, 1)
+	var/turf/pc_b_top = locate(3, 2, 2)
+	var/obj/smoke_thing/pc_low = new(pc_b, -1)
+	var/obj/smoke_thing/pc_hi = new(pc_b_top, 0)
+	var/obj/smoke_thing/pc_blocked_low = new(pc_a, 0)
+	var/obj/smoke_thing/pc_blocked_hi = new(pc_a, 1)
+	smoke_check(!place_open_below(pc_a, 1) && place_open_below(pc_b, 1) && place_open_below(pc_b_top, 0) && !place_open_below(locate(2, 2, 2), 0) && !place_open_below(pc_b, -1), "place_open_below matches storey and z-level openness without allocating /datum/place")
+	var/list/down_walk = vertical_path(pc_b_top, 0, -5)
+	smoke_check(down_walk.len == 3 && down_walk[1].turf == pc_b && down_walk[1].storey == 1 && down_walk[3].storey == -1, "vertical_path walks downward across z-levels and storeys")
+	smoke_check(places_connected(pc_low, pc_hi) && !places_connected(pc_blocked_low, pc_blocked_hi) && !column_reaches(null, null), "places_connected and column_reaches match via scalar column walk")
+	var/list/r0 = places_in_range(pc_low, 0, 0)
+	var/list/r3 = places_in_range(pc_low, 0, 3)
+	smoke_check((pc_low in r0) && !(pc_hi in r0) && (pc_low in r3) && (pc_hi in r3), "places_in_range matches for vertical=0 and vertical>0")
+	qdel(pc_low)
+	qdel(pc_hi)
+	qdel(pc_blocked_low)
+	qdel(pc_blocked_hi)
+	core_hooks_instance = places_old_hooks
 
 /datum/smoke_http_client_transport
 	var/calls = 0
