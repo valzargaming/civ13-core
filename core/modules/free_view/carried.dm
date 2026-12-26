@@ -224,7 +224,8 @@
 		for (var/list/piece as anything in solids[A][3])
 			if (piece.len < 12 || piece[11] == lean)
 				continue
-			var/list/place = lean ? fv_place_turned(piece[12], lean) : piece[12].Copy()
+			var/list/base_place = piece[12]
+			var/list/place = lean ? fv_place_turned(base_place, lean) : base_place.Copy()
 			piece[10] = place
 			var/key
 			if (place.len == 4)

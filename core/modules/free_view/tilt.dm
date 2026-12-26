@@ -1382,7 +1382,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 					continue
 		if (stale || isnull(raised_blanks[T]) || raised_blanks_inv[T] != see_inv || raised_blanks_los[T] != blanks_sig)
 			raised_blanks_sync(T, see_inv, blanks_sig, hidden, loft_blanked, fresh, gone)
-		var/floor_only = sp && !sp[1].len && !sp[2].len && !sp[TILT_AJAR].len && !sp[5] && T != centre
+		var/floor_only = sp && !length(sp[1]) && !length(sp[2]) && !length(sp[TILT_AJAR]) && !sp[5] && T != centre
 		var/key
 		if (floor_only)
 			key = "F,[cut],[fv_ground_of(T)],[turned ? turned[1] : null],[!!lean]"
@@ -1515,9 +1515,11 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			if (istype(was) && istype(I) && was.floor_info && I.floor_info)
 				same_art = was.floor_info[1] == I.floor_info[1] && was.floor_info[2] == I.floor_info[2]
 			else if (istype(was) && istype(I) && was.tex_info && I.tex_info)
-				same_art = (was.tex_info ~= I.tex_info) && (tilt_laid(was).len == tilt_laid(I).len)
-				if (same_art && tilt_laid(I).len > 1)
-					same_art = (tilt_laid(was)[tilt_laid(was).len] == tilt_laid(I)[tilt_laid(I).len])
+				var/list/was_laid = tilt_laid(was)
+				var/list/i_laid = tilt_laid(I)
+				same_art = (was.tex_info ~= I.tex_info) && (was_laid.len == i_laid.len)
+				if (same_art && i_laid.len > 1)
+					same_art = (was_laid[was_laid.len] == i_laid[i_laid.len])
 			else if (istype(was) && istype(I) && !was.faced && !I.faced && !was.overlays.len && !I.overlays.len)
 				same_art = (was.icon == I.icon && was.icon_state == I.icon_state)
 			else
