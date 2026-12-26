@@ -3449,7 +3449,78 @@ var/global/smoke_failed = FALSE
 	cd_mob.creature_depth_keep_together(TRUE)
 	cd_mob.creature_depth_show()
 	smoke_check(!cd_mob.creature_depth_hidden && isnull(cd_mob.render_target) && abs(cd_mob.layer - (MOB_LAYER + 0.02)) < 0.0001 && (cd_mob.appearance_flags & KEEP_TOGETHER) && isnull(cd_mob.creature_depth_images) && !(cd_mob in creature_depth_hidden_mobs()), "creature_depth_show restores direct rendering, true layer, KEEP_TOGETHER, and prunes hidden list")
+	cd_mob.step_y = -16
+	smoke_check(creature_depth_inside(cd_mob, NORTH) > 0 && creature_depth_inside(cd_mob, SOUTH) < 0 && order_inside(cd_mob, 0, 1) > 0, "creature_depth_inside and order_inside break sub-tile step ties toward the viewer")
 	qdel(cd_mob)
+
+	// Free-view PR 2 core 2.5D renderer: pure geometry, shader collapse, sprite slicing, and /datum/free_view lifecycle.
+	smoke_check(free_view_blend_rgb("#fe8040", "#000000", 0.5) == "#7f4020" && tilt_lit("#ff8040", "#808080") == "#804020", "free_view_blend_rgb and tilt_lit blend and multiply hex colors")
+	var/list/fv_so = free_view_screen_offset(10, 20, 90)
+	smoke_check(fv_so[1] == -20 && fv_so[2] == 10 && free_view_quarter(134) == 90 && free_view_quarter(136) == 180, "free_view_screen_offset and free_view_quarter match quarter projections")
+	var/matrix/fv_up = free_view_upright(0, 0, null, TILT_SQUASH, 32)
+	smoke_check(abs(fv_up.e - (1 / TILT_SQUASH)) < 0.01 && abs(fv_up.f - (32 / TILT_SQUASH)) < 0.01, "free_view_upright counter-squashes height and lifts vertically")
+	var/matrix/fv_bm = free_view_beam(90, 0, list(4, 8), 0, TILT_SQUASH, 16)
+	smoke_check(abs(fv_bm.b + 1) < 0.01 && abs(fv_bm.d - 1) < 0.01 && abs(fv_bm.c - 4) < 0.01 && abs(fv_bm.f - 38.4) < 0.05, "free_view_beam aligns beam transform with quarter and emitter anchor")
+	var/list/fv_sub = free_view_between(list(matrix(), matrix(1, 0, 10, 0, 1, 20)), 2)
+	smoke_check(fv_sub.len == 3 && abs(fv_sub[2].c - 5) < 0.01 && abs(fv_sub[2].f - 10) < 0.01, "free_view_between subdivides consecutive transforms linearly")
+	smoke_check(free_view_step_at(list(1, 2), 3) == 5 && free_view_step_time(list(1, 2), 3) == 2 && free_view_steps(list(3, 1, 1)).len == 2, "order.dm step timing helpers aggregate scalar and list durations")
+	var/list/fv_flat_m = list(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1, 0.5, 0.25, 0.75, 0)
+	var/list/fv_grad_m = list(0.2,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1, 0.5, 0.25, 0.75, 0)
+	smoke_check(tilt_uniform_rgb(fv_flat_m) == "#7f3fbf" && isnull(tilt_uniform_rgb(fv_grad_m)), "tilt_uniform_rgb collapses flat 20-float matrices and preserves visible gradients")
+	var/image/free_view_picture/fv_sh = new('core/icons/free_view_tiles.dmi', null, "light")
+	tilt_shade(fv_sh, fv_flat_m, 'core/icons/free_view_tiles.dmi')
+	smoke_check(fv_sh.icon_state == "white" && fv_sh.color == "#7f3fbf", "tilt_shade collapses flat plain face to 1-pass white tint")
+	tilt_shade(fv_sh, fv_grad_m, 'core/icons/free_view_tiles.dmi')
+	smoke_check(fv_sh.icon_state == "light" && islist(fv_sh.color), "tilt_shade switches back to 20-float light LUT on gradient")
+	var/list/fv_art = tilt_art('core/icons/free_view_tiles.dmi', "white", SOUTH)
+	smoke_check(fv_art && fv_art[1] == 1 && fv_art[2] == 32 && fv_art[3] == 1 && fv_art[4] == 32 && lowertext(fv_art[6]) == "#ffffff" && !isnull(tilt_back(fv_art)), "tilt_art and tilt_back extract bounds, side texture, lid color, and back face")
+	var/list/fv_tbl_art = tilt_table_art('core/icons/free_view_tiles.dmi', "white", SOUTH, 5, "white")
+	smoke_check(fv_tbl_art && fv_tbl_art[1] && fv_tbl_art[2] && fv_tbl_art[3] == 16, "tilt_table_art slices table top, skirt, and edge reach")
+	var/list/fv_seat = tilt_seat_art(icon('core/icons/free_view_tiles.dmi', "white", SOUTH, 1), icon('core/icons/free_view_tiles.dmi', "white", SOUTH, 1))
+	smoke_check(fv_seat && fv_seat.len == 7 && fv_seat[6] == 32, "tilt_seat_art slices chair front, seat, back, and rear")
+	var/turf/fv_turf = locate(3, 3, 1)
+	var/obj/fv_box = new(fv_turf)
+	fv_box.icon = 'core/icons/free_view_tiles.dmi'
+	fv_box.icon_state = "white"
+	var/list/fv_sofa = tilt_sofa_art(fv_box)
+	smoke_check(fv_sofa && fv_sofa["seat"] && fv_sofa["back"] && fv_sofa["rear"], "tilt_sofa_art slices generic sofa faces without hardcoded sofa types")
+	var/datum/free_view/fv = new(null)
+	fv.fv_tiles_ic = 'core/icons/free_view_tiles.dmi'
+	fv.centre = fv_turf
+	fv.depth_update(45)
+	var/list/fv_rp = fv.raised_piece(fv_turf, null, "#808080", "front", 0, TILT_STOREY, TILT_FACE, 0, TRUE)
+	var/image/free_view_picture/fv_rpi = fv_rp[1]
+	smoke_check(istype(fv_rpi) && fv_rpi.plain_pos && fv_rpi.tilt_key == "front,0,[TILT_STOREY]" && fv_rpi.icon_state == "white" && fv_rpi.plane == fv.tilt_plane, "raised_piece builds 1-pass uniform face with draw_raised_fast metadata")
+	var/list/fv_sp_box = fv.solid_pieces(fv_box, TILT_SHAPE_BOX, NORTH | SOUTH | EAST | WEST)
+	var/list/fv_sp_chair = fv.solid_pieces(fv_box, TILT_SHAPE_CHAIR, NORTH | SOUTH | EAST | WEST)
+	var/list/fv_sp_sofa = fv.solid_pieces(fv_box, TILT_SHAPE_SOFA, NORTH | SOUTH | EAST | WEST)
+	var/list/fv_sp_face = fv.solid_pieces(fv_box, TILT_SHAPE_FACE, SOUTH | EAST)
+	smoke_check(fv_sp_box.len >= 5 && fv_sp_chair.len >= 5 && fv_sp_sofa.len >= 5 && fv_sp_face.len == 1, "solid_pieces builds 3D faces for BOX, CHAIR, SOFA, and FACE shapes")
+	var/list/fv_kept = fv.raised_keep(list(fv_rp), list(fv.raised_piece(fv_turf, null, "#808080", "front", 0, TILT_STOREY, TILT_FACE, 0, TRUE)), FALSE)
+	smoke_check(fv_kept[fv_rpi], "raised_keep reuses identical raised wall images")
+	var/list/fv_skeep = fv.solid_keep(fv_sp_face, fv.solid_pieces(fv_box, TILT_SHAPE_FACE, SOUTH | EAST))
+	smoke_check(fv_skeep[fv_sp_face[1][1]], "solid_keep reuses identical solid furniture images")
+	fv.fade_in(fv_rpi)
+	smoke_check(fv.fades[fv_rpi] && fv_rpi.alpha == 0, "fade_in registers active fade starting at alpha 0")
+	fv.tip_from = 0
+	fv.tip_to = 1
+	fv.tip_start = world.time
+	fv.tip_time = 10
+	smoke_check(abs(fv.tip_at(world.time + 5) - 0.75) < 0.01, "tip_at applies quadratic ease-out interpolation")
+	var/list/fv_gm = fv.straight_gm_of(list(matrix(), matrix()), list(free_view_ground_matrix(0, TILT_SQUASH), free_view_ground_matrix(15, TILT_SQUASH)))
+	smoke_check(fv_gm.len == 2 && fv_gm[1].len == 10 && abs(fv_gm[1][5] - TILT_SQUASH) < 0.01, "straight_gm_of pre-multiplies ground and picture matrices")
+	fv.frustum_active = TRUE
+	fv.frustum_vecs = list(list(0, 1, 3, 3))
+	fv.clear_raised(FALSE)
+	smoke_check(!fv.frustum_active && isnull(fv.frustum_vecs), "clear_raised(FALSE) clears frustum_active and frustum_vecs")
+	var/list/fv_dw_piece = fv.raised_piece(fv_box, null, "#808080", "top", TILT_STOREY, 0, TILT_TOP, 0, TRUE)
+	fv.raised[fv_turf] = list("", list(fv_dw_piece), null, 0, 99, 0, 0)
+	fv.raised_from = fv_turf
+	var/list/fv_dw_gone = list()
+	fv.door_wall_anew(fv_box, fv_dw_gone)
+	smoke_check(!fv.raised[fv_turf] && isnull(fv.raised_from) && fv_dw_gone.len == 1, "door_wall_anew drops existing wall on shut door turf so wall redraws after door blank")
+	qdel(fv)
+	qdel(fv_box)
 
 /datum/smoke_http_client_transport
 	var/calls = 0
