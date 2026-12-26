@@ -113,6 +113,10 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/save_in_progress()
 	return FALSE
 
+/// Configured root directory for stream-save scratch files, or null to use the default ("data/scratch-saves/").
+/datum/core_hooks/proc/persistence_scratch_dir()
+	return null
+
 /// Path to the rust_g native library if present on disk, or null when absent (fail closed).
 /datum/core_hooks/proc/rust_g_library()
 	var/arch_suffix = ""

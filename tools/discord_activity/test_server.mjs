@@ -1,0 +1,526 @@
+/**
+ * Standalone tests for tools/discord_activity/ (server.mjs, topic.mjs, sprites.mjs, public/*).
+ * Mocks byond-devtools (`decodeDmi`), Topic TCP, Discord OAuth, and optional plugins so tests
+ * run with `node --test` in civ13-core with zero external checkouts or npm installs.
+ */
+import assert from 'node:assert/strict';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, beforeEach, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import {
+  checkConfig,
+  createApp,
+  DEFAULT_GAME_ID,
+  DEFAULT_TGUI_DIR,
+  DEFAULT_TGUI_REGEX,
+  deviceOf,
+  pageForFrame,
+  parseCliArgs,
+  playRequest,
+  PROFILE_ORIGIN,
+  SESSION_COOKIE,
+  signedUser,
+  spacing,
+} from './server.mjs';
+import { iconPath, pngOf, spriteOf } from './sprites.mjs';
+import { decodeTopic, encodeTopic, Game } from './topic.mjs';
+
+const APP = '1111111111111111111';
+const SERVER = '3333333333333333333';
+const ADA = '2222222222222222222';
+const TOM = '2222222222222222223';
+const TOKEN = 'a'.repeat(48);
+const keys = generateKeyPairSync('ed25519');
+const otherKeys = generateKeyPairSync('ed25519');
+const PUBLIC = keys.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
+
+const mockDecodeDmi = () => ({
+  width: 2,
+  height: 2,
+  sheet: { width: 2, height: 2 },
+  findState: name => (name === '' || name === 'idle' ? { name, frames: 1, dirs: 1 } : null),
+  frameIndex: (_state, dir) => (dir === 2 ? 0 : -1),
+  frame: () => new Uint8Array([
+    255, 0, 0, 255, 0, 255, 0, 255,
+    0, 0, 255, 255, 255, 255, 255, 255,
+  ]),
+});
+
+function signedHeaders(change = {}, key = keys.privateKey) {
+  const now = Math.floor(Date.now() / 1000);
+  const who = { application_id: APP, user_id: ADA, guild_id: SERVER, created_at: now, expires_at: now + 3600, ...change };
+  const bytes = Buffer.from(JSON.stringify(who));
+  return {
+    'X-Signature-Ed25519': sign(null, bytes, key).toString('base64'),
+    'X-Signature-Timestamp': String(who.created_at),
+    'X-Discord-Proxy-Payload': bytes.toString('base64'),
+  };
+}
+
+function encodeReply(body) {
+  const text = Buffer.from(JSON.stringify(body));
+  const out = Buffer.alloc(text.length + 6);
+  out.writeUInt16BE(0x83, 0);
+  out.writeUInt16BE(text.length + 2, 2);
+  out[4] = 6;
+  text.copy(out, 5);
+  return out;
+}
+
+const cookiesOf = res => res.headers.getSetCookie();
+const cookieValue = (cookies, name) => cookies.map(c => c.split(';')[0]).find(c => c.startsWith(name + '=')) ?? null;
+
+function pretendDiscord({ code = 'good', token = 'access-token', user = ADA, guilds = [SERVER] } = {}) {
+  const calls = [];
+  return {
+    calls,
+    authorizeUrl({ redirectUri, state, challenge, guilds: withGuilds }) {
+      calls.push({ op: 'authorize', redirectUri, state, challenge, guilds: withGuilds });
+      const query = new URLSearchParams({
+        response_type: 'code',
+        client_id: APP,
+        scope: withGuilds ? 'identify guilds' : 'identify',
+        redirect_uri: redirectUri,
+        state,
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+      });
+      return `https://discord.test/oauth2/authorize?${query}`;
+    },
+    async exchange(params) { calls.push({ op: 'exchange', ...params }); return params.code === code ? token : null; },
+    async user(access) { calls.push({ op: 'user', access }); return access === token ? user : null; },
+    async guilds(access) { calls.push({ op: 'guilds', access }); return access === token ? guilds : null; },
+  };
+}
+
+let tempRoot;
+const sockets = new Set();
+let topicServer, topicHandler, topicAsked;
+
+before(async () => {
+  tempRoot = await mkdtemp(path.join(os.tmpdir(), 'civ13-core-da-'));
+  await mkdir(path.join(tempRoot, 'gaia', 'icons'), { recursive: true });
+  await mkdir(path.join(tempRoot, 'gaia', 'UI', 'tgui'), { recursive: true });
+  await writeFile(path.join(tempRoot, 'gaia', 'icons', 'a.dmi'), 'x');
+  await writeFile(path.join(tempRoot, 'gaia', 'UI', 'tgui', 'civ13-tgui-bootstrap.js'), 'console.log(1);');
+  await writeFile(path.join(tempRoot, 'secret.dmi'), 'x');
+  await symlink(path.join(tempRoot, 'secret.dmi'), path.join(tempRoot, 'gaia', 'icons', 'link.dmi'));
+  await writeFile(path.join(tempRoot, 'discordplay-token.txt'), `${TOKEN}\n`);
+  topicAsked = [];
+  topicHandler = () => ({ ok: 1, result: { watch: 1, frame: 1, part: 1, parts: 1, text: '{}' } });
+  topicServer = net.createServer(socket => {
+    sockets.add(socket);
+    let buffer = Buffer.alloc(0);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('data', chunk => {
+      buffer = Buffer.concat([buffer, chunk]);
+      while (buffer.length >= 4) {
+        const len = buffer.readUInt16BE(2);
+        if (buffer.length < 4 + len) break;
+        const query = buffer.toString('latin1', 9, 4 + len - 1);
+        buffer = buffer.subarray(4 + len);
+        const params = new URLSearchParams(query);
+        const action = params.get('action');
+        const args = JSON.parse(params.get('args'));
+        topicAsked.push({ token: params.get('token'), agent: params.get('agent'), action, args });
+        socket.write(encodeReply(topicHandler(args, action)));
+      }
+    });
+  });
+  await new Promise(resolve => topicServer.listen(0, '127.0.0.1', resolve));
+});
+
+beforeEach(async () => {
+  topicAsked = [];
+  topicHandler = () => ({ ok: 1, result: { watch: 1, frame: 1, part: 1, parts: 1, text: '{}' } });
+  await writeFile(
+    path.join(tempRoot, 'launcher-host-status.json'),
+    JSON.stringify({
+      schema: 1,
+      sampled_at: Date.now() / 1000,
+      status: { regions: { gaia: { state: 'awake', port: topicServer.address().port } } },
+    }),
+  );
+});
+
+after(async () => {
+  for (const s of sockets) s.destroy();
+  topicServer?.close();
+  await rm(tempRoot, { recursive: true, force: true });
+});
+
+async function listenApp(app) {
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  return `http://127.0.0.1:${app.server.address().port}`;
+}
+
+async function closeApp(app) {
+  app.server.closeAllConnections();
+  await new Promise(resolve => app.server.close(resolve));
+}
+
+test('starts cleanly without planners.mjs, hotel.mjs, hotel/, or external byond-devtools', async () => {
+  const app = await createApp(
+    {
+      port: 0,
+      application_id: APP,
+      public_key: PUBLIC,
+      group_root: tempRoot,
+      servers: [SERVER],
+      hotel: 'delphine',
+    },
+    {
+      decodeDmi: mockDecodeDmi,
+      ingameRender: 'export const viewSize = () => [15, 15];',
+      profileOrigin: null,
+    },
+  );
+  const base = await listenApp(app);
+  try {
+    assert.equal(app.hotel, false);
+    const home = await fetch(`${base}/`);
+    assert.equal(home.status, 200);
+    const html = await home.text();
+    assert.match(html, /data-application="1111111111111111111"/);
+    assert.match(html, /<button id="tab-plan"[^>]*hidden/);
+    assert.doesNotMatch(html, /href="hotel\/"/);
+    assert.match(home.headers.get('set-cookie') ?? '', /^civ13_device=[0-9a-f]{32};/);
+
+    const renderRes = await fetch(`${base}/ingame-render.js`);
+    assert.equal(renderRes.status, 200);
+    assert.match(await renderRes.text(), /viewSize/);
+
+    const gamesRes = await fetch(`${base}/api/games`, { headers: signedHeaders() });
+    assert.equal(gamesRes.status, 200);
+    assert.deepEqual(await gamesRes.json(), {
+      games: [{ id: 'civ13', name: 'Civ13', slots: [1, 2, 3, 4], planners: false }],
+    });
+
+    assert.equal((await fetch(`${base}/hotel/`)).status, 404);
+    assert.equal((await fetch(`${base}/api/hotel/start`, { headers: signedHeaders() })).status, 404);
+    assert.equal((await fetch(`${base}/plan/CAR/wheel.png`)).status, 404);
+    const planRes = await fetch(`${base}/api/plan`, {
+      method: 'POST',
+      headers: signedHeaders(),
+      body: JSON.stringify({ op: 'page', kind: 'CAR' }),
+    });
+    assert.equal(planRes.status, 403);
+    assert.equal((await planRes.json()).error, 'forbidden');
+
+    const appJs = await readFile(new URL('./public/app.js', import.meta.url), 'utf8');
+    assert.doesNotMatch(appJs, /^\s*import\s+[^;]*planners\.js/m);
+    assert.match(appJs, /import\('\.\/planners\.js'\)/);
+  } finally {
+    await closeApp(app);
+  }
+});
+
+test('supports optional planners, hotel, and public_dirs plugins via dynamic import', async () => {
+  const pluginDir = await mkdtemp(path.join(os.tmpdir(), 'civ13-core-plugins-'));
+  try {
+    await mkdir(path.join(pluginDir, 'hotel'), { recursive: true });
+    await mkdir(path.join(pluginDir, 'extra_public'), { recursive: true });
+    await writeFile(path.join(pluginDir, 'hotel', 'index.html'), '<title>Hotel</title><script data-application="APPLICATION_ID"></script><a href="../">Back</a><!-- signin -->');
+    await writeFile(path.join(pluginDir, 'hotel', 'app.js'), '// hotel js');
+    await writeFile(path.join(pluginDir, 'extra_public', 'planners.js'), 'export function showPlanners() {} export function hidePlanners() {}');
+    await writeFile(
+      path.join(pluginDir, 'planners.mjs'),
+      `export function planRequest(body) { return body?.op === 'page' && body?.kind === 'CAR' ? { op: 'page', kind: 'CAR' } : null; }
+export class Planners {
+  constructor(game, root) { this.game = game; this.root = root; }
+  async answer(ask) { return { kind: ask.kind, html: '<p>ok</p>', calls: [] }; }
+  async picture(pathname) { return pathname === '/plan/CAR/wheel.png' ? Buffer.from([137, 80, 78, 71]) : null; }
+}`,
+    );
+    await writeFile(
+      path.join(pluginDir, 'hotel.mjs'),
+      `export class Hotel {
+  constructor(game, files, land, root) { Object.assign(this, { game, files, land, root }); }
+  async answer(user, method, url) {
+    if (method === 'GET' && url.pathname === '/api/hotel/start') return [200, { rooms: ['bar'], user, land: this.land }];
+    return [404, { error: 'not_found' }];
+  }
+}`,
+    );
+
+    const app = await createApp(
+      {
+        port: 0,
+        application_id: APP,
+        public_key: PUBLIC,
+        group_root: tempRoot,
+        servers: [SERVER],
+        hotel: 'delphine',
+        plugin_dir: pluginDir,
+        public_dirs: [path.join(pluginDir, 'extra_public')],
+      },
+      { decodeDmi: mockDecodeDmi, ingameRender: 'export {};', profileOrigin: null },
+    );
+    const base = await listenApp(app);
+    try {
+      assert.equal(app.hotel, true);
+      const home = await (await fetch(`${base}/`)).text();
+      assert.match(home, /<a href="hotel\/">Hotel<\/a>/);
+      assert.equal((await fetch(`${base}/hotel/`)).status, 200);
+      assert.equal((await fetch(`${base}/hotel/app.js`)).status, 200);
+      assert.equal((await fetch(`${base}/planners.js`)).status, 200);
+
+      const gamesRes = await (await fetch(`${base}/api/games`, { headers: signedHeaders() })).json();
+      assert.equal(gamesRes.games[0].planners, true);
+
+      const planRes = await fetch(`${base}/api/plan`, {
+        method: 'POST',
+        headers: signedHeaders(),
+        body: JSON.stringify({ op: 'page', kind: 'CAR' }),
+      });
+      assert.equal(planRes.status, 200);
+      assert.deepEqual(await planRes.json(), { kind: 'CAR', html: '<p>ok</p>', calls: [] });
+      assert.equal((await fetch(`${base}/plan/CAR/wheel.png`)).status, 200);
+
+      const hotelRes = await fetch(`${base}/api/hotel/start`, { headers: signedHeaders() });
+      assert.equal(hotelRes.status, 200);
+      assert.deepEqual(await hotelRes.json(), { rooms: ['bar'], user: ADA, land: 'delphine' });
+    } finally {
+      await closeApp(app);
+    }
+  } finally {
+    await rm(pluginDir, { recursive: true, force: true });
+  }
+});
+
+test('parameterizes game id, tgui settings, cookies, title, and profile origin', async () => {
+  assert.equal(DEFAULT_GAME_ID, 'civ13');
+  assert.equal(DEFAULT_TGUI_DIR, 'UI/tgui');
+  assert.match('civ13-tgui-bootstrap.0123ab.js', new RegExp(DEFAULT_TGUI_REGEX));
+  assert.equal(PROFILE_ORIGIN, 'https://civ13.com');
+  assert.equal(SESSION_COOKIE, 'civ13_session');
+
+  const keplerRoot = await mkdtemp(path.join(os.tmpdir(), 'civ13-core-kepler-'));
+  try {
+    await mkdir(path.join(keplerRoot, 'station', 'tgui', 'public'), { recursive: true });
+    await writeFile(path.join(keplerRoot, 'station', 'tgui', 'public', 'tgui.bundle.js'), '// kepler bundle');
+    await writeFile(path.join(keplerRoot, 'discordplay-token.txt'), `${TOKEN}\n`);
+
+    const discord = pretendDiscord();
+    const app = await createApp(
+      {
+        port: 0,
+        application_id: APP,
+        public_key: PUBLIC,
+        group_root: keplerRoot,
+        everyone: true,
+        default_game_id: 'kepler',
+        default_game_name: 'Kepler Station',
+        default_tgui_dir: 'tgui/public',
+        default_tgui_regex: '^(tgui\\.bundle)\\.(js|css)$',
+        profile_origin: null,
+        session_cookie: 'kepler_session',
+        state_cookie: 'kepler_state',
+        device_cookie: 'kepler_device',
+        planners: false,
+      },
+      { decodeDmi: mockDecodeDmi, ingameRender: 'export {};', discord },
+    );
+    const base = await listenApp(app);
+    try {
+      const home = await fetch(`${base}/`);
+      assert.match(await home.text(), /<title>Kepler Station<\/title>/);
+      const devCookie = home.headers.get('set-cookie') ?? '';
+      assert.match(devCookie, /^kepler_device=[0-9a-f]{32};/);
+      const devId = devCookie.slice('kepler_device='.length, 'kepler_device='.length + 32);
+      assert.equal(deviceOf({ cookie: `kepler_device=${devId}` }, 'kepler_device'), devId);
+      assert.equal(deviceOf({ cookie: `kepler_device=${devId}` }), null);
+
+      assert.equal((await fetch(`${base}/profile/ada`)).status, 404);
+      const bundle = await fetch(`${base}/window/station/tgui.bundle.js`);
+      assert.equal(bundle.status, 200);
+      assert.equal(bundle.headers.get('access-control-allow-origin'), '*');
+      assert.equal((await fetch(`${base}/window/station/other.js`)).status, 404);
+
+      const login = await fetch(`${base}/auth/login`, { redirect: 'manual' });
+      const stateCookie = cookieValue(cookiesOf(login), 'kepler_state');
+      assert.ok(stateCookie);
+      const state = stateCookie.slice('kepler_state='.length);
+      const cb = await fetch(`${base}/auth/callback?code=good&state=${encodeURIComponent(state)}&iss=https://discord.com`, {
+        redirect: 'manual',
+        headers: { Cookie: stateCookie },
+      });
+      assert.equal(cb.status, 302);
+      const sessCookie = cookieValue(cookiesOf(cb), 'kepler_session');
+      assert.ok(sessCookie);
+
+      const me = await (await fetch(`${base}/api/auth/me`, { headers: { Cookie: sessCookie } })).json();
+      assert.equal(me.signed_in, true);
+      assert.equal(me.user, ADA);
+    } finally {
+      await closeApp(app);
+    }
+  } finally {
+    await rm(keplerRoot, { recursive: true, force: true });
+  }
+
+  const parsed = parseCliArgs([
+    '--config', 'c.json',
+    '--port', '48000',
+    '--game-id', 'ps13',
+    '--tgui-dir', 'tgui/public',
+    '--tgui-regex', '^(ps13)\\.(js)$',
+    '--no-profile',
+    '--no-planners',
+    '--session-cookie', 'ps13_sess',
+    '--public-dir', 'a',
+    '--public-dir', 'b',
+  ]);
+  assert.equal(parsed.configPath, 'c.json');
+  assert.deepEqual(parsed.overrides, {
+    port: 48000,
+    default_game_id: 'ps13',
+    default_tgui_dir: 'tgui/public',
+    default_tgui_regex: '^(ps13)\\.(js)$',
+    profile_origin: null,
+    planners_module: false,
+    session_cookie: 'ps13_sess',
+    public_dirs: ['a', 'b'],
+  });
+});
+
+test('streams multi-part frames, serves window assets, and forwards play inputs over Topic', async () => {
+  const framePayload = JSON.stringify({
+    region: [1, 1, 1, 1, 1],
+    center: [1, 1],
+    cells: [[1, 1, 1, null, []]],
+    name: 'Ada',
+    reset: 1,
+    playing: 1,
+    icons: [{ source: 'icons/a.dmi' }],
+    appearances: [{ icon: 1, icon_state: 'idle' }],
+    play: {
+      open: ['w'],
+      pictures: { 'craft_1.png': ['icons/a.dmi', 'idle'] },
+      pages: { w: { title: 'W', html: "<body><script>window.location='byond://?a=1'</script></body>" } },
+    },
+  });
+  topicHandler = (args, action) => {
+    if (action === 'discord_play') return { ok: 1, result: { done: 1 } };
+    if (args.part === 2) return { ok: 1, result: { watch: 7, frame: 1, part: 2, parts: 2, text: framePayload.slice(25) } };
+    return { ok: 1, result: { watch: 7, frame: 1, part: 1, parts: 2, text: framePayload.slice(0, 25) } };
+  };
+
+  const app = await createApp(
+    { port: 0, application_id: APP, public_key: PUBLIC, group_root: tempRoot, servers: [SERVER] },
+    { decodeDmi: mockDecodeDmi, ingameRender: 'export {};', profileOrigin: null },
+  );
+  const base = await listenApp(app);
+  try {
+    const watchRes = await (await fetch(`${base}/api/watch`, {
+      method: 'POST',
+      headers: signedHeaders(),
+      body: JSON.stringify({ slot: 1 }),
+    })).json();
+    assert.ok(watchRes.view);
+
+    const frame = await (await fetch(`${base}/api/frame?view=${watchRes.view}&got=0`, { headers: signedHeaders() })).json();
+    assert.equal(frame.name, 'Ada');
+    assert.equal(frame.sprites.length, 1);
+    assert.equal(frame.play.pictures, undefined);
+    assert.match(frame.play.pages.w.html, /^<head><base href="\/window\/gaia\/"><script src="\/page-shim\.js"><\/script><script src="\/game-page\.js"><\/script><\/head>/);
+    assert.match(frame.play.pages.w.html, /<script type="text\/game">civ13\.go='byond:/);
+
+    const pngRes = await fetch(`${base}/window/gaia/craft_1.png`);
+    assert.equal(pngRes.status, 200);
+    assert.equal(Buffer.from(await pngRes.arrayBuffer()).subarray(1, 4).toString(), 'PNG');
+
+    const bundleRes = await fetch(`${base}/window/gaia/civ13-tgui-bootstrap.0123ab.js`);
+    assert.equal(bundleRes.status, 200);
+    assert.match(bundleRes.headers.get('content-type') ?? '', /javascript/);
+
+    const playRes = await fetch(`${base}/api/play`, {
+      method: 'POST',
+      headers: signedHeaders(),
+      body: JSON.stringify({ view: watchRes.view, op: 'input', inputs: [{ do: 'walk', dir: 4, extra: 'ignored' }] }),
+    });
+    assert.equal(playRes.status, 200);
+    assert.deepEqual(await playRes.json(), { done: 1 });
+    assert.deepEqual(topicAsked.find(a => a.action === 'discord_play').args, {
+      discord: ADA,
+      watch: 7,
+      op: 'input',
+      inputs: [{ do: 'walk', dir: 4 }],
+    });
+
+    const otherPlay = await fetch(`${base}/api/play`, {
+      method: 'POST',
+      headers: signedHeaders({ user_id: TOM }),
+      body: JSON.stringify({ view: watchRes.view, op: 'start' }),
+    });
+    assert.equal(otherPlay.status, 410);
+  } finally {
+    await closeApp(app);
+  }
+});
+
+test('validates Topic codec, refusal cooldown, config guards, signatures, and icon safety', async () => {
+  assert.equal(encodeTopic('a=1').toString('hex'), '0083000a00000000003f613d3100');
+  assert.equal(decodeTopic(encodeReply({ a: 'é' }).subarray(0, 8)), undefined);
+  assert.equal(decodeTopic(encodeReply({ a: 'é' })), '{"a":"é"}');
+  assert.equal(decodeTopic(Buffer.from([0, 0x83, 0, 0])), null);
+
+  topicHandler = () => ({ ok: 0, error: 'unauthorized' });
+  const g = new Game(tempRoot);
+  const res = await Promise.allSettled([1, 2, 3].map(() => g.ask(topicServer.address().port, 'discord_watch', { discord: ADA })));
+  assert.ok(res.every(r => r.reason?.code === 'unauthorized'));
+  assert.equal(topicAsked.length, 1);
+
+  const lowerHeaders = h => Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
+  assert.equal(signedUser(lowerHeaders(signedHeaders()), APP, keys.publicKey)?.user, ADA);
+  assert.equal(signedUser(lowerHeaders(signedHeaders({}, otherKeys.privateKey)), APP, keys.publicKey), null);
+
+  const land = path.join(tempRoot, 'gaia');
+  assert.ok(await iconPath(land, 'icons/a.dmi'));
+  for (const bad of ['../secret.dmi', 'icons/../../secret.dmi', 'icons/link.dmi', 'icons/a.txt', null]) {
+    assert.equal(await iconPath(land, bad), null);
+  }
+  const icon = mockDecodeDmi();
+  assert.equal(spriteOf(icon, 1, 'missing').state, 'missing');
+  assert.equal(pngOf(icon, 'idle').readUInt32BE(16), 2);
+
+  assert.equal(spacing(1, 200), 50);
+  assert.equal(playRequest({ op: 'input', inputs: [{ do: 'bad' }] }), null);
+  assert.match(pageForFrame('<head></head><script>location.href="byond://?x=1";</script>', '/window/gaia/', '/game-page.js'), /civ13\.go="byond:/);
+
+  const good = { application_id: APP, public_key: PUBLIC, group_root: 'a', devtools: 'b' };
+  assert.equal(checkConfig(good).everyone, false);
+  for (const bad of [{ public_key: 'x' }, { session_cookie: 'bad cookie' }, { profile_origin: 'ftp://x' }, { default_game_id: 'BAD!' }]) {
+    assert.throws(() => checkConfig({ ...good, ...bad }));
+  }
+});
+
+test('forwards profile proxy safely when profile_origin is configured', async () => {
+  const upstreamAsked = [];
+  const profileServer = http.createServer((req, res) => {
+    upstreamAsked.push({ method: req.method, url: req.url, cookie: req.headers.cookie });
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<p>${req.url}</p>`);
+  });
+  await new Promise(resolve => profileServer.listen(0, '127.0.0.1', resolve));
+  const app = await createApp(
+    { port: 0, application_id: APP, public_key: PUBLIC, group_root: tempRoot, servers: [SERVER] },
+    { decodeDmi: mockDecodeDmi, ingameRender: 'export {};', profileOrigin: `http://127.0.0.1:${profileServer.address().port}` },
+  );
+  const base = await listenApp(app);
+  try {
+    const ok = await fetch(`${base}/profile/ada`, { headers: { Cookie: 'civ13_session=secret' } });
+    assert.equal(ok.status, 200);
+    assert.equal(await ok.text(), '<p>/profile/ada</p>');
+    assert.equal(upstreamAsked[0].cookie, undefined);
+    assert.equal((await fetch(`${base}/profile/../secret`)).status, 404);
+  } finally {
+    await closeApp(app);
+    profileServer.close();
+  }
+});
