@@ -132,6 +132,30 @@ var/global/list/tilt_wall_cuts = null // lazy: "state|first-last" = cropped wall
 var/global/list/tilt_wall_overlays = null // lazy: 2-pass BLEND_MULTIPLY wall overlays
 var/global/list/tilt_wall_direct_overlays = null // lazy: 1-pass BLEND_DEFAULT wall overlays
 
+/// Lays rows first to last of state on M in 32px-tall slices so client rotation and scaling center on the face middle.
+/proc/tilt_wall_fit(mutable_appearance/M, state, first, last, walls_ic = null)
+	var/share = 32 / (last - first + 1)
+	var/list/parts = list()
+	for (var/low = first, low <= last, low += 32)
+		var/icon/cut = tilt_wall_cut(state, low, min(low + 31, last), walls_ic)
+		if (!cut)
+			return
+		if (last < low + 31)
+			cut = icon(cut)
+			cut.Crop(1, 1, 32, 32)
+		var/mutable_appearance/part = new
+		part.icon = cut
+		part.appearance_flags = M.appearance_flags
+		part.blend_mode = M.blend_mode
+		part.plane = FLOAT_PLANE
+		part.layer = FLOAT_LAYER
+		var/matrix/fit = matrix()
+		fit.Scale(1, share)
+		fit.Translate(0, 16 * share - 16 + (low - first) * share)
+		part.transform = fit
+		parts += part
+	M.overlays = parts
+
 /// Returns the cached 2-pass BLEND_MULTIPLY wall material overlay for rows up..up+tall.
 /proc/tilt_wall_overlay(state, up, tall, walls_ic = null)
 	if (!walls_ic)
@@ -149,17 +173,11 @@ var/global/list/tilt_wall_direct_overlays = null // lazy: 1-pass BLEND_DEFAULT w
 	var/mutable_appearance/M = tilt_wall_overlays[key]
 	if (!M)
 		M = new
-		M.icon = tilt_wall_cut(state, first, last, walls_ic)
 		M.appearance_flags = RESET_COLOR
 		M.blend_mode = BLEND_MULTIPLY
 		M.plane = FLOAT_PLANE
 		M.layer = FLOAT_LAYER
-		var/rows = last - first + 1
-		if (rows != 32)
-			var/matrix/fit = matrix()
-			fit.Scale(1, 32 / rows)
-			fit.Translate(0, 16 - rows / 2)
-			M.transform = fit
+		tilt_wall_fit(M, state, first, last, walls_ic)
 		tilt_wall_overlays[key] = M
 	return M
 
@@ -180,17 +198,11 @@ var/global/list/tilt_wall_direct_overlays = null // lazy: 1-pass BLEND_DEFAULT w
 	var/mutable_appearance/M = tilt_wall_direct_overlays[key]
 	if (!M)
 		M = new
-		M.icon = tilt_wall_cut(state, first, last, walls_ic)
 		M.appearance_flags = 0
 		M.blend_mode = BLEND_DEFAULT
 		M.plane = FLOAT_PLANE
 		M.layer = FLOAT_LAYER
-		var/rows = last - first + 1
-		if (rows != 32)
-			var/matrix/fit = matrix()
-			fit.Scale(1, 32 / rows)
-			fit.Translate(0, 16 - rows / 2)
-			M.transform = fit
+		tilt_wall_fit(M, state, first, last, walls_ic)
 		tilt_wall_direct_overlays[key] = M
 	return M
 

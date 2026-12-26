@@ -58,6 +58,11 @@
 /datum/core_hooks/proc/creature_depth_blanked(client/C)
 	return null
 
+/// Returns an associative list (atom = truthy) of creatures currently hidden from client C by line of sight, or null.
+/// Unlike creature_depth_blanked(), these stay in creature_depth_shown so creature_depth_sight() can reveal/hide them live.
+/datum/core_hooks/proc/creature_depth_unseen(client/C)
+	return null
+
 /// Resolves the depth image for hidden mob M on client C (cardinal d), or returns null
 /// to skip/cull M on this pass (e.g. blanked by storey filter or outside 2.5D frustum).
 /// Single per-mob dispatch point for hot crowd refreshes.
@@ -333,6 +338,24 @@ var/global/list/creature_depth_hidden_list = null
 			return TRUE
 	return FALSE
 
+/// Computes list(gone, fresh) image diffs for creature_depth_refresh(), withholding unseen mobs from fresh
+/// while keeping them in want so creature_depth_sight() can reveal or hide them live.
+/proc/creature_depth_refresh_delta(list/shown, list/want, list/unseen = null)
+	var/list/gone = null
+	if (shown)
+		for (var/mob/M as anything in shown)
+			if (want[M] != shown[M])
+				if (!gone)
+					gone = list()
+				gone += shown[M]
+	var/list/fresh = null
+	for (var/mob/M as anything in want)
+		if ((!shown || shown[M] != want[M]) && !(unseen && unseen[M]))
+			if (!fresh)
+				fresh = list()
+			fresh += want[M]
+	return list(gone, fresh)
+
 /// Syncs depth images on this client for hidden mobs around its eye.
 /client/proc/creature_depth_refresh(list/near_mobs = null)
 	var/turf/centre = creature_depth_centre()
@@ -355,25 +378,25 @@ var/global/list/creature_depth_hidden_list = null
 		var/image/I = H.creature_depth_resolve_mob(src, M, d, blanked)
 		if (I)
 			want[M] = I
-	var/list/gone = null
-	if (creature_depth_shown)
-		for (var/mob/M as anything in creature_depth_shown)
-			if (want[M] != creature_depth_shown[M])
-				if (!gone)
-					gone = list()
-				gone += creature_depth_shown[M]
-	var/list/fresh = null
-	for (var/mob/M as anything in want)
-		if (!creature_depth_shown || creature_depth_shown[M] != want[M])
-			if (!fresh)
-				fresh = list()
-			fresh += want[M]
+	var/list/delta = creature_depth_refresh_delta(creature_depth_shown, want, H.creature_depth_unseen(src))
+	var/list/gone = delta[1]
+	var/list/fresh = delta[2]
 	if (gone)
 		images -= gone
 	if (fresh)
 		images += fresh
 	H.creature_depth_on_refresh_done(src, want)
 	creature_depth_shown = want.len ? want : null
+
+/// Gives this client the picture it has of creature A as A comes into sight, or takes it away: moving limbs draw apart from the body that line of sight blanks, and would show through walls.
+/client/proc/creature_depth_sight(atom/A, seen)
+	var/image/I = creature_depth_shown ? creature_depth_shown[A] : null
+	if (!I)
+		return
+	if (seen)
+		images |= I
+	else
+		images -= I
 
 /// World pass: hides mobs near any turned client, un-hides the rest, and refreshes all clients.
 /proc/creature_depth_update(list/hidden = creature_depth_hidden_mobs())
