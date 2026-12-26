@@ -79,7 +79,7 @@ var/global/datum/discord_ban_store/discord_ban_store_instance = null
 	/// ckey -> list("admin", "reason", "duration", "set", "until"); until is minutes since
 	/// DISCORD_BAN_EPOCH, 0 for a permanent ban.
 	var/list/bans = null
-	/// Optional trailing hint appended to refusal()["desc"] (for example an appeal server).
+	/// Optional trailing hint appended to the refusal description (for example an appeal server).
 	var/appeal_text = null
 
 // ---------------------------------------------------------------------------

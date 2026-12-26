@@ -18,7 +18,7 @@
 #define UNLOADED_STORE_MIN_TOKEN_LEN 32
 #define UNLOADED_STORE_KEY_MAX_LEN 128
 
-/// TRUE for a safe relative store key matching ^[a-z0-9_./-]{1,128}$, with no "..", leading "/" or "\".
+/// TRUE for a safe relative store key (1-128 lowercase alphanumerics or _ . / -), with no "..", leading "/" or "\".
 /proc/unloaded_store_key_valid(store_key)
 	if (!istext(store_key) || !length(store_key) || length(store_key) > UNLOADED_STORE_KEY_MAX_LEN)
 		return FALSE

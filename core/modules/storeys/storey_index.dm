@@ -16,7 +16,7 @@
 /// Storey this movable stands on: 0 is the ground storey, positive above, negative below.
 /atom/movable/var/storey = 0
 
-/// Indexed pieces on this turf by storey key ("[storey]" -> list of pieces), null when empty.
+/// Indexed pieces on this turf keyed by storey text (storey text -> list of pieces), null when empty.
 /// Marked tmp so map/save loads rebuild runtime indices from initialized storey pieces.
 /turf/var/tmp/list/storey_pieces = null
 

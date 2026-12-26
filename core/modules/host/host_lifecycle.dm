@@ -76,7 +76,7 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 /datum/host_lifecycle/proc/stop_world(operation)
 	shutdown()
 
-/// Populates state["players"] for the "players" action.
+/// Populates the players list in state for the "players" action.
 /datum/host_lifecycle/proc/players_info(list/state)
 	var/list/players = list()
 	for (var/client/C)

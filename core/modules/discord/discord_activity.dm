@@ -851,7 +851,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 /datum/discord_activity/proc/prepare_atom(atom/A)
 	return
 
-/// TRUE when area appearance indices should be included in turf cells (cell[3]).
+/// TRUE when area appearance indices should be included in turf cells (the 3rd cell entry).
 /datum/discord_activity/proc/include_area_appearance()
 	return FALSE
 
