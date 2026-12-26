@@ -354,7 +354,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/list/asks = null
 	var/list/answers = null
 	var/list/pages = null
-	var/list/open_uis = null
+	var/list/modern_uis = null
 	var/list/pictures = null
 
 	// Held-walk stepper & cooldowns
@@ -423,7 +423,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	LAZYINITLIST(asks)
 	LAZYINITLIST(answers)
 	LAZYINITLIST(pages)
-	LAZYINITLIST(open_uis)
+	LAZYINITLIST(modern_uis)
 	LAZYINITLIST(pictures)
 
 /// TRUE when appearance, runtime icon, or thing registry caps require a cache reset.
@@ -582,7 +582,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	while (pages.len > max_windows)
 		var/oldest = pages[1]
 		pages -= oldest
-		open_uis -= oldest
+		modern_uis -= oldest
 	return TRUE
 
 /// Sends an updated modern/TGUI payload for an already-open virtual window.
@@ -598,9 +598,9 @@ var/global/datum/discord_activity/discord_activity_instance = null
 /datum/discord_watch/proc/close_page(window_id)
 	if (!istext(window_id))
 		return FALSE
-	var/existed = (window_id in pages) || (window_id in open_uis)
+	var/existed = (window_id in pages) || (window_id in modern_uis)
 	pages -= window_id
-	open_uis -= window_id
+	modern_uis -= window_id
 	if (existed)
 		serial++
 	return existed
@@ -1007,9 +1007,9 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/qs = qpos ? copytext(href, qpos + 1) : href
 	var/list/params = params2list(qs)
 	if (params["tgui"] == "1")
-		if (!istext(window_id) || !W.open_uis)
+		if (!istext(window_id) || !W.modern_uis)
 			return FALSE
-		var/datum/ui_obj = W.open_uis[window_id]
+		var/datum/ui_obj = W.modern_uis[window_id]
 		if (!ui_obj || QDELETED(ui_obj))
 			return FALSE
 		var/msg_type = params["type"]
@@ -1187,8 +1187,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	if (!W || !istext(window_id) || !length(window_id))
 		return FALSE
 	if (ui_obj)
-		LAZYINITLIST(W.open_uis)
-		W.open_uis[window_id] = ui_obj
+		LAZYINITLIST(W.modern_uis)
+		W.modern_uis[window_id] = ui_obj
 	if (W.open_page(window_id, title, width, height, html, TRUE, initial_data, owner_ref))
 		W.busy = TRUE
 		return TRUE
@@ -1216,8 +1216,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 /datum/discord_activity/proc/close_all_windows(datum/discord_watch/W)
 	if (!W)
 		return
-	if (W.open_uis)
-		W.open_uis.Cut()
+	if (W.modern_uis)
+		W.modern_uis.Cut()
 	if (W.pages && W.pages.len)
 		W.pages.Cut()
 		W.serial++
