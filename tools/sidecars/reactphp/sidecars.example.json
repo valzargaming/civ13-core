@@ -1,0 +1,46 @@
+{
+  "schema": "Civ13Core.sidecars.example.v1",
+  "note": "Copy to an untracked config/sidecars.json and create untracked 32+ byte token files before launching live sidecars. Never commit secret token contents.",
+  "php_binary": "php",
+  "supervisor": {
+    "base_backoff_ms": 100,
+    "max_backoff_ms": 30000,
+    "max_crashes": 5,
+    "window_sec": 60,
+    "health_timeout_ms": 2000
+  },
+  "services": {
+    "proc-db": {
+      "enabled": true,
+      "host": "127.0.0.1",
+      "port": 45300,
+      "db": "data/sidecars/proc-db.sqlite",
+      "token_file": "config/sidecar-db-token.txt",
+      "max_bytes": 131072
+    },
+    "proc-http": {
+      "enabled": true,
+      "host": "127.0.0.1",
+      "port": 45301,
+      "mode": "sink",
+      "outbox": "data/sidecars/http_outbox.jsonl",
+      "token_file": "config/sidecar-http-token.txt",
+      "max_bytes": 131072
+    },
+    "proc-rustg": {
+      "enabled": true,
+      "transport": "tcp",
+      "host": "127.0.0.1",
+      "port": 45302,
+      "token_file": "config/sidecar-rustg-token.txt"
+    },
+    "game-server": {
+      "enabled": true,
+      "host": "127.0.0.1",
+      "port": 45303,
+      "token_file": "config/sidecar-game-token.txt",
+      "snapshot_dir": "data/sidecars/snapshots",
+      "tick_ms": 50
+    }
+  }
+}

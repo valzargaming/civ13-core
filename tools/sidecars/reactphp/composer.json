@@ -1,0 +1,34 @@
+{
+    "name": "valzargaming/civ13-core-sidecars",
+    "description": "ReactPHP loopback subprocess sidecars (proc-db SQLite WAL gateway and proc-http live/sink gateway) for SS13-family games using civ13-core stack separation.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.4 || ^8.5 || ^8.6",
+        "ext-json": "*",
+        "ext-pdo": "*",
+        "ext-pdo_sqlite": "*",
+        "react/event-loop": "^1.5",
+        "react/http": "^1.11",
+        "react/socket": "^1.16"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.5 || ^12.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Civ13Core\\Sidecars\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Civ13Core\\Sidecars\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit --testdox"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

@@ -83,9 +83,29 @@ jobs:
         shell: pwsh
         run: python tools/ci/smoke.py --byond-bin "$env:BYOND_BIN"
 
+  reactphp_sidecars:
+    name: ReactPHP Sidecars (PHPUnit)
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_sqlite, sqlite3
+      - name: Lint CLI entrypoints
+        working-directory: tools/sidecars/reactphp
+        run: for f in bin/*.php; do php -l "$f"; done
+      - name: Install Composer dependencies
+        working-directory: tools/sidecars/reactphp
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Run PHPUnit
+        working-directory: tools/sidecars/reactphp
+        run: vendor/bin/phpunit --testdox
+
   badge:
     name: Publish BYOND build badge
-    needs: [linux, windows]
+    needs: [linux, windows, reactphp_sidecars]
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
