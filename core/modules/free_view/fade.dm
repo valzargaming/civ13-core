@@ -49,7 +49,8 @@
 
 /// Copies the active fade record of image other onto newly created image I.
 /datum/free_view/proc/fade_along(image/I, image/other)
-	var/list/F = fades[other].Copy()
+	var/list/src_f = fades[other]
+	var/list/F = src_f.Copy()
 	F[FADE_BARED] = FALSE
 	fades[I] = F
 	I.alpha = fade_now(F)
