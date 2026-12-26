@@ -58,6 +58,10 @@
 	var/tmp/joint = null
 	/// Its state in the mask icon, or null for a piece with pictures of its own.
 	var/tmp/mask = null
+	/// Optional slot anchor in limb_order() ("FIRST" or a standard piece name) for extra pieces so direct_vis and render_target modes share z-order.
+	var/tmp/insert_before = null
+	/// Optional layer sub-offset added after insert_before positioning in render_target mode (e.g. drumsticks over an instrument).
+	var/tmp/insert_offset = 0
 
 /// The hidden picture the pieces are cut from.
 /obj/effect/limb_source
@@ -285,8 +289,34 @@
 	var/list/vis = list()
 	var/list/order = limb_order(facing)
 	var/list/std = limb_standard_parts()
+	var/list/before_first = null
+	var/list/before_part = null
+	var/list/tail = null
+	if (pieces.len > std.len)
+		for (var/part in pieces)
+			if (std[part])
+				continue
+			var/obj/effect/limb_piece/P = pieces[part]
+			if (!piece_active(part, P))
+				continue
+			next_active[part] = P
+			if (P.insert_before == "FIRST")
+				LAZYADD(before_first, P)
+			else if (P.insert_before && (P.insert_before in order))
+				LAZYINITLIST(before_part)
+				var/list/bucket = before_part[P.insert_before]
+				if (!bucket)
+					bucket = list()
+					before_part[P.insert_before] = bucket
+				bucket += P
+			else
+				LAZYADD(tail, P)
+	if (before_first)
+		vis += before_first
 	for (var/i = 1 to order.len)
 		var/part = order[i]
+		if (before_part?[part])
+			vis += before_part[part]
 		var/obj/effect/limb_piece/P = pieces[part]
 		if (!P)
 			continue
@@ -304,14 +334,8 @@
 			vis += P
 		else
 			P.appearance_flags &= ~KEEP_TOGETHER
-	if (pieces.len > std.len)
-		for (var/part in pieces)
-			if (std[part])
-				continue
-			var/obj/effect/limb_piece/P = pieces[part]
-			if (piece_active(part, P))
-				next_active[part] = P
-				vis += P
+	if (tail)
+		vis += tail
 	active_pieces = next_active
 	body.vis_contents = vis
 	if (direct_vis && !can_direct())
@@ -331,9 +355,6 @@
 	if (!cut_up || length(filters) || world.time < direct_denied_at + 20)
 		return FALSE
 	if (shadow && (shadow.appearance_flags & KEEP_APART))
-		return FALSE
-	var/obj/effect/limb_piece/tune = pieces?["tune"]
-	if (tune && tune.alpha)
 		return FALSE
 	return TRUE
 
@@ -385,6 +406,11 @@
 				if (!std[part])
 					var/obj/effect/limb_piece/P = pieces[part]
 					P.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE
+					if (P.insert_before)
+						var/idx = P.insert_before == "FIRST" ? 1 : order.Find(P.insert_before)
+						P.layer = (idx ? (base_layer + idx * 0.0001 - 0.00005) : (base_layer + 0.00005)) + P.insert_offset
+					else if (P.layer == FLOAT_LAYER)
+						P.layer = base_layer + 0.00005
 		if (hung && owner)
 			owner.vis_contents |= cut_up ? list(src) : hidden_pictures() + src
 		if (notify && owner && !direct_notifying)

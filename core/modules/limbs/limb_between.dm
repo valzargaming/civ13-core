@@ -69,6 +69,8 @@
 			else if (!direct && S.direct_vis)
 				S.direct_denied_at = world.time
 				S.to_direct(FALSE)
+			else if (!S.direct_vis && src)
+				vis_contents |= S
 			S.look(who)
 			return S
 	if ((past in limb_views_due) || world.time < limb_views_after)
@@ -397,6 +399,8 @@
 			else if (!direct && V.direct_vis)
 				V.direct_denied_at = world.time
 				V.to_direct(FALSE)
+			else if (!V.direct_vis && owner)
+				owner.vis_contents |= V
 			V.looked = world.time
 			V.lookers = limb_note_looker(V.lookers, who)
 			return V
@@ -649,8 +653,33 @@
 	var/list/vis = list()
 	var/list/order = limb_order(side.facing)
 	var/list/std = limb_standard_parts()
+	var/list/before_first = null
+	var/list/before_part = null
+	var/list/tail = null
+	for (var/part in pieces)
+		if (std[part])
+			continue
+		var/obj/effect/limb_piece/P = pieces[part]
+		if (!piece_active(part, P))
+			continue
+		next_active[part] = P
+		if (P.insert_before == "FIRST")
+			LAZYADD(before_first, P)
+		else if (P.insert_before && (P.insert_before in order))
+			LAZYINITLIST(before_part)
+			var/list/bucket = before_part[P.insert_before]
+			if (!bucket)
+				bucket = list()
+				before_part[P.insert_before] = bucket
+			bucket += P
+		else
+			LAZYADD(tail, P)
+	if (before_first)
+		vis += before_first
 	for (var/i = 1 to order.len)
 		var/part = order[i]
+		if (before_part?[part])
+			vis += before_part[part]
 		var/obj/effect/limb_piece/P = pieces[part]
 		if (!P)
 			continue
@@ -666,13 +695,8 @@
 			vis += P
 		else
 			P.appearance_flags &= ~KEEP_TOGETHER
-	for (var/part in pieces)
-		if (std[part])
-			continue
-		var/obj/effect/limb_piece/P = pieces[part]
-		if (piece_active(part, P))
-			next_active[part] = P
-			vis += P
+	if (tail)
+		vis += tail
 	active_pieces = next_active
 	body.vis_contents = vis
 
@@ -686,9 +710,6 @@
 /// Returns TRUE when this view can render directly inside a client image's vis_contents without a render_target.
 /obj/effect/limb_between/proc/can_direct()
 	if (length(filters) || world.time < direct_denied_at + 20)
-		return FALSE
-	var/obj/effect/limb_piece/tune = pieces?["tune"]
-	if (tune && tune.alpha)
 		return FALSE
 	return TRUE
 
@@ -740,6 +761,11 @@
 				if (!std[part])
 					var/obj/effect/limb_piece/P = pieces[part]
 					P.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE
+					if (P.insert_before)
+						var/idx = P.insert_before == "FIRST" ? 1 : order.Find(P.insert_before)
+						P.layer = (idx ? (side.base_layer + idx * 0.0001 - 0.00005) : (side.base_layer + 0.00005)) + P.insert_offset
+					else if (P.layer == FLOAT_LAYER)
+						P.layer = side.base_layer + 0.00005
 		if (!paused && main?.owner)
 			main.owner.vis_contents |= src
 		if (notify && main?.owner && !direct_notifying)
@@ -755,8 +781,11 @@
 			qdel(src)
 		return
 	if (world.time > looked + LIMB_BETWEEN_KEPT)
-		pause()
-		return
+		if (!direct_vis && core_hooks().limb_view_watched(src))
+			looked = world.time
+		else
+			pause()
+			return
 	for (var/obj/effect/limb_rig/R in list(first, second))
 		R.needed = world.time
 		// Nobody has to be sent a side that no player looks from any more.
@@ -1005,6 +1034,8 @@
 			pieces[part] = P
 		var/matrix/at = P.transform
 		P.appearance = from.appearance
+		P.insert_before = from.insert_before
+		P.insert_offset = from.insert_offset
 		if (direct_vis)
 			P.vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE | VIS_INHERIT_LAYER
 			P.layer = FLOAT_LAYER
@@ -1013,6 +1044,9 @@
 			var/idx = order.Find(part)
 			if (idx)
 				P.layer = side.base_layer + idx * 0.0001
+			else if (P.insert_before)
+				var/anchor = P.insert_before == "FIRST" ? 1 : order.Find(P.insert_before)
+				P.layer = (anchor ? (side.base_layer + anchor * 0.0001 - 0.00005) : (side.base_layer + 0.00005)) + P.insert_offset
 			else if (P.layer == FLOAT_LAYER)
 				P.layer = side.base_layer + 0.00005
 		P.transform = at

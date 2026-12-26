@@ -146,19 +146,22 @@
 				LAZYSET(pinned, B.first, TRUE)
 				LAZYSET(pinned, B.second, TRUE)
 	if (is_picture && (!(NORTH & active) || (!direct_vis && (looked < 0 || world.time - looked > LIMB_VIEW_KEPT) && !pinned?[src] && !core_hooks().limb_tracks_watched())))
-		if (hung)
-			hang(FALSE)
-		if (looked >= world.time)
-			looked = world.time - 1
+		if (direct_vis || !core_hooks().limb_view_watched(src))
+			if (hung)
+				hang(FALSE)
+			if (looked >= world.time)
+				looked = world.time - 1
 	if (views)
 		for (var/obj/effect/limb_rig/V as anything in views)
 			if (!(V.by_dir & active))
-				if (V.hung)
-					V.hang(FALSE)
-				if (V.looked >= world.time)
-					V.looked = world.time - 1
-				if (!pinned?[V])
-					V.paused = TRUE
+				var/watched = !V.direct_vis && core_hooks().limb_view_watched(V)
+				if (!watched)
+					if (V.hung)
+						V.hang(FALSE)
+					if (V.looked >= world.time)
+						V.looked = world.time - 1
+					if (!pinned?[V])
+						V.paused = TRUE
 
 /// Returns this rig and those for turned maps, which are told what it is doing. Unviewed quarters pause, and old ones go.
 /obj/effect/limb_rig/proc/rigs()
@@ -179,22 +182,23 @@
 					LAZYSET(pinned, B.first, TRUE)
 					LAZYSET(pinned, B.second, TRUE)
 	var/active = core_hooks().limb_active_quarters()
-	if (active && is_picture && hung && world.time > looked && (!(NORTH & active) || (!direct_vis && (looked < 0 || world.time - looked > LIMB_VIEW_KEPT) && !pinned?[src] && !core_hooks().limb_tracks_watched())))
+	if (active && is_picture && hung && world.time > looked && (!(NORTH & active) || (!direct_vis && (looked < 0 || world.time - looked > LIMB_VIEW_KEPT) && !pinned?[src] && !core_hooks().limb_tracks_watched())) && (direct_vis || !core_hooks().limb_view_watched(src)))
 		hang(FALSE)
 	if (views?.len)
 		var/list/dead = null
 		for (var/obj/effect/limb_rig/V as anything in views)
 			var/idle = world.time - max(V.looked, V.needed)
-			if (idle > LIMB_VIEW_KEPT)
+			if (idle > LIMB_VIEW_KEPT && (V.direct_vis || !core_hooks().limb_view_watched(V)))
 				LAZYADD(dead, V)
 				continue
 			if (active && !(V.by_dir & active) && (V.paused || world.time > V.looked))
-				if (V.hung)
-					V.hang(FALSE)
-				if (!pinned?[V])
-					V.paused = TRUE
-					continue
-			if (V.hung && !V.direct_vis && idle > LIMB_VIEW_UNHANG && (!active || !(V.by_dir & active)) && world.time > V.looked)
+				if (V.direct_vis || !core_hooks().limb_view_watched(V))
+					if (V.hung)
+						V.hang(FALSE)
+					if (!pinned?[V])
+						V.paused = TRUE
+						continue
+			if (V.hung && !V.direct_vis && idle > LIMB_VIEW_UNHANG && (!active || !(V.by_dir & active)) && world.time > V.looked && !core_hooks().limb_view_watched(V))
 				V.hang(FALSE)
 			if (V.paused)
 				V.unpause(src)
