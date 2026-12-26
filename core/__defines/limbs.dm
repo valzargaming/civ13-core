@@ -1,5 +1,7 @@
 // Moving limbs (core/modules/limbs).
 
+#define CORE_HAS_LIMBS 1
+
 // /obj/effect/limb_rig/var/mode: what the rig is doing. A game's own modes start at 10.
 #define LIMBS_IDLE 0 // standing, about to be dropped
 #define LIMBS_GAIT 1 // walking and the like

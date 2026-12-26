@@ -15,6 +15,10 @@
 // Players whose map is turned see somebody through rigs of their own (limb_views.dm), so what moves the limbs
 // loops over rigs() and picks each pose for that rig's own facing.
 
+#ifndef CORE_HAS_LIMBS
+#define CORE_HAS_LIMBS 1
+#endif
+
 /// Most degrees a piece turns in one straight tween. Longer turns are split so that joints stay together.
 #define LIMB_TWEEN_DEGREES 30
 /// How many poses and moves are kept before forgetting the older half.

@@ -3332,6 +3332,125 @@ var/global/smoke_failed = FALSE
 	scheduler_tick_limit = saved_tick_lim
 	scheduler_share_limit = saved_share_lim
 
+	// Free-view PR 1 foundation: helper tiles, map_turn pure geometry/controller, and creature_depth.
+	var/icon/fv_tiles = icon('core/icons/free_view_tiles.dmi')
+	var/list/fv_states = icon_states(fv_tiles)
+	smoke_check(("" in fv_states) && ("white" in fv_states) && ("light" in fv_states) && ("ramp" in fv_states), "free_view_tiles.dmi contains blank, white, light, and ramp states")
+	smoke_check(isnull(fv_tiles.GetPixel(16, 16, "")) && lowertext(copytext(fv_tiles.GetPixel(16, 16, "white"), 1, 8)) == "#ffffff", "free_view_tiles.dmi blank and white states have expected pixels")
+	smoke_check(!isnull(fv_tiles.GetPixel(16, 16, "light")) && !isnull(fv_tiles.GetPixel(16, 16, "ramp")), "free_view_tiles.dmi light and ramp LUT states are opaque")
+
+	smoke_check(map_turn_angle_norm(-90) == 270 && map_turn_fold(270) == -90 && map_turn_fold(180) == 180 && map_turn_fold(-180) == 180, "map_turn angle normalization and folding wrap correctly")
+	smoke_check(map_turn_dir2angle(EAST) == 90 && map_turn_dir2angle(SOUTH) == 180 && map_turn_dir2angle(WEST) == 270 && map_turn_angle2dir(134) == EAST && map_turn_angle2dir(136) == SOUTH, "map_turn cardinal dir/angle conversions round-trip")
+	smoke_check(map_turn_same_view(7, "15x15") && !map_turn_same_view(7, "17x15"), "map_turn_same_view matches numeric and WxH views")
+	var/fv_grown = map_turn_grown_view("15x15")
+	var/fv_grown_tilt = map_turn_grown_view("15x15", null, TILT_SQUASH)
+	smoke_check(fv_grown == "25x25" && fv_grown_tilt == "33x33" && map_turn_grown_from(fv_grown, "15x15") && isnull(map_turn_grown_view("41x41")), "map_turn_grown_view computes odd/even parity diagonal views and enforces caps")
+	var/list/fv_pad = map_turn_pad("15x15", fv_grown)
+	smoke_check(fv_pad[1] == 160 && fv_pad[2] == 160, "map_turn_pad returns per-side pixel padding")
+	smoke_check(abs(map_turn_zoom("15x15", "960x960", "960x960") - 2) < 0.001 && map_turn_pane("960x480", 32)[1] == 30, "map_turn_zoom and map_turn_pane compute stretch zoom and visible tiles")
+	smoke_check(map_turn_loc_shift("WEST+1:8,SOUTH+2:4", 160, 160) == "WEST+5:40,SOUTH+6:36" && map_turn_loc_shift("CENTER,NORTHWEST", 160, 160) == "CENTER,NORTHWEST", "map_turn_loc_shift shifts edge words inward and ignores CENTER/NORTHWEST")
+	smoke_check(map_turn_loc_shift("TOP,LEFT", 64, 32) == "TOP-2:32,LEFT+1:32" && map_turn_loc_shift("EAST-4,TOP:-232", 64, 32) == "EAST-7:32,TOP-10:56" && map_turn_loc_shift("TOPLEFT,BOTTOMRIGHT", 64, 32) == "TOPLEFT,BOTTOMRIGHT", "map_turn_loc_shift shifts tg TOP/LEFT/RIGHT/BOTTOM edge words and skips corner names")
+	smoke_check(map_turn_loc_shift("WEST,SOUTH to EAST,SOUTH", 64, 32) == "WEST+1:32,SOUTH+0:32 to EAST-3:32,SOUTH+0:32", "map_turn_loc_shift handles strip ranges")
+	smoke_check(map_turn_loc_tiles("5:4,7", 3, 2, "15x15") == "8:4,9" && map_turn_loc_tiles("14,14", 5, 5, "15x15") == "15,15" && map_turn_loc_tiles("WEST+1,SOUTH", 3, 2, "15x15") == "WEST+1,SOUTH", "map_turn_loc_tiles shifts and clamps numeric screen_locs only")
+	var/list/fv_mpx = map_turn_parse_mouse_pixels("icon-x=4&screen-loc=3:10,2:5")
+	var/list/fv_mpx_map = map_turn_parse_mouse_pixels("screen-loc=mapwindow.map:3:10,2:5")
+	var/list/fv_mpx_nopx = map_turn_parse_mouse_pixels("screen-loc=mapwindow.map:3,2")
+	smoke_check(fv_mpx && fv_mpx[1] == 74 && fv_mpx[2] == 37 && fv_mpx_map && fv_mpx_map[1] == 74 && fv_mpx_map[2] == 37 && fv_mpx_nopx && fv_mpx_nopx[1] == 80 && fv_mpx_nopx[2] == 48, "map_turn_parse_mouse_pixels decodes plain and map-prefixed screen-loc coordinates")
+	var/matrix/fv_mat = map_turn_matrix(90, 10, 0, 10, 0)
+	smoke_check(abs(fv_mat.a) < 0.01 && abs(fv_mat.b - 1) < 0.01 && abs(fv_mat.c - 10) < 0.01 && abs(fv_mat.f - 10) < 0.01, "map_turn_matrix rotates clockwise about pivot")
+
+	// Turned click math & resolution on the 4x4 smoke map.
+	var/turf/mt_eye = locate(2, 2, 1)
+	var/turf/mt_east = locate(3, 2, 1)
+	var/turf/mt_north = locate(2, 3, 1)
+	var/obj/smoke_item/mt_item = new(mt_north)
+	mt_item.mouse_opacity = 1
+	mt_item.layer = MOB_LAYER
+	// In a 3x3 view centered on (2,2), screen pixel (80, 48) is tile (3,2) = (+1, 0) when square; turned 90 deg CW it maps to (0, +1) = (2,3).
+	var/list/mt_res = map_turn_resolve(null, mt_eye, "3x3", 90, "auto", 0, 0, mt_east, 80, 48)
+	smoke_check(mt_res["seen"] == mt_north && mt_res["flat"] == mt_east && mt_res["verdict"] == "flat" && mt_res["target"] == mt_item && mt_res["moved"], "map_turn_resolve remaps flat-resolved clicks onto the rotated tile target")
+	var/list/mt_res_client = map_turn_resolve(null, mt_eye, "3x3", 90, "client", 0, 0, mt_east, 80, 48)
+	smoke_check(mt_res_client["target"] == mt_east && !mt_res_client["moved"], "map_turn_resolve leaves clicks untouched in client mode")
+	qdel(mt_item)
+
+	// /datum/map_turn controller: plane masters (/atom/movable), HUD shift/restore, press/take_pressed ref safety, Destroy cleanup.
+	var/datum/map_turn/smoke/mt = new(null)
+	var/atom/movable/smoke_plane_host/existing_master = new(null)
+	existing_master.plane = 0
+	var/atom/movable/smoke_plane_host/mask_master = new(null)
+	mask_master.plane = -2
+	mask_master.render_target = "*mask-test"
+	mt.mock_existing["0"] = existing_master
+	mt.mock_existing["-2"] = mask_master
+	var/list/mt_masters = mt.masters(null)
+	smoke_check((existing_master in mt_masters) && !(mask_master in mt_masters) && mt_masters.len == 2 && istype(mt.own["-1"], /atom/movable/map_turn_plane) && mt.own["-1"].blend_mode == BLEND_ADD, "map_turn masters() reuses existing /atom/movable masters, skips * masks and >= hud_plane, and creates fallback planes")
+	smoke_check(mt.draw(null, 45, 0) && mt.angle == 45 && mt.angle_now() == 45, "map_turn draw() applies rotation across active masters")
+	var/atom/movable/map_turn_plane/mt_pruned = mt.own["-1"]
+	mt.mock_planes = list(-2, 0, 20)
+	mt_masters = mt.masters(null)
+	smoke_check(QDELETED(mt_pruned) && isnull(mt.own["-1"]) && mt_masters.len == 1, "map_turn masters() prunes stale owned plane masters when turned_planes() shrinks")
+	mt.mock_planes = list(-2, -1, 0, 20)
+	mt.masters(null)
+	var/atom/movable/smoke_plane_host/hud_edge = new(null)
+	hud_edge.screen_loc = "WEST+1:4,SOUTH+1:2"
+	var/atom/movable/smoke_plane_host/hud_tg = new(null)
+	hud_tg.screen_loc = "TOP,LEFT"
+	var/atom/movable/smoke_plane_host/hud_pin = new(null)
+	hud_pin.screen_loc = "4,5"
+	mt.base_view = "15x15"
+	mt.pad_x = 64
+	mt.pad_y = 32
+	mt.pinned_atom = hud_pin
+	smoke_check(mt.shift_hud(list(hud_edge, hud_tg, hud_pin)) == 3 && hud_edge.screen_loc == "WEST+2:36,SOUTH+1:34" && hud_tg.screen_loc == "TOP-2:32,LEFT+1:32" && hud_pin.screen_loc == "6,6", "map_turn shift_hud() shifts Civ13, tg TOP/LEFT, and tile-pinned objects")
+	mt.restore_hud(list(hud_edge, hud_tg, hud_pin))
+	smoke_check(hud_edge.screen_loc == "WEST+1:4,SOUTH+1:2" && hud_tg.screen_loc == "TOP,LEFT" && hud_pin.screen_loc == "4,5", "map_turn restore_hud() restores original screen_locs")
+	var/obj/smoke_item/drag_real = new(mt_north)
+	var/obj/smoke_item/drag_rep = new(mt_east)
+	mt.pressed = WEAKREF(drag_real)
+	mt.pressed_as = WEAKREF(drag_rep)
+	smoke_check(mt.take_pressed(drag_rep) == drag_real && isnull(mt.pressed), "map_turn take_pressed() resolves recorded drag target via WEAKREF")
+	mt.pressed = WEAKREF(drag_real)
+	mt.pressed_as = WEAKREF(drag_rep)
+	qdel(drag_real)
+	smoke_check(mt.take_pressed(drag_rep) == drag_rep, "map_turn take_pressed() falls back cleanly when target was qdeleted")
+	qdel(drag_rep)
+	var/atom/movable/map_turn_plane/mt_owned_plane = mt.own["-1"]
+	qdel(mt)
+	smoke_check(QDELETED(mt_owned_plane), "map_turn Destroy() cleans up owned fallback plane masters")
+	qdel(existing_master)
+	qdel(mask_master)
+	qdel(hud_edge)
+	qdel(hud_tg)
+	qdel(hud_pin)
+
+	// Per-screen creature_depth foundation: depth key/layer math, lazy after overlay, hide/set_layer/keep_together/show round-trip.
+	var/mob/smoke_dancer/cd_mob = new(locate(2, 3, 1))
+	cd_mob.layer = MOB_LAYER + 0.01
+	cd_mob.appearance_flags &= ~KEEP_TOGETHER
+	smoke_check(creature_depth_key(cd_mob, NORTH) == -3 && creature_depth_key(cd_mob, SOUTH) == 3 && creature_depth_key(cd_mob, EAST) == -2 && creature_depth_key(cd_mob, WEST) == 2, "creature_depth_key orders rows/columns for all four cardinals")
+	smoke_check(core_hooks().creature_depth_fits(cd_mob), "creature_depth_fits accepts a standard game-plane mob")
+	var/mutable_appearance/cd_after = creature_depth_after(cd_mob.icon)
+	smoke_check(cd_after && (cd_after.appearance_flags & KEEP_APART) && cd_after.plane == FLOAT_PLANE && cd_after.layer == FLOAT_LAYER, "creature_depth_after creates a KEEP_APART terminator without hardcoded dmi paths")
+	cd_mob.creature_depth_hide()
+	creature_depth_hidden_mobs()[cd_mob] = TRUE
+	smoke_check(cd_mob.creature_depth_hidden && cd_mob.layer == FLOAT_LAYER && cd_mob.render_target == "*creature-\ref[cd_mob]" && (cd_mob.appearance_flags & KEEP_TOGETHER) && cd_mob.creature_depth_loose && abs(creature_depth_true_layer(cd_mob) - (MOB_LAYER + 0.01)) < 0.0001, "creature_depth_hide switches mob to FLOAT_LAYER render_target and preserves true layer")
+	cd_mob.creature_depth_set_layer(MOB_LAYER + 0.02)
+	smoke_check(cd_mob.layer == FLOAT_LAYER && abs(creature_depth_true_layer(cd_mob) - (MOB_LAYER + 0.02)) < 0.0001, "creature_depth_set_layer updates kept layer while hidden")
+	var/mob/smoke_dancer/cd_mob_south = new(locate(2, 2, 1))
+	cd_mob_south.layer = MOB_LAYER + 0.02
+	cd_mob_south.creature_depth_hide()
+	var/image/cd_img_n = cd_mob.creature_depth_image(NORTH)
+	var/image/cd_img_s = cd_mob.creature_depth_image(SOUTH)
+	var/image/cd_south_n = cd_mob_south.creature_depth_image(NORTH)
+	var/image/cd_south_s = cd_mob_south.creature_depth_image(SOUTH)
+	smoke_check(cd_img_n && cd_img_s && cd_img_n != cd_img_s && cd_img_n.render_source == cd_mob.render_target && (cd_img_n.appearance_flags & (RESET_COLOR | RESET_ALPHA | RESET_TRANSFORM | KEEP_TOGETHER | KEEP_APART)) && cd_south_n.layer > cd_img_n.layer && cd_img_s.layer > cd_south_s.layer, "creature_depth_image creates per-direction live depth images with proper sorting")
+	cd_mob_south.creature_depth_show()
+	qdel(cd_mob_south)
+	cd_mob.creature_depth_keep_together(TRUE)
+	cd_mob.creature_depth_show()
+	smoke_check(!cd_mob.creature_depth_hidden && isnull(cd_mob.render_target) && abs(cd_mob.layer - (MOB_LAYER + 0.02)) < 0.0001 && (cd_mob.appearance_flags & KEEP_TOGETHER) && isnull(cd_mob.creature_depth_images) && !(cd_mob in creature_depth_hidden_mobs()), "creature_depth_show restores direct rendering, true layer, KEEP_TOGETHER, and prunes hidden list")
+	qdel(cd_mob)
+
 /datum/smoke_http_client_transport
 	var/calls = 0
 	var/last_method = null
@@ -3561,3 +3680,37 @@ var/global/list/smoke_heap_log = null
 /datum/subsystem/smoke_overrun_probe/fire(resumed)
 	while (world.tick_usage < target_usage)
 		continue
+
+/atom/movable/smoke_plane_host
+
+/datum/map_turn/smoke
+	var/list/mock_existing = null
+	var/list/mock_planes = null
+	var/atom/movable/pinned_atom = null
+
+/datum/map_turn/smoke/New(client/C)
+	mock_existing = list()
+	mock_planes = list(-2, -1, 0, 20)
+	..()
+
+/datum/map_turn/smoke/Destroy(force = FALSE)
+	mock_existing = null
+	mock_planes = null
+	pinned_atom = null
+	return ..()
+
+/datum/map_turn/smoke/turned_planes()
+	return mock_planes
+
+/datum/map_turn/smoke/hud_plane()
+	return 20
+
+/datum/map_turn/smoke/existing_plane_master(mob/M, plane_num)
+	return mock_existing["[plane_num]"]
+
+/datum/map_turn/smoke/configure_own_plane(atom/movable/map_turn_plane/P, plane_num)
+	if (plane_num == -1)
+		P.blend_mode = BLEND_ADD
+
+/datum/map_turn/smoke/is_hud_tile_pinned(atom/movable/A)
+	return A == pinned_atom
