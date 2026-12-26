@@ -191,6 +191,17 @@
 	var/atom/movable/AM = A
 	return max(0, (1 - AM.bound_width / 32) * s) + max(0, (1 - AM.bound_height / 32) * c)
 
+/// Returns how many rows nearer than its own tile the tile is that a mob in slide S has just left, or 0 when it lies farther. s and c are the sine and cosine of the bearing.
+/proc/order_rows_left(list/S, s, c)
+	var/east = -S[1] * s
+	var/north = -S[2] * c
+	// Less than a whole tile is what was left of the step before when this one began. It never sets the mob back: it stands on the tile it leaves, and that tile's raised floor would be drawn over its legs.
+	if (abs(S[1]) < 31 && east < 0)
+		east = 0
+	if (abs(S[2]) < 31 && north < 0)
+		north = 0
+	return max(0, (east + north) / 32)
+
 /// Returns how many rows nearer the previous tile of a sliding mob lies so raised floors/car sills do not clip its legs.
 /datum/free_view/proc/order_slide_rows(atom/A, s, c, later = 0)
 	if (!ismob(A))
@@ -201,7 +212,7 @@
 		return 0
 	var/list/sill = order_sill(M)
 	if (!sill)
-		return fv_car_over(M.loc) ? 0 : max(0, -(S[1] * s + S[2] * c) / 32)
+		return fv_car_over(M.loc) ? 0 : order_rows_left(S, s, c)
 	if (world.time + later >= sill[3])
 		return 0
 	. = -(sill[1] * s + sill[2] * c)
