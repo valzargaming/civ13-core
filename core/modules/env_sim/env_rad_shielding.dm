@@ -5,7 +5,7 @@
 #define ENV_RAD_SHIELD_SAMPLE_CAP 256
 #define ENV_RAD_STOREY_HEIGHT_M 2.5
 
-/// Exponential water-column shielding fraction: 1 - exp(-ENV_RAD_WATER_MU * depth_m), clamped to [0, 1].
+/// Exponential water-column shielding fraction: 1 - exp(-ENV_RAD_WATER_MU * depth_m), clamped to 0..1.
 /proc/env_rad_water_attenuation(depth_m)
 	if (!isnum(depth_m) || depth_m <= 0)
 		return 0

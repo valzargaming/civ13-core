@@ -1,7 +1,7 @@
 // Environmental gravity API: zero-allocation scalar gravity resolver,
 // zone and z-level override setters, and zero-G drift control.
 
-/// Zero-allocation scalar gravity resolver (in G, clamped to [0, ENV_GRAVITY_MAX]).
+/// Zero-allocation scalar gravity resolver (in G, clamped to 0..ENV_GRAVITY_MAX).
 /// Resolution order:
 ///   1. zone.gravity_override (when enclosed and set)
 ///   2. env_gravity_set_z override for T.z
