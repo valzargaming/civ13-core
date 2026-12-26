@@ -256,7 +256,6 @@
 
 /obj/effect/limb_rig/person/proc/work_on(me, atom/target, left)
 	set waitfor = FALSE
-	var/sits = seated()
 	while (run == me)
 		var/list/strokes = limb_kept_strokes(work_kind, facing)
 		for (var/i = 1 to strokes.len)
@@ -268,6 +267,7 @@
 			if (limb_facing(owner.dir) != facing)
 				face_all(limb_facing(owner.dir))
 				break
+			var/sits = seated() // asked each stroke: the legs join in once they get up
 			for (var/obj/effect/limb_rig/R in rigs())
 				var/list/seen = R == src ? strokes : limb_kept_strokes(work_kind, R.facing)
 				seen = seen[i]
