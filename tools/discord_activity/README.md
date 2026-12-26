@@ -114,7 +114,7 @@ or environment variables:
 | Default game name | `default_game_name` | `--game-name` | `DISCORD_ACTIVITY_GAME_NAME` | `Civ13` |
 | Page title | `app_name` | `--app-name` | - | First game name |
 | Default TGUI dir | `default_tgui_dir` | `--tgui-dir` | `DISCORD_ACTIVITY_TGUI_DIR` | `UI/tgui` |
-| Default TGUI regex | `default_tgui_regex` | `--tgui-regex` | `DISCORD_ACTIVITY_TGUI_REGEX` | `^(civ13-tgui(?:-bootstrap)?)(?:\\.[0-9a-f]{1,32})?\\.(js|css)$` |
+| Default TGUI regex | `default_tgui_regex` | `--tgui-regex` | `DISCORD_ACTIVITY_TGUI_REGEX` | `civ13-tgui` / `civ13-tgui-bootstrap` JS/CSS with optional hex hash |
 | Profile proxy origin | `profile_origin` | `--profile-origin` / `--no-profile` | `DISCORD_ACTIVITY_PROFILE_ORIGIN` | `https://civ13.com` |
 | Session cookie | `session_cookie` | `--session-cookie` | `DISCORD_ACTIVITY_SESSION_COOKIE` | `civ13_session` |
 | OAuth state cookie | `state_cookie` | `--state-cookie` | `DISCORD_ACTIVITY_STATE_COOKIE` | `civ13_oauth_state` |
