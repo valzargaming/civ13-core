@@ -3583,6 +3583,32 @@ var/global/smoke_failed = FALSE
 	var/mob/smoke_traveller/fv_cl_mob = new(fv_turf)
 	fv.lights[fv_turf] = "#c0d0e0"
 	smoke_check(fv.creature_light(fv_cl_mob) == "#c0d0e0", "tilt.dm creature_light resolves cached tile lighting")
+	// Free-view #10597 sync: creature_depth_unseen withholding fresh while keeping shown, and tilt_wall_fit 32px slicing.
+	smoke_check(isnull(core_hooks().creature_depth_unseen(null)), "creature_depth_unseen defaults to null")
+	var/image/cd_u_img = image(null, fv_cl_mob)
+	var/list/cd_want = list()
+	cd_want[fv_cl_mob] = cd_u_img
+	var/list/cd_unseen = list()
+	cd_unseen[fv_cl_mob] = TRUE
+	var/list/cd_d_hid = creature_depth_refresh_delta(null, cd_want, cd_unseen)
+	var/list/cd_d_vis = creature_depth_refresh_delta(null, cd_want, null)
+	smoke_check(isnull(cd_d_hid[2]) && cd_want[fv_cl_mob] == cd_u_img && islist(cd_d_vis[2]) && (cd_u_img in cd_d_vis[2]), "creature_depth_refresh_delta withholds unseen mobs from fresh while retaining want entry")
+	var/icon/fv_wall64 = icon('core/icons/free_view_tiles.dmi', "white", SOUTH, 1)
+	fv_wall64.Scale(32, 64)
+	for (var/list/fv_span in list(list(0, TILT_STOREY), list(TILT_DOOR, TILT_STOREY - TILT_DOOR), list(0, 8)))
+		for (var/mutable_appearance/fv_laid in list(tilt_wall_overlay("", fv_span[1], fv_span[2], fv_wall64), tilt_wall_direct_overlay("", fv_span[1], fv_span[2], fv_wall64)))
+			var/fv_reached = 0
+			var/fv_fits = fv_laid && fv_laid.overlays.len > 0
+			for (var/image/fv_part as anything in fv_laid.overlays)
+				var/matrix/fv_pm = matrix(fv_part.transform)
+				var/icon/fv_pcut = icon(fv_part.icon)
+				if (fv_pcut.Height() != 32)
+					fv_fits = FALSE
+				var/fv_foot = 16 + fv_pm.e * -16 + fv_pm.f
+				if (abs(fv_foot - fv_reached) > 0.01)
+					fv_fits = FALSE
+				fv_reached = fv_foot + 32 * fv_pm.e
+			smoke_check(fv_fits && fv_reached >= 31.99, "tilt_wall_fit tiles wall overlay cleanly across full 32px face for span [fv_span[1]]..[fv_span[2]]")
 	qdel(fv_cl_mob)
 	qdel(fv)
 	qdel(fv_box)
