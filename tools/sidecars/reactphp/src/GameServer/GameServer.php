@@ -31,6 +31,8 @@ final class GameServer
     private array $actionQueue = [];
 
     private int $lastCheckpointEpoch = 0;
+    private int $lastCheckpointIconCount = -1;
+    private int $lastCheckpointAppCount = -1;
 
     /**
      * @param array<string, mixed> $meta
@@ -250,6 +252,8 @@ final class GameServer
             $this->vm
         );
         $this->lastCheckpointEpoch = $this->epoch;
+        $this->lastCheckpointIconCount = $this->appearances->iconCount();
+        $this->lastCheckpointAppCount = $this->appearances->appearanceCount();
     }
 
     /**
@@ -260,13 +264,17 @@ final class GameServer
         $since = $this->lastCheckpointEpoch;
         $pages = [
             ['tag' => SnapshotCodec::TAG_WORLD_META, 'page_id' => 0, 'payload' => json_encode($this->meta, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)],
-            ['tag' => SnapshotCodec::TAG_ICONS_APP, 'page_id' => 0, 'payload' => $this->appearances->encode()],
         ];
-        if ($this->turfs->dirtyChunksSince($since) !== []) {
-            $pages[] = ['tag' => SnapshotCodec::TAG_TURF_PAGES, 'page_id' => 0, 'payload' => $this->turfs->encode()];
+        $iconCount = $this->appearances->iconCount();
+        $appCount = $this->appearances->appearanceCount();
+        if ($iconCount !== $this->lastCheckpointIconCount || $appCount !== $this->lastCheckpointAppCount) {
+            $pages[] = ['tag' => SnapshotCodec::TAG_ICONS_APP, 'page_id' => 0, 'payload' => $this->appearances->encode()];
         }
-        if ($this->entities->latchDirtyPages($since) !== [] || $this->entities->destroyedSince($since) !== []) {
-            $pages[] = ['tag' => SnapshotCodec::TAG_ENTITIES, 'page_id' => 0, 'payload' => $this->entities->encode()];
+        foreach ($this->turfs->dirtyChunkPatchesSince($since) as $patch) {
+            $pages[] = ['tag' => SnapshotCodec::TAG_TURF_PAGES, 'page_id' => $patch['page_id'], 'payload' => $patch['payload']];
+        }
+        foreach ($this->entities->dirtyPagePatchesSince($since) as $patch) {
+            $pages[] = ['tag' => SnapshotCodec::TAG_ENTITIES, 'page_id' => $patch['page_id'], 'payload' => $patch['payload']];
         }
         foreach ($this->vm->exportSections() as $tag => $bytes) {
             $pages[] = ['tag' => $tag, 'page_id' => 0, 'payload' => $bytes];
@@ -274,6 +282,8 @@ final class GameServer
 
         $this->store->appendEpoch($this->epoch, $this->tick, $ledgerSeq, $pages, $this->vm->rng()->stateHash());
         $this->lastCheckpointEpoch = $this->epoch;
+        $this->lastCheckpointIconCount = $iconCount;
+        $this->lastCheckpointAppCount = $appCount;
 
         return ['epoch' => $this->epoch, 'tick' => $this->tick];
     }

@@ -19,6 +19,7 @@ final class ProcRustgFrameCodec
     public const OP_PING = 0x01;
     public const OP_AC_REPLACE = 0x02;
     public const OP_NOISE_2D = 0x03;
+    public const OP_NOISE_2D_BATCH = 0x04;
     public const OP_DMI_STRIP_METADATA = 0x05;
 
     private string $buffer = '';

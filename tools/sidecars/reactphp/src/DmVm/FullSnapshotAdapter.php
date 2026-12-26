@@ -59,16 +59,9 @@ final class FullSnapshotAdapter
             throw new InvalidRequestException('No base snapshot found to restore.');
         }
 
-        $sections = $base['sections'];
-        $tick = $base['tick'];
-        foreach ($store->replayWal() as $epochRecord) {
-            if ($epochRecord['tick'] > $tick) {
-                $tick = $epochRecord['tick'];
-            }
-            foreach ($epochRecord['pages'] as $page) {
-                $sections[$page['tag']] = $page['payload'];
-            }
-        }
+        $merged = SnapshotStore::applyWalEpochs($base['sections'], $base['tick'], $store->replayWal());
+        $sections = $merged['sections'];
+        $tick = $merged['tick'];
 
         $meta = json_decode($sections[SnapshotCodec::TAG_WORLD_META] ?? '{}', true);
         if (!is_array($meta)) {

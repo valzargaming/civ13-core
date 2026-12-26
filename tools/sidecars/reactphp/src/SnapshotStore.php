@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Civ13Core\Sidecars;
 
+use Civ13Core\Sidecars\WorldState\EntityArena;
+use Civ13Core\Sidecars\WorldState\TurfGrid;
 use RuntimeException;
 
 final class SnapshotStore
@@ -165,6 +167,80 @@ final class SnapshotStore
     }
 
     /**
+     * Merges base sections with committed WAL epochs, supporting both full-section records (page_id === 0)
+     * and incremental TurfGrid chunk patches / EntityArena page patches (page_id > 0).
+     *
+     * @param array<int, string> $baseSections
+     * @param list<array{epoch: int, tick: int, ledger_seq: int, rng_hash: string, pages: list<array{tag: int, page_id: int, payload: string}>}> $epochs
+     * @return array{tick: int, sections: array<int, string>}
+     */
+    public static function applyWalEpochs(array $baseSections, int $baseTick, array $epochs): array
+    {
+        $sections = $baseSections;
+        $tick = $baseTick;
+        $turfs = null;
+        $entities = null;
+
+        foreach ($epochs as $epochRecord) {
+            if ($epochRecord['tick'] > $tick) {
+                $tick = $epochRecord['tick'];
+            }
+            foreach ($epochRecord['pages'] as $page) {
+                $tag = $page['tag'];
+                $pageId = $page['page_id'];
+                $payload = $page['payload'];
+
+                if ($pageId === 0) {
+                    if ($tag === SnapshotCodec::TAG_TURF_PAGES) {
+                        $turfs = null;
+                    } elseif ($tag === SnapshotCodec::TAG_ENTITIES) {
+                        $entities = null;
+                    }
+                    $sections[$tag] = $payload;
+                    continue;
+                }
+
+                if ($tag === SnapshotCodec::TAG_TURF_PAGES) {
+                    if ($turfs === null) {
+                        if (!isset($sections[$tag]) || $sections[$tag] === '') {
+                            throw new InvalidRequestException('Cannot apply TurfGrid chunk patch without base section.');
+                        }
+                        $turfs = TurfGrid::decode($sections[$tag]);
+                    }
+                    $turfs->applyChunkPatch($payload, $epochRecord['epoch']);
+                    continue;
+                }
+
+                if ($tag === SnapshotCodec::TAG_ENTITIES) {
+                    if ($entities === null) {
+                        if (!isset($sections[$tag]) || $sections[$tag] === '') {
+                            throw new InvalidRequestException('Cannot apply EntityArena page patch without base section.');
+                        }
+                        $entities = EntityArena::decode($sections[$tag]);
+                    }
+                    if ($pageId === EntityArena::META_PAGE_ID) {
+                        $entities->applyMetaPatch($payload);
+                    } else {
+                        $entities->applyPagePatch($pageId - 1, $payload);
+                    }
+                    continue;
+                }
+
+                $sections[$tag] = $payload;
+            }
+        }
+
+        if ($turfs !== null) {
+            $sections[SnapshotCodec::TAG_TURF_PAGES] = $turfs->encode();
+        }
+        if ($entities !== null) {
+            $sections[SnapshotCodec::TAG_ENTITIES] = $entities->encode();
+        }
+
+        return ['tick' => $tick, 'sections' => $sections];
+    }
+
+    /**
      * Atomically compacts base.c13snap + committed WAL epochs into a new base snapshot and truncates the WAL.
      *
      * @return array{version: int, flags: int, tick: int, generation: int, sections: array<int, string>}
@@ -172,20 +248,10 @@ final class SnapshotStore
     public function compact(int $generation): array
     {
         $base = $this->readBase();
-        $sections = $base['sections'] ?? [];
-        $tick = $base['tick'] ?? 0;
         $flags = $base['flags'] ?? 0;
+        $merged = self::applyWalEpochs($base['sections'] ?? [], $base['tick'] ?? 0, $this->replayWal());
 
-        foreach ($this->replayWal() as $epochRecord) {
-            if ($epochRecord['tick'] > $tick) {
-                $tick = $epochRecord['tick'];
-            }
-            foreach ($epochRecord['pages'] as $page) {
-                $sections[$page['tag']] = $page['payload'];
-            }
-        }
-
-        $bytes = SnapshotCodec::encodeBase($tick, $generation, $sections, $flags);
+        $bytes = SnapshotCodec::encodeBase($merged['tick'], $generation, $merged['sections'], $flags);
         $this->atomicWrite($this->basePath, $bytes);
         if (is_file($this->walPath)) {
             file_put_contents($this->walPath, '');

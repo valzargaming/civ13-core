@@ -6,6 +6,11 @@ namespace Civ13Core\Sidecars\DmVm;
 
 final class CallFrame
 {
+    /** @var array<int, mixed> Compiled integer-slot locals (internal VM fast path) */
+    public array $fastLocals = [];
+    public ?int $fastRetSlot = null;
+    public bool $slotsSynced = false;
+
     /**
      * @param array<int, mixed> $args
      * @param array<string, mixed> $locals

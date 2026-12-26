@@ -139,6 +139,91 @@ final class DmVmTest extends TestCase
         self::assertSame(0, gc_collect_cycles());
     }
 
+    public function testDeterministicRngSplitMix64CompatibilityAndFastForward(): void
+    {
+        $r0 = new DeterministicRng(-987654321, 0);
+        $seq = [];
+        for ($i = 0; $i < 10; $i++) {
+            $seq[] = $r0->nextUint32();
+        }
+
+        // Fast-forward constructor matches sequential stepping.
+        $r5 = new DeterministicRng(-987654321, 5);
+        self::assertSame($seq[5], $r5->nextUint32());
+        self::assertSame($seq[6], $r5->nextUint32());
+
+        // Legacy {seed, counter} payload decodes identically to new {seed, counter, state} payload.
+        $legacyDecoded = DeterministicRng::decode(json_encode(['seed' => -987654321, 'counter' => 7], JSON_THROW_ON_ERROR));
+        $newDecoded = DeterministicRng::decode($r5->encode());
+        self::assertSame($legacyDecoded->stateHash(), $newDecoded->stateHash());
+        self::assertSame($seq[7], $legacyDecoded->nextUint32());
+        self::assertSame($seq[7], $newDecoded->nextUint32());
+
+        self::assertFalse($r0->prob(0.0));
+        self::assertTrue($r0->prob(100.0));
+        for ($i = 0; $i < 20; $i++) {
+            $v = $r0->randInt(-3, 4);
+            self::assertGreaterThanOrEqual(-3, $v);
+            self::assertLessThanOrEqual(4, $v);
+        }
+    }
+
+    public function testSleepHeapOrderingAndPreemptionDeterminism(): void
+    {
+        $arenaA = new EntityArena();
+        $worldA = new ArenaWorldAccess($arenaA);
+        $effectsA = new RecordingHostEffects();
+        $vmA = new DmVm($worldA, $effectsA, new DeterministicRng(55));
+        $eA = $worldA->spawnEntity(1, 1, 1, 1);
+
+        $register = static function (DmVm $vm): void {
+            $vm->registerProc(10, [
+                ['op' => 'sleep', 'ticks' => ['arg' => 0]],
+                ['op' => 'emit_chat', 'target' => 'self', 'message' => ['arg' => 1]],
+                ['op' => 'ret', 'value' => null],
+            ]);
+        };
+        $register($vmA);
+        $vmA->spawnFiber(10, $eA, [4, 'late']);
+        $vmA->spawnFiber(10, $eA, [2, 'early_1']);
+        $vmA->spawnFiber(10, $eA, [2, 'early_2']);
+        $vmA->spawnFiber(10, $eA, [1, 'first']);
+
+        for ($t = 1; $t <= 6; $t++) {
+            $vmA->stepTick($t, 100);
+        }
+        self::assertSame(
+            ['first', 'early_1', 'early_2', 'late'],
+            array_map(static fn (array $row): string => $row['message'], $effectsA->chatLog)
+        );
+
+        // Verify snapshot+restore mid-sleep preserves exact heap ordering.
+        $arenaB = new EntityArena();
+        $worldB = new ArenaWorldAccess($arenaB);
+        $effectsB = new RecordingHostEffects();
+        $vmB = new DmVm($worldB, $effectsB, new DeterministicRng(55));
+        $eB = $worldB->spawnEntity(1, 1, 1, 1);
+        $register($vmB);
+        $vmB->spawnFiber(10, $eB, [4, 'late']);
+        $vmB->spawnFiber(10, $eB, [2, 'early_1']);
+        $vmB->spawnFiber(10, $eB, [2, 'early_2']);
+        $vmB->spawnFiber(10, $eB, [1, 'first']);
+        $vmB->stepTick(1, 100);
+
+        $sections = $vmB->exportSections();
+        $effectsC = new RecordingHostEffects();
+        $vmC = new DmVm(new ArenaWorldAccess($arenaB), $effectsC, new DeterministicRng(1));
+        $vmC->importSections($sections);
+        $register($vmC);
+        for ($t = 2; $t <= 6; $t++) {
+            $vmC->stepTick($t, 100);
+        }
+        self::assertSame(
+            $effectsA->chatLog,
+            array_merge($effectsB->chatLog, $effectsC->chatLog)
+        );
+    }
+
     /**
      * @return array{turfs: TurfGrid, arena: EntityArena, apps: AppearanceTable, world: ArenaWorldAccess, effects: RecordingHostEffects, vm: DmVm, entity: int}
      */

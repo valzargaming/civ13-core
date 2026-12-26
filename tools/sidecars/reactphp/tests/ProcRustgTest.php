@@ -88,6 +88,83 @@ final class ProcRustgTest extends TestCase
         self::assertStringNotContainsString("Author\0", $res['payload']);
     }
 
+    public function testNoise2dBatchMatchesSinglePointBitForBitAndSupportsF32le(): void
+    {
+        $worker = new ProcRustgWorker();
+        $seed = 4242;
+        $startX = -2.5;
+        $startY = 1.25;
+        $width = 8;
+        $height = 6;
+        $scale = 0.35;
+
+        $batchJson = $worker->handle(
+            ProcRustgFrameCodec::OP_NOISE_2D_BATCH,
+            10,
+            json_encode([
+                'seed' => $seed,
+                'x' => $startX,
+                'y' => $startY,
+                'width' => $width,
+                'height' => $height,
+                'scale' => $scale,
+                'format' => 'json',
+            ], JSON_THROW_ON_ERROR)
+        );
+        self::assertSame(ProcRustgFrameCodec::STATUS_OK, $batchJson['status']);
+        $decoded = json_decode($batchJson['payload'], true);
+        self::assertTrue($decoded['ok']);
+        self::assertSame($width, $decoded['width']);
+        self::assertSame($height, $decoded['height']);
+        self::assertCount($width * $height, $decoded['values']);
+
+        for ($iy = 0; $iy < $height; $iy++) {
+            for ($ix = 0; $ix < $width; $ix++) {
+                $single = $worker->handle(
+                    ProcRustgFrameCodec::OP_NOISE_2D,
+                    100 + $iy * $width + $ix,
+                    json_encode([
+                        'seed' => $seed,
+                        'x' => $startX + $ix,
+                        'y' => $startY + $iy,
+                        'scale' => $scale,
+                    ], JSON_THROW_ON_ERROR)
+                );
+                $expected = json_decode($single['payload'], true)['value'];
+                self::assertSame($expected, $decoded['values'][$iy * $width + $ix]);
+            }
+        }
+
+        $batchBin = $worker->handle(
+            ProcRustgFrameCodec::OP_NOISE_2D_BATCH,
+            11,
+            json_encode([
+                'seed' => $seed,
+                'x' => $startX,
+                'y' => $startY,
+                'width' => $width,
+                'height' => $height,
+                'scale' => $scale,
+                'format' => 'f32le',
+            ], JSON_THROW_ON_ERROR)
+        );
+        self::assertSame(ProcRustgFrameCodec::STATUS_OK, $batchBin['status']);
+        self::assertSame(8 + $width * $height * 4, strlen($batchBin['payload']));
+        $hdr = unpack('Vw/Vh', substr($batchBin['payload'], 0, 8));
+        self::assertSame($width, $hdr['w']);
+        self::assertSame($height, $hdr['h']);
+        $floats = array_values(unpack('g*', substr($batchBin['payload'], 8)));
+        self::assertEqualsWithDelta($decoded['values'][0], $floats[0], 1e-6);
+        self::assertEqualsWithDelta($decoded['values'][count($floats) - 1], $floats[count($floats) - 1], 1e-6);
+
+        $badDims = $worker->handle(
+            ProcRustgFrameCodec::OP_NOISE_2D_BATCH,
+            12,
+            json_encode(['seed' => 1, 'width' => 0, 'height' => 4], JSON_THROW_ON_ERROR)
+        );
+        self::assertSame(ProcRustgFrameCodec::STATUS_ERR_LIMIT, $badDims['status']);
+    }
+
     private static function pngChunk(string $type, string $data): string
     {
         return pack('N', strlen($data)) . $type . $data . pack('N', crc32($type . $data));

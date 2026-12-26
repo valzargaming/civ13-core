@@ -31,9 +31,7 @@ final class ArenaWorldAccess implements WorldAccessInterface
 
     public function getVar(int $entityId, string $name): mixed
     {
-        $entity = $this->arena->get($entityId);
-
-        return $entity['vars'][$name] ?? null;
+        return $this->arena->getVar($entityId, $name);
     }
 
     public function setVar(int $entityId, string $name, mixed $value): bool

@@ -48,11 +48,11 @@ final class WorldSnapshotAdapter
             ['tag' => SnapshotCodec::TAG_WORLD_META, 'page_id' => 0, 'payload' => json_encode($meta, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)],
             ['tag' => SnapshotCodec::TAG_ICONS_APP, 'page_id' => 0, 'payload' => $appearances->encode()],
         ];
-        if ($turfs->dirtyChunksSince($sinceEpoch) !== []) {
-            $pages[] = ['tag' => SnapshotCodec::TAG_TURF_PAGES, 'page_id' => 0, 'payload' => $turfs->encode()];
+        foreach ($turfs->dirtyChunkPatchesSince($sinceEpoch) as $patch) {
+            $pages[] = ['tag' => SnapshotCodec::TAG_TURF_PAGES, 'page_id' => $patch['page_id'], 'payload' => $patch['payload']];
         }
-        if ($entities->latchDirtyPages($sinceEpoch) !== [] || $entities->destroyedSince($sinceEpoch) !== []) {
-            $pages[] = ['tag' => SnapshotCodec::TAG_ENTITIES, 'page_id' => 0, 'payload' => $entities->encode()];
+        foreach ($entities->dirtyPagePatchesSince($sinceEpoch) as $patch) {
+            $pages[] = ['tag' => SnapshotCodec::TAG_ENTITIES, 'page_id' => $patch['page_id'], 'payload' => $patch['payload']];
         }
 
         $store->appendEpoch($epoch, $tick, $ledgerSeq, $pages);
@@ -68,17 +68,9 @@ final class WorldSnapshotAdapter
             throw new InvalidRequestException('No base snapshot found to restore.');
         }
 
-        $tick = $base['tick'];
-        $sections = $base['sections'];
-
-        foreach ($store->replayWal() as $epochRecord) {
-            if ($epochRecord['tick'] > $tick) {
-                $tick = $epochRecord['tick'];
-            }
-            foreach ($epochRecord['pages'] as $page) {
-                $sections[$page['tag']] = $page['payload'];
-            }
-        }
+        $merged = SnapshotStore::applyWalEpochs($base['sections'], $base['tick'], $store->replayWal());
+        $tick = $merged['tick'];
+        $sections = $merged['sections'];
 
         $meta = json_decode($sections[SnapshotCodec::TAG_WORLD_META] ?? '{}', true);
         if (!is_array($meta)) {

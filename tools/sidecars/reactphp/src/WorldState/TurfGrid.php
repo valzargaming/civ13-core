@@ -10,15 +10,20 @@ use Civ13Core\Sidecars\InvalidRequestException;
 final class TurfGrid
 {
     public const CHUNK_SIZE = 16;
+    public const CELL_INTS = 3; // type_id, appearance_id, flags
+    public const CHUNK_INTS = self::CHUNK_SIZE * self::CHUNK_SIZE * self::CELL_INTS; // 768 ints
     public const CELL_BYTES = 12; // V type_id + V appearance_id + V flags
     public const CHUNK_BYTES = self::CHUNK_SIZE * self::CHUNK_SIZE * self::CELL_BYTES; // 3072 bytes
+    public const CHUNK_PATCH_HEADER_BYTES = 12; // V z + V cx + V cy
+    public const CHUNK_PATCH_BYTES = self::CHUNK_PATCH_HEADER_BYTES + self::CHUNK_BYTES; // 3084 bytes
 
-    /** @var array<string, string> Packed binary chunk buffers keyed by "z:cx:cy" */
+    /** @var array<int, array<int, int>> Flat 768-int chunk arrays keyed by packed int (z<<32 | cy<<16 | cx) */
     private array $chunks = [];
-    /** @var array<string, int> Last modified epoch per chunk key */
+    /** @var array<int, int> Last modified epoch per packed int chunk key */
     private array $dirtyEpochs = [];
 
-    private readonly string $emptyChunk;
+    /** @var array<int, int> */
+    private readonly array $emptyChunk;
 
     public function __construct(
         private readonly int $maxX,
@@ -28,7 +33,7 @@ final class TurfGrid
         if ($this->maxX < 1 || $this->maxY < 1 || $this->maxZ < 1) {
             throw new InvalidArgumentException('TurfGrid dimensions must be positive.');
         }
-        $this->emptyChunk = str_repeat("\0", self::CHUNK_BYTES);
+        $this->emptyChunk = array_fill(0, self::CHUNK_INTS, 0);
     }
 
     public function maxX(): int
@@ -46,32 +51,89 @@ final class TurfGrid
         return $this->maxZ;
     }
 
+    public static function chunkKeyInt(int $z, int $cx, int $cy): int
+    {
+        return ($z << 32) | (($cy & 0xFFFF) << 16) | ($cx & 0xFFFF);
+    }
+
+    public static function chunkKeyString(int $key): string
+    {
+        $cx = $key & 0xFFFF;
+        $cy = ($key >> 16) & 0xFFFF;
+        $z = $key >> 32;
+
+        return "{$z}:{$cx}:{$cy}";
+    }
+
+    public static function parseChunkKey(string $chunkKey): int
+    {
+        $parts = explode(':', $chunkKey, 3);
+        if (count($parts) !== 3 || !ctype_digit($parts[0]) || !ctype_digit($parts[1]) || !ctype_digit($parts[2])) {
+            throw new InvalidRequestException("Invalid TurfGrid chunk key: {$chunkKey}");
+        }
+
+        return self::chunkKeyInt((int) $parts[0], (int) $parts[1], (int) $parts[2]);
+    }
+
+    public static function chunkWalPageId(int $z, int $cx, int $cy): int
+    {
+        return 1 + (((($z - 1) & 0xFF) << 20) | (($cy & 0x3FF) << 10) | ($cx & 0x3FF));
+    }
+
     /**
      * @return array{type_id: int, appearance_id: int, flags: int}
      */
     public function getTurf(int $x, int $y, int $z): array
     {
-        $this->assertInBounds($x, $y, $z);
-        [$key, $offset] = $this->locate($x, $y, $z);
+        if ($x < 1 || $x > $this->maxX || $y < 1 || $y > $this->maxY || $z < 1 || $z > $this->maxZ) {
+            throw new InvalidArgumentException("Turf coordinate out of bounds: ({$x}, {$y}, {$z})");
+        }
+        $xm = $x - 1;
+        $ym = $y - 1;
+        $key = ($z << 32) | (($ym >> 4) << 16) | ($xm >> 4);
         $chunk = $this->chunks[$key] ?? null;
         if ($chunk === null) {
             return ['type_id' => 0, 'appearance_id' => 0, 'flags' => 0];
         }
+        $base = ((($ym & 15) << 4) | ($xm & 15)) * self::CELL_INTS;
 
-        /** @var array{type_id: int, appearance_id: int, flags: int} $cell */
-        $cell = unpack('Vtype_id/Vappearance_id/Vflags', substr($chunk, $offset, self::CELL_BYTES));
+        return [
+            'type_id' => $chunk[$base],
+            'appearance_id' => $chunk[$base + 1],
+            'flags' => $chunk[$base + 2],
+        ];
+    }
 
-        return $cell;
+    public function getTurfAppearance(int $x, int $y, int $z): int
+    {
+        $xm = $x - 1;
+        $ym = $y - 1;
+        $key = ($z << 32) | (($ym >> 4) << 16) | ($xm >> 4);
+        $chunk = $this->chunks[$key] ?? null;
+        if ($chunk === null) {
+            return 0;
+        }
+        $base = ((($ym & 15) << 4) | ($xm & 15)) * self::CELL_INTS;
+
+        return $chunk[$base + 1];
     }
 
     public function setTurf(int $x, int $y, int $z, int $typeId, int $appearanceId, int $flags = 0, int $epoch = 1): void
     {
-        $this->assertInBounds($x, $y, $z);
-        [$key, $offset] = $this->locate($x, $y, $z);
-        $chunk = $this->chunks[$key] ?? $this->emptyChunk;
-        $packed = pack('VVV', $typeId, $appearanceId, $flags);
-        $chunk = substr_replace($chunk, $packed, $offset, self::CELL_BYTES);
-        $this->chunks[$key] = $chunk;
+        if ($x < 1 || $x > $this->maxX || $y < 1 || $y > $this->maxY || $z < 1 || $z > $this->maxZ) {
+            throw new InvalidArgumentException("Turf coordinate out of bounds: ({$x}, {$y}, {$z})");
+        }
+        $xm = $x - 1;
+        $ym = $y - 1;
+        $key = ($z << 32) | (($ym >> 4) << 16) | ($xm >> 4);
+        $base = ((($ym & 15) << 4) | ($xm & 15)) * self::CELL_INTS;
+
+        if (!isset($this->chunks[$key])) {
+            $this->chunks[$key] = $this->emptyChunk;
+        }
+        $this->chunks[$key][$base] = $typeId & 0xFFFFFFFF;
+        $this->chunks[$key][$base + 1] = $appearanceId & 0xFFFFFFFF;
+        $this->chunks[$key][$base + 2] = $flags & 0xFFFFFFFF;
         $this->dirtyEpochs[$key] = $epoch;
     }
 
@@ -83,14 +145,41 @@ final class TurfGrid
         $dirty = [];
         foreach ($this->dirtyEpochs as $key => $epoch) {
             if ($epoch > $sinceEpoch && isset($this->chunks[$key])) {
-                $dirty[$key] = $this->chunks[$key];
+                $dirty[self::chunkKeyString($key)] = pack('V768', ...$this->chunks[$key]);
             }
         }
 
         return $dirty;
     }
 
+    /**
+     * @return list<array{page_id: int, payload: string}> Incremental WAL chunk patches for chunks modified strictly after $sinceEpoch.
+     */
+    public function dirtyChunkPatchesSince(int $sinceEpoch): array
+    {
+        $patches = [];
+        foreach ($this->dirtyEpochs as $key => $epoch) {
+            if ($epoch <= $sinceEpoch || !isset($this->chunks[$key])) {
+                continue;
+            }
+            $cx = $key & 0xFFFF;
+            $cy = ($key >> 16) & 0xFFFF;
+            $z = $key >> 32;
+            $patches[] = [
+                'page_id' => self::chunkWalPageId($z, $cx, $cy),
+                'payload' => pack('VVV', $z, $cx, $cy) . pack('V768', ...$this->chunks[$key]),
+            ];
+        }
+
+        return $patches;
+    }
+
     public function chunkDirtyEpoch(string $chunkKey): int
+    {
+        return $this->dirtyEpochs[self::parseChunkKey($chunkKey)] ?? 0;
+    }
+
+    public function chunkDirtyEpochByIntKey(int $chunkKey): int
     {
         return $this->dirtyEpochs[$chunkKey] ?? 0;
     }
@@ -100,18 +189,38 @@ final class TurfGrid
         if (strlen($packed) !== self::CHUNK_BYTES) {
             throw new InvalidRequestException('Invalid TurfGrid chunk byte length.');
         }
-        $this->chunks[$chunkKey] = $packed;
+        $key = self::parseChunkKey($chunkKey);
+        $this->chunks[$key] = self::unpackChunk($packed);
         if ($epoch > 0) {
-            $this->dirtyEpochs[$chunkKey] = $epoch;
+            $this->dirtyEpochs[$key] = $epoch;
+        }
+    }
+
+    public function applyChunkPatch(string $patch, int $epoch = 0): void
+    {
+        if (strlen($patch) !== self::CHUNK_PATCH_BYTES) {
+            throw new InvalidRequestException('Invalid TurfGrid chunk patch byte length.');
+        }
+        /** @var array{z: int, cx: int, cy: int} $hdr */
+        $hdr = unpack('Vz/Vcx/Vcy', substr($patch, 0, self::CHUNK_PATCH_HEADER_BYTES));
+        $key = self::chunkKeyInt($hdr['z'], $hdr['cx'], $hdr['cy']);
+        $this->chunks[$key] = self::unpackChunk(substr($patch, self::CHUNK_PATCH_HEADER_BYTES, self::CHUNK_BYTES));
+        if ($epoch > 0) {
+            $this->dirtyEpochs[$key] = $epoch;
         }
     }
 
     public function encode(): string
     {
-        ksort($this->chunks, SORT_STRING);
-        $out = pack('VVVV', $this->maxX, $this->maxY, $this->maxZ, count($this->chunks));
-        foreach ($this->chunks as $key => $buffer) {
-            $out .= pack('n', strlen($key)) . $key . $buffer;
+        $byString = [];
+        foreach ($this->chunks as $key => $chunk) {
+            $byString[self::chunkKeyString($key)] = $chunk;
+        }
+        ksort($byString, SORT_STRING);
+
+        $out = pack('VVVV', $this->maxX, $this->maxY, $this->maxZ, count($byString));
+        foreach ($byString as $strKey => $chunk) {
+            $out .= pack('n', strlen($strKey)) . $strKey . pack('V768', ...$chunk);
         }
 
         return $out;
@@ -138,32 +247,25 @@ final class TurfGrid
             if ($pos + $kh['klen'] + self::CHUNK_BYTES > $total) {
                 throw new InvalidRequestException('Truncated TurfGrid chunk payload.');
             }
-            $key = substr($bytes, $pos, $kh['klen']);
+            $strKey = substr($bytes, $pos, $kh['klen']);
             $pos += $kh['klen'];
-            $grid->chunks[$key] = substr($bytes, $pos, self::CHUNK_BYTES);
+            $packed = substr($bytes, $pos, self::CHUNK_BYTES);
             $pos += self::CHUNK_BYTES;
+
+            $grid->chunks[self::parseChunkKey($strKey)] = self::unpackChunk($packed);
         }
 
         return $grid;
     }
 
-    private function assertInBounds(int $x, int $y, int $z): void
-    {
-        if ($x < 1 || $x > $this->maxX || $y < 1 || $y > $this->maxY || $z < 1 || $z > $this->maxZ) {
-            throw new InvalidArgumentException("Turf coordinate out of bounds: ({$x}, {$y}, {$z})");
-        }
-    }
-
     /**
-     * @return array{0: string, 1: int}
+     * @return array<int, int>
      */
-    private function locate(int $x, int $y, int $z): array
+    private static function unpackChunk(string $packed): array
     {
-        $cx = intdiv($x - 1, self::CHUNK_SIZE);
-        $cy = intdiv($y - 1, self::CHUNK_SIZE);
-        $lx = ($x - 1) % self::CHUNK_SIZE;
-        $ly = ($y - 1) % self::CHUNK_SIZE;
+        /** @var array<int, int> $ints */
+        $ints = unpack('V768', $packed);
 
-        return ["{$z}:{$cx}:{$cy}", ($ly * self::CHUNK_SIZE + $lx) * self::CELL_BYTES];
+        return array_values($ints);
     }
 }
