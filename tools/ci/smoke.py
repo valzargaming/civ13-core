@@ -73,6 +73,17 @@ var/global/smoke_storey_failed = FALSE
 	var/obj/smoke_storey_obj/far_child = new(T_far)
 	storey_probe_check(storey_index_made_by(far_child, creator) == 0 && far_child.storey == 0, "storey_index_made_by ignores distant turfs")
 	storey_probe_check(storey_index_remove(A, T1, 1) && isnull(T1.storey_pieces), "storey_index_remove clears remaining storey 1 entry")
+	// Holder depth fast-path (deferred Floyd tracking until depth > 4) and max-depth cap (32).
+	var/obj/smoke_storey_box/chain_root = new(T1)
+	chain_root.storey = 3
+	var/atom/movable/chain_tip = chain_root
+	for (var/d in 1 to 32)
+		var/obj/smoke_storey_box/link = new(chain_tip)
+		chain_tip = link
+		if (d == 1 || d == 2 || d == 4 || d == 5 || d == 6 || d == 10 || d == 32)
+			storey_probe_check(storey_index_of(chain_tip) == 3, "storey_index_of handles holder depth [d]")
+	var/obj/smoke_storey_box/too_deep = new(chain_tip)
+	storey_probe_check(storey_index_of(too_deep) == 0, "storey_index_of returns 0 past max holder depth 32")
 """
 
 

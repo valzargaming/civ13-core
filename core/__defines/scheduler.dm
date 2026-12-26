@@ -23,7 +23,7 @@
 /// In a subsystem's fire(): TRUE (after pausing it) once its share of this tick is spent. Use `if (MC_TICK_CHECK) return`.
 #define MC_TICK_CHECK (world.tick_usage > scheduler_share_limit ? share_spent() : FALSE)
 /// Anywhere that may sleep: waits for a tick with time left once this tick's share is spent.
-#define CHECK_TICK if (world.tick_usage > scheduler_tick_limit) { wait_for_tick(); }
+#define CHECK_TICK if (world.tick_usage > (scheduler_instance?.initialized ? scheduler_tick_limit : scheduler_init_tick_limit)) { wait_for_tick(); }
 
 // addtimer() flags (core/controllers/subsystems/timer.dm).
 #define TIMER_UNIQUE (1<<0) // a second timer for the same callback (target, proc and arguments) is refused while the first waits

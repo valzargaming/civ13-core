@@ -33,10 +33,11 @@
 		return
 	if (D.gc_destroyed)
 		return
+	var/datum/core_hooks/hooks = core_hooks()
 	// Marked before anyone is told, so two things that destroy each other don't loop.
 	D.gc_destroyed = GC_CURRENTLY_BEING_QDELETED
 	SEND_SIGNAL(D, COMSIG_QDELETING, force)
-	var/hint = core_hooks().qdel_destroy(D, force)
+	var/hint = hooks.qdel_destroy(D, force)
 	if (!D) // Destroy() deleted it natively
 		return
 	if (hint == QDEL_HINT_LETMELIVE && !force)
@@ -44,9 +45,11 @@
 		return
 	// Fields that point at D are cleared now, not before: Destroy() works on them ("if (user.seat == src)").
 	SEND_SIGNAL(D, COMSIG_QDELETED, force)
-	D._clear_components(force)
-	D._clear_signals()
+	if (D._components)
+		D._clear_components(force)
+	if (D._signal_procs || D._signal_listeners)
+		D._clear_signals()
 	D.tag = null // BYOND never frees a datum with a tag
 	// world.time is 0 at start-up, so a datum destroyed then still reads as destroyed.
 	D.gc_destroyed = max(1, world.time)
-	core_hooks().qdel_finish(D, hint)
+	hooks.qdel_finish(D, hint)

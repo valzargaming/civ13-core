@@ -19,6 +19,8 @@
 // Percent of a tick the scheduler may use before it waits for the next one. It uses less while
 // sending the map is expensive (tick_limit()).
 var/global/scheduler_tick_limit = 70
+// Percent of a tick CHECK_TICK / wait_for_tick() may use while the scheduler is still initializing.
+var/global/scheduler_init_tick_limit = 95
 // Where the running subsystem's share of this tick ends. The scheduler sets it.
 var/global/scheduler_share_limit = 70
 // The scheduler always gets this many percent, however busy the tick already is when it wakes.
@@ -35,9 +37,11 @@ var/global/datum/scheduler/scheduler_instance = null
 		scheduler_instance = new scheduler_type
 	return scheduler_instance
 
-/// Waits for a tick with time left: one tick, then up to six more while the server is still busy. CHECK_TICK calls it.
+/// Waits for a tick with time left: one tick during init, or one tick plus up to six more while the server is still busy after init. CHECK_TICK calls it.
 /proc/wait_for_tick()
 	sleep(world.tick_lag)
+	if (!scheduler_instance?.initialized)
+		return
 	if (world.tick_usage > scheduler_tick_limit)
 		sleep(world.tick_lag * 2)
 		if (world.tick_usage > scheduler_tick_limit)
@@ -159,6 +163,10 @@ var/global/datum/scheduler/scheduler_instance = null
 	var/stuck_wait = 600
 	// A new one retires the loops of an earlier start().
 	var/list/run_token = null
+	// Reusable scratch queues for run_tick() (detached while running for re-entrancy safety).
+	var/tmp/list/_tick_queue = null
+	var/tmp/list/_tick_due = null
+	var/tmp/list/_tick_background = null
 
 /// Makes the subsystems, initializes them once and starts the loop. Returns at once.
 /datum/scheduler/proc/start()
@@ -271,9 +279,14 @@ var/global/datum/scheduler/scheduler_instance = null
 
 /// Runs this tick's subsystems: paused ones first, then due ones by priority, background ones last.
 /datum/scheduler/proc/run_tick()
-	var/list/queue = list()
-	var/list/due = list()
-	var/list/background = list()
+	var/list/queue = _tick_queue
+	var/list/due = _tick_due
+	var/list/background = _tick_background
+	_tick_queue = null
+	_tick_due = null
+	_tick_background = null
+	if (!queue)
+		queue = list()
 	// A little ahead, so a rounding error in next_fire doesn't cost a subsystem a whole tick.
 	var/now = world.time + world.tick_lag * 0.1
 	for (var/datum/subsystem/S in subsystems)
@@ -285,22 +298,53 @@ var/global/datum/scheduler/scheduler_instance = null
 			queue += S
 		else if (S.state == SS_IDLE && S.initialized && !(S.flags & SS_NO_FIRE) && now >= S.next_fire)
 			if (S.flags & SS_BACKGROUND)
+				if (!background)
+					background = list()
 				background += S
 			else
+				if (!due)
+					due = list()
 				due += S
-	queue += due
-	var/limit = tick_limit()
-	// A server that is always busy when the loop wakes must not keep the scheduler from ever running.
-	run_queue(queue, max(limit, world.tick_usage + scheduler_minimum_share))
-	run_queue(background, limit)
-	// Time the others left goes to those that spent their share.
-	for (var/datum/subsystem/S in queue + background)
-		if (world.tick_usage >= limit)
-			break
-		if (S.state == SS_PAUSED && S.wants_more && S.can_fire)
-			scheduler_share_limit = limit
-			run_one(S)
+	if (due?.len)
+		if (queue.len)
+			queue += due
+			due.Cut()
+		else
+			var/list/swap = queue
+			queue = due
+			due = swap
+	if (queue.len || background?.len)
+		var/limit = tick_limit()
+		// A server that is always busy when the loop wakes must not keep the scheduler from ever running.
+		if (queue.len)
+			run_queue(queue, max(limit, world.tick_usage + scheduler_minimum_share))
+		if (background?.len)
+			run_queue(background, limit)
+		// Time the others left goes to those that spent their share.
+		if (world.tick_usage < limit)
+			for (var/datum/subsystem/S in queue)
+				if (world.tick_usage >= limit)
+					break
+				if (S.state == SS_PAUSED && S.wants_more && S.can_fire)
+					scheduler_share_limit = limit
+					run_one(S)
+		if (background?.len && world.tick_usage < limit)
+			for (var/datum/subsystem/S in background)
+				if (world.tick_usage >= limit)
+					break
+				if (S.state == SS_PAUSED && S.wants_more && S.can_fire)
+					scheduler_share_limit = limit
+					run_one(S)
+		if (queue.len)
+			queue.Cut()
+		if (background?.len)
+			background.Cut()
 	scheduler_share_limit = scheduler_tick_limit
+	_tick_queue = queue
+	if (due)
+		_tick_due = due
+	if (background)
+		_tick_background = background
 
 /// Runs each subsystem in queue once, sharing what is left of the tick up to limit by priority.
 /datum/scheduler/proc/run_queue(list/queue, limit)
@@ -311,8 +355,9 @@ var/global/datum/scheduler/scheduler_instance = null
 		var/used = world.tick_usage
 		if (used >= limit)
 			return
-		scheduler_share_limit = used + (limit - used) * max(S.priority, 1) / weight
-		weight -= max(S.priority, 1)
+		var/share = max(S.priority, 1)
+		scheduler_share_limit = used + (limit - used) * share / weight
+		weight -= share
 		run_one(S)
 
 /datum/scheduler/proc/run_one(datum/subsystem/S)
