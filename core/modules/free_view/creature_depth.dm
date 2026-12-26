@@ -416,11 +416,12 @@ var/global/list/creature_depth_hidden_list = null
 				near[M] = TRUE
 				seen += M
 		by_client[C] = seen
-	for (var/mob/M in hidden)
-		if (!near[M] || QDELETED(M))
+	for (var/mob/M as anything in hidden)
+		if (!M || QDELETED(M))
 			hidden -= M
-			if (!QDELETED(M))
-				M.creature_depth_show()
+		else if (!near[M])
+			hidden -= M
+			M.creature_depth_show()
 	for (var/mob/M in near)
 		hidden[M] = TRUE
 		M.creature_depth_hide()

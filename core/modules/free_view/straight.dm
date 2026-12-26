@@ -135,7 +135,15 @@
 	var/under_each = each
 	if (straight && turns)
 		under = free_view_between(ground, STRAIGHT_PARTS)
-		under_each = each / STRAIGHT_PARTS
+		if (islist(each))
+			var/list/ue = list()
+			for (var/k = 1 to ground.len - 1)
+				var/dt = free_view_step_time(each, k) / STRAIGHT_PARTS
+				for (var/p = 1 to STRAIGHT_PARTS)
+					ue += dt
+			under_each = ue
+		else
+			under_each = each / STRAIGHT_PARTS
 	var/hard = fv_hard_pixels()
 	var/tp = tilt_plane
 	for (var/atom/movable/P in planes)
@@ -190,14 +198,16 @@
 		var/atom/movable/AM = moving ? A : null
 		if ((!P || !P.trip) && (!AM || (!fv_atom_climbing(AM) && AM.bound_width <= 32 && AM.bound_height <= 32)))
 			var/mob/L = moving && ismob(A) ? A : null
-			if (!L || !L.straight_slide || world.time >= L.straight_slide[3] + L.straight_slide[4])
+			if (!L || (!fv_step_slide_pending(L) && (!L.straight_slide || world.time >= L.straight_slide[3] + L.straight_slide[4])))
 				var/list/fade = fades.len ? fades[I] : null
 				if (fade)
 					I.alpha = fade_now(fade)
 				if (!placed && order_shift)
 					I.layer -= (A.x * order_shift[1] + A.y * order_shift[2] + order_shift[3]) * TILT_ROW
-					if (states && fv_order_turns_in_tile(A))
+					if (moving && !L && fv_order_turns_in_tile(A))
 						I.layer += (fv_order_in_tile(A, depth_bearing) - fv_order_in_tile(A, order_shift[4])) * TILT_ROW
+					else if (L && isturf(A.loc) && (L.step_x || L.step_y))
+						I.layer += order_inside(L, order_shift[1], order_shift[2])
 				var/ax
 				var/ay
 				if (isturf(A))
@@ -322,15 +332,31 @@
 						var/base_layer = I.layer
 						var/dx = A.x - order_x
 						var/dy = A.y - order_y
+						var/in_tile = moving && !L && fv_order_turns_in_tile(A)
+						var/has_inside = L && isturf(A.loc) && (L.step_x || L.step_y)
 						var/list/S = steps[1]
-						I.layer = base_layer - (dx * S[1] + dy * S[2])
-						var/list/T2 = gm[2]
-						S = steps[2]
-						animate(I, transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]), time = first_t)
-						for (var/k = 3 to n)
-							var/list/Tk = gm[k]
-							S = steps[k]
-							animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * fx + Tk[8] * fy, Tk[4], Tk[5], Tk[6] + Tk[9] * fx + Tk[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]), time = const_each ? each : free_view_step_time(each, k - 1))
+						if (!in_tile && !has_inside)
+							I.layer = base_layer - (dx * S[1] + dy * S[2])
+							var/list/T2 = gm[2]
+							S = steps[2]
+							animate(I, transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]), time = first_t)
+							for (var/k = 3 to n)
+								var/list/Tk = gm[k]
+								S = steps[k]
+								animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * fx + Tk[8] * fy, Tk[4], Tk[5], Tk[6] + Tk[9] * fx + Tk[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]), time = const_each ? each : free_view_step_time(each, k - 1))
+						else
+							var/list/os = order_steps
+							var/list/os1 = os[1]
+							I.layer = base_layer - (dx * S[1] + dy * S[2]) + (in_tile ? order_in_tile_step(A, 1) : 0) + (has_inside ? order_inside(L, os1[1], os1[2]) : 0)
+							var/list/T2 = gm[2]
+							S = steps[2]
+							var/list/os2 = os[2]
+							animate(I, transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]) + (in_tile ? order_in_tile_step(A, 2) : 0) + (has_inside ? order_inside(L, os2[1], os2[2]) : 0), time = first_t)
+							for (var/k = 3 to n)
+								var/list/Tk = gm[k]
+								S = steps[k]
+								var/list/osk = os[k]
+								animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * fx + Tk[8] * fy, Tk[4], Tk[5], Tk[6] + Tk[9] * fx + Tk[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]) + (in_tile ? order_in_tile_step(A, k) : 0) + (has_inside ? order_inside(L, osk[1], osk[2]) : 0), time = const_each ? each : free_view_step_time(each, k - 1))
 					else
 						var/list/T2 = gm[2]
 						animate(I, transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), time = first_t)
@@ -591,10 +617,11 @@ var/global/free_view_raised_dirty = FALSE // TRUE when direct step_x/step_y writ
 			if (slide)
 				P.transform = moves[1]
 			animate(P, transform = moves[moves.len], time = time)
+	var/still = angles.len == 1
 	for (var/atom/movable/A as anything in straight_at)
 		var/list/sh = shown[A]
 		var/image/I = creatures[A] || (sh ? sh[FREE_PIC_IMAGE] : null)
-		if (!I)
+		if (!I || QDELETED(A))
 			straight_at -= A
 			continue
 		var/list/was = straight_at[A]
@@ -623,8 +650,10 @@ var/global/free_view_raised_dirty = FALSE // TRUE when direct step_x/step_y writ
 		slide = L && (L.straight_slide || fv_atom_climbing(L)) ? straight_slide_of(L) : null
 		if (ax != was[1] || ay != was[2] || (slide && slide[3] == world.time))
 			straight_at[A] = list(ax, ay)
-			straight_shift(I, ax - was[1], ay - was[2], slide, angles, each)
-	var/still = angles.len == 1
+			if (!still && !creatures[A] && sh && sh[FREE_PIC_STANDS])
+				run_picture(A, sh, angles, each, list())
+			else
+				straight_shift(I, ax - was[1], ay - was[2], slide, angles, each)
 	if (moved)
 		for (var/atom/movable/A as anything in moved)
 			if (straight_at[A] || QDELETED(A))
@@ -638,6 +667,22 @@ var/global/free_view_raised_dirty = FALSE // TRUE when direct step_x/step_y writ
 			if (now[1] == was[1] && now[2] == was[2])
 				continue
 			var/list/pic = shown[A]
+			if (!still)
+				if (pic && pic[FREE_PIC_STANDS])
+					run_picture(A, pic, angles, each, list())
+					if (straight_raised_at)
+						straight_raised_at[pic[FREE_PIC_IMAGE]] = now
+				if (beams[A])
+					beam_run(A, beams[A][1], angles, each)
+					if (straight_raised_at)
+						straight_raised_at[beams[A][1]] = now
+				if (solids[A])
+					for (var/list/piece as anything in solids[A][3])
+						if (piece[8])
+							run_raised(piece, angles, each, list())
+							if (straight_raised_at)
+								straight_raised_at[piece[1]] = now
+				continue
 			var/list/pictures = list()
 			if (pic)
 				pictures += pic[FREE_PIC_IMAGE]
@@ -647,10 +692,8 @@ var/global/free_view_raised_dirty = FALSE // TRUE when direct step_x/step_y writ
 				for (var/list/piece as anything in solids[A][3])
 					var/image/P = piece[1]
 					pictures += P
-					if (still)
-						P.layer = tilt_layer(A, piece[6], piece[5])
-			if (still)
-				fv_row_look(A)
+					P.layer = tilt_layer(A, piece[6], piece[5])
+			fv_row_look(A)
 			for (var/image/I as anything in pictures)
 				straight_shift(I, now[1] - was[1], now[2] - was[2], null, angles, each)
 				if (straight_raised_at)
@@ -678,7 +721,7 @@ var/global/free_view_raised_dirty = FALSE // TRUE when direct step_x/step_y writ
 	var/up = 0
 	if (walks && climbs.len)
 		var/high = lift_of(M)
-		up = (high - lifts[M]) * tip_of(1)
+		up = (high - (lifts[M] || 0)) * tip_of(1)
 		lifts[M] = high
 	end.Translate((G.a - 1) * by[1] + G.b * by[2], G.d * by[1] + (G.e - 1) * by[2] + up)
 	if (slide)
@@ -686,7 +729,11 @@ var/global/free_view_raised_dirty = FALSE // TRUE when direct step_x/step_y writ
 		var/matrix/start = matrix(end)
 		start.Translate((G.a - 1) * off[1] + G.b * off[2], G.d * off[1] + (G.e - 1) * off[2] - up)
 		I.transform = start
-	var/nearer = walks && slide ? order_slide_rows(M, sin(depth_bearing), cos(depth_bearing)) : 0
+	if (depth_trig_for != depth_bearing)
+		depth_trig_for = depth_bearing
+		depth_sin = sin(depth_bearing)
+		depth_cos = cos(depth_bearing)
+	var/nearer = walks && slide ? order_slide_rows(M, depth_sin, depth_cos) : 0
 	if (nearer)
 		nearer = layer + nearer * TILT_ROW
 		I.layer = nearer

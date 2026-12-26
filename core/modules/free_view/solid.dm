@@ -556,6 +556,7 @@ var/global/list/tilt_seat_cache = null // lazy: chair/stool slices
 		I.pixel_z = 16 - size[2] / 2
 		I.pixel_x = -A.pixel_x
 		I.pixel_y = -A.pixel_y
+		I.plain_pos = !I.pixel_x && !I.pixel_y && !I.pixel_w && !I.pixel_z && !I.icon_dx && !I.icon_dy
 		if (glows && stands != "back")
 			piece[7] = null
 			var/atom/shine = fv_solid_own_shine(A)

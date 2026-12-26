@@ -56,14 +56,21 @@
 			if ("l_")
 				.["r_" + copytext(k, 3)] = P[k]
 			else
-				.[k] = (k in list("hip", "lean", "head", "x")) ? -P[k] : P[k]
+				.[k] = (k == "hip" || k == "lean" || k == "head" || k == "x") ? -P[k] : P[k]
 
 /// Returns a pose with only the arms swapped, for something held in the other hand side on.
 /proc/limb_pose_other_hand(list/P)
 	. = P.Copy()
-	for (var/k in list("arm", "elbow", "ashort", "aim", "angle"))
-		.["r_[k]"] = P["l_[k]"]
-		.["l_[k]"] = P["r_[k]"]
+	.["r_arm"] = P["l_arm"]
+	.["l_arm"] = P["r_arm"]
+	.["r_elbow"] = P["l_elbow"]
+	.["l_elbow"] = P["r_elbow"]
+	.["r_ashort"] = P["l_ashort"]
+	.["l_ashort"] = P["r_ashort"]
+	.["r_aim"] = P["l_aim"]
+	.["l_aim"] = P["r_aim"]
+	.["r_angle"] = P["l_angle"]
+	.["l_angle"] = P["r_angle"]
 
 /// Returns the way a four-way icon shows for a direction.
 /proc/limb_facing(direction)

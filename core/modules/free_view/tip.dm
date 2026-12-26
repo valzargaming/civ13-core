@@ -149,23 +149,31 @@
 			var/image/under = piece[1]
 			if (piece[5] == TILT_CREATURES)
 				if (wall)
-					fresh += cover(piece, lying_picture(wall)[1], under.layer + TILT_PART / 5)
-				fresh += cover(piece, fv_roof_cover(T), under.layer + TILT_PART / 4)
+					var/image/wc = cover(piece, lying_picture(wall)[1], under.layer + TILT_PART / 5)
+					if (wc)
+						fresh += wc
+				var/image/rc = cover(piece, fv_roof_cover(T), under.layer + TILT_PART / 4)
+				if (rc)
+					fresh += rc
 			else if (!piece[6])
 				wall = under.loc
 				if (wall && wall.icon)
-					fresh += cover(piece, lying_picture(wall)[1], under.layer + TILT_PART / 4)
+					var/image/tc = cover(piece, lying_picture(wall)[1], under.layer + TILT_PART / 4)
+					if (tc)
+						fresh += tc
 	var/list/furniture = list()
 	for (var/atom/A as anything in shown)
 		if (fv_tilt_model(A))
 			furniture += A
 	for (var/atom/A as anything in furniture + solids)
 		var/list/pieces = solids[A] ? solids[A][3] : null
-		if (isturf(A) || (pieces && pieces.len && !pieces[1][8]))
+		if (!A || QDELETED(A) || isturf(A) || !A.icon || (pieces && pieces.len && !pieces[1][8]))
 			continue
 		var/image/I = picture_of(A)
 		I.dir = A.dir
-		fresh += cover(list(null, null, 0, 0, 0, fv_storey_of(A), null, null, tile_light(map_turn_atom_turf(A))), I, tilt_layer(A, fv_storey_of(A), TILT_THINGS) + TILT_PART * 0.9, A)
+		var/image/fc = cover(list(null, null, 0, 0, 0, fv_storey_of(A), null, null, tile_light(map_turn_atom_turf(A))), I, tilt_layer(A, fv_storey_of(A), TILT_THINGS) + TILT_PART * 0.9, A)
+		if (fc)
+			fresh += fc
 	if (fresh.len)
 		owner.images += fresh
 

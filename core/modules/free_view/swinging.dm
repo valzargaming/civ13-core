@@ -51,17 +51,24 @@
 
 /// Starts swing animations on all solid pieces in things whose facing rotated.
 /datum/free_view/fv_swing_solids(list/things, list/dirs, angle, time, steps)
-	if (!owner || owner.view_squash == 1 || !solids.len)
+	if (!owner || owner.view_squash == 1 || !solids.len || !dirs || !dirs.len)
 		return
+	var/list/matched = null
+	for (var/atom/movable/A as anything in things)
+		if (QDELETED(A) || !solids[A] || !dirs[A] || dirs[A] == A.dir)
+			continue
+		if (!matched)
+			matched = list()
+		matched += A
+	if (!matched)
+		return
+	straight_hold()
 	var/list/fresh = list()
 	var/list/gone = list()
 	var/list/angles = leg_angles()
 	var/each = leg_each(angles)
 	var/seen = sides_seen()
-	for (var/atom/movable/A as anything in things)
-		if (!solids[A] || QDELETED(A) || !dirs || !(A in dirs) || dirs[A] == A.dir)
-			continue
-		straight_hold()
+	for (var/atom/movable/A as anything in matched)
 		swings[A] = list(world.time, time, steps, angle)
 		solid_look(A, fv_solid_shape(A), seen, solids, angles, each, list(), fresh, gone, FALSE)
 	if (gone.len)
@@ -70,14 +77,25 @@
 		owner.images += fresh
 
 /datum/free_view/fv_swings_done()
+	var/now = world.time
+	var/list/done_tiles = null
 	for (var/turf/T as anything in swing_tiles)
 		var/list/turned = swing_tiles[T]
-		if (world.time >= turned[1] + turned[2])
-			swing_tiles -= T
+		if (now >= turned[1] + turned[2])
+			if (!done_tiles)
+				done_tiles = list()
+			done_tiles += T
+	if (done_tiles)
+		swing_tiles -= done_tiles
+	var/list/done_swings = null
 	for (var/atom/A as anything in swings)
 		var/list/turned = swings[A]
-		if (world.time >= turned[1] + turned[2])
-			swings -= A
+		if (QDELETED(A) || now >= turned[1] + turned[2])
+			if (!done_swings)
+				done_swings = list()
+			done_swings += A
+	if (done_swings)
+		swings -= done_swings
 
 /datum/free_view/fv_run_swinging(list/piece, list/angles, each)
 	var/image/I = piece[1]
@@ -105,27 +123,34 @@
 	for (var/k = 1 to TILT_SWING_PARTS)
 		moments += left * k / TILT_SWING_PARTS
 	for (var/k = 1 to angles.len - 1)
-		if (free_view_step_at(each, k) > left)
-			moments += free_view_step_at(each, k)
+		var/step_at = free_view_step_at(each, k)
+		if (step_at > left)
+			moments += step_at
 	var/before = 0
 	var/sq = owner.view_squash
+	var/single_angle = angles.len == 1
 	for (var/at in moments)
+		if (at && at <= before)
+			continue
 		var/part = 0
 		while (part < angles.len - 1 && free_view_step_at(each, part + 1) <= at)
 			part++
 		if (part < angles.len - 1)
-			part += (at - free_view_step_at(each, part)) / (free_view_step_at(each, part + 1) - free_view_step_at(each, part))
+			var/t0 = free_view_step_at(each, part)
+			var/span = free_view_step_at(each, part + 1) - t0
+			if (span > 0)
+				part += (at - t0) / span
 		var/k = min(round(part) + 1, angles.len)
 		var/off = angles[k]
 		if (k < angles.len)
 			off += (angles[k + 1] - off) * (part - k + 1)
-		var/back = turned[4] * (1 - fv_turn_swing_done(elapsed + at, turned[2], turned[3]) / turned[3])
+		var/back = turned[3] > 0 ? turned[4] * (1 - fv_turn_swing_done(elapsed + at, turned[2], turned[3]) / turned[3]) : 0
 		var/list/now = tilt_place_turned(place, back)
 		var/matrix/M = tilt_face_matrix(now, off, sq, piece[3], piece[4])
 		if (!isnull(base))
 			var/clear = tilt_faces_viewer(now, off) ? 255 : 0
 			var/list/from = fv_turn_swing_offset(turned[5], turned[6], -back)
-			var/high = base - (from[1] * sin(depth_bearing) + from[2] * cos(depth_bearing)) * TILT_ROW
+			var/high = base - (from[1] * (single_angle ? depth_sin : sin(quarter + off)) + from[2] * (single_angle ? depth_cos : cos(quarter + off))) * TILT_ROW
 			if (!at)
 				I.transform = M
 				I.alpha = clear

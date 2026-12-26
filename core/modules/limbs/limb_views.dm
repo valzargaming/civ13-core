@@ -43,7 +43,10 @@
 
 /// Returns the rig for players whose map is turned by so many degrees, made now if need be. The game calls it for as long as one of them looks.
 /obj/effect/limb_rig/proc/seen_from(degrees, hang_now = TRUE, direct = FALSE)
-	if (!degrees || !owner)
+	if (!owner)
+		return src
+	degrees = ((degrees % 360) + 360) % 360
+	if (!degrees)
 		if (direct && !cut_up)
 			show_due_cuts(FALSE)
 			if (!cut_up && outfit)
@@ -66,17 +69,26 @@
 		else if (!direct && direct_vis)
 			direct_denied_at = world.time
 			to_direct(FALSE)
-		looked = world.time
 		if (hang_now)
+			looked = world.time
 			var/active = core_hooks().limb_active_quarters()
 			fallback_until = (active && !(by_dir & active)) ? (world.time + LIMB_VIEW_FALLBACK) : 0
+		else
+			needed = world.time
 		return src
-	for (var/obj/effect/limb_rig/V in views)
+	for (var/obj/effect/limb_rig/V as anything in views)
 		if (V.by == degrees)
 			if (hang_now)
 				V.looked = world.time
 				var/v_active = core_hooks().limb_active_quarters()
 				V.fallback_until = (v_active && !(V.by_dir & v_active)) ? (world.time + LIMB_VIEW_FALLBACK) : 0
+				if (V.needs_dress)
+					V.needs_dress = FALSE
+					var/datum/limb_state/vstate = core_hooks().limb_state(owner)
+					if (vstate)
+						V.quiet = TRUE
+						dress(vstate, V)
+						V.quiet = FALSE
 				if (direct && !V.cut_up)
 					V.show_due_cuts(FALSE)
 					if (!V.cut_up && V.outfit)
@@ -101,7 +113,7 @@
 				if (V.paused)
 					V.unpause(src)
 				else if (V.face_dirty)
-					V.note_holds()
+					V.note_holds(FALSE, FALSE)
 			return V
 	if (cut_up && outfit && outfit.is_ready() && !length(filters))
 		var/obj/effect/limb_rig/V = new type(null, owner, null, degrees, hang_now)
@@ -265,6 +277,10 @@
 			. += V
 		if (dead)
 			for (var/obj/effect/limb_rig/V as anything in dead)
+				if (betweens)
+					for (var/obj/effect/limb_between/B in betweens.Copy())
+						if (B.first == V || B.second == V)
+							qdel(B)
 				views -= V
 				qdel(V)
 
@@ -320,8 +336,12 @@
 		face(facing)
 	var/list/going_on = move_now
 	var/looping = loop_running
-	settle()
 	if (looping && mode == LIMBS_GAIT && gait)
+		unseen = FALSE
+		if (main.arms_busy())
+			settle()
+		else
+			show_due_cuts()
 		gait_loop(main.gait_phase(), main.gait_round, main.arms_busy())
 	else
 		catch_up()
@@ -334,17 +354,21 @@
 	is_picture = !!hidden
 	if (!by && is_picture && !was_picture && looked <= 0)
 		looked = -1
-	if (!hidden && direct_vis)
-		to_direct(FALSE, FALSE)
+	if (!hidden)
+		if (direct_vis)
+			to_direct(FALSE, FALSE)
+		else
+			render_target = null
+			appearance_flags &= ~KEEP_APART
+		if (!by && !hung)
+			hang(TRUE)
+			resume(src)
 		return
 	if (direct_vis)
 		return
-	render_target = hidden ? "*limb-rig-\ref[src]" : null
+	render_target = "*limb-rig-\ref[src]"
 	// Without this the picture leaves out how the mob itself lies or leans.
-	if (hidden)
-		appearance_flags |= KEEP_APART
-	else
-		appearance_flags &= ~KEEP_APART
+	appearance_flags |= KEEP_APART
 
 /// Takes over what the first rig is doing. A game's rig adds whatever its own poses go by.
 /obj/effect/limb_rig/proc/follow(obj/effect/limb_rig/main)
@@ -366,6 +390,8 @@
 	var/way = turn(main.facing, by)
 	if (mode == LIMBS_ROUTINE && routine && main.steps && main.step_now)
 		steps = routine.round_for(src)
+		if (main.step_now == 1 && main_move)
+			pose = main_move[1]
 		for (var/i = 1 to min(main.step_now, length(steps)))
 			var/list/move = steps[i]
 			way = move[3] || way
@@ -373,8 +399,9 @@
 			pose = move[4] || pose
 		pose_key = null
 		pose_key_for = null
-		pixel_w = pose["x"]
-		pixel_z = pose["y"]
+	if (mode != LIMBS_GAIT)
+		pixel_w = pose["x"] || 0
+		pixel_z = pose["y"] || 0
 	face(way)
 	if (mode == LIMBS_GAIT && gait)
 		gait_loop(main.gait_phase(), main.gait_round, main.arms_busy())
