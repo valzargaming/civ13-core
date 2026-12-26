@@ -1332,7 +1332,7 @@ var/global/list/limb_moves_kept = null
 		tracks["fill"] = tracks["torso"]
 	return tracks
 
-/// Returns TRUE when a piece's path across stages[from_idx..to_idx] is so nearly straight, or its turn so small, that one eased movement shows it.
+/// Returns TRUE when a piece's path across `stages` from `from_idx` to `to_idx` is so nearly straight, or its turn so small, that one eased movement shows it.
 /proc/limb_goes_straight(matrix/first, list/stages, joint, kind, from_idx = 1, to_idx = 0)
 	if (!to_idx)
 		to_idx = stages.len
