@@ -605,6 +605,9 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			var/atom/movable/AM = A
 			if (AM.bound_width > 32 || AM.bound_height > 32)
 				. += (max(0, (1 - AM.bound_width / 32) * depth_sin) + max(0, (1 - AM.bound_height / 32) * depth_cos)) * TILT_ROW
+	var/swung_near = fv_swung_nearer(A)
+	if (swung_near)
+		. += swung_near * TILT_ROW
 
 /// Clears raised pieces and solids (or preserves reusable images across quarter crossings).
 /datum/free_view/proc/clear_raised(crossing = FALSE)
@@ -746,10 +749,14 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 				relight(A, shown[A], A.loc)
 	for (var/mob/M in creatures)
 		var/image/I = creatures[M]
-		var/turf/MT = isturf(M.loc) ? M.loc : map_turn_atom_turf(M)
-		var/light = MT ? (lights[MT] || tile_light(MT)) : "#ffffff"
+		var/light = creature_light(M)
 		if (I.color != light)
 			I.color = light
+
+/// Returns the light that creature M is drawn in on this screen: that of its tile.
+/datum/free_view/proc/creature_light(mob/M)
+	var/turf/T = isturf(M.loc) ? M.loc : map_turn_atom_turf(M)
+	return T ? (lights[T] || tile_light(T)) : "#ffffff"
 
 /// Updates lighting on raised pieces whose light turf is in changed.
 /datum/free_view/proc/light_pieces(list/pieces, list/changed)
@@ -2172,7 +2179,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 
 /// Returns TRUE when A hangs on a cut wall or missing ceiling or under an opaque upper floor.
 /datum/free_view/proc/left_out(atom/A, turf/T)
-	return fv_has_reader() && (wall_gone(A, T) || ceiling_gone(A, T) || (fv_atom_hang(A) && floor_hides(A, T)))
+	return fv_tilt_car_covers(A) || (fv_has_reader() && (wall_gone(A, T) || ceiling_gone(A, T) || (fv_atom_hang(A) && floor_hides(A, T))))
 
 /// Returns TRUE when A hangs on a wall that is cut away for the viewer.
 /datum/free_view/proc/wall_gone(atom/A, turf/T)

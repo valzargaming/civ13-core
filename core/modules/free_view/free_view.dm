@@ -368,6 +368,7 @@ var/global/list/free_view_avg_colours = null
 	var/list/floor_info = null // list(floor_icon, paint_colour) for 1-pass <-> 2-pass floor shading
 	var/tilt_key = null // cached geometry key for draw_raised_fast()
 	var/plain_pos = FALSE // TRUE when pixel_x/y/w/z and icon_dx/dy are all zero
+	var/wheels_off = FALSE // whether a vehicle's wheels were left off its lying picture (fv_lying_wheels_off())
 	var/core = null // appearance without transform for lying.dm riding pictures
 	var/trip = FALSE // TRUE when hauling.dm drives this picture along a shaft
 
@@ -912,6 +913,45 @@ var/global/list/free_view_avg_colours = null
 /datum/free_view/proc/fv_swing_raised(list/was_at, angle, time, steps, px, py)
 	return
 
+/datum/free_view/proc/fv_swing_rows(list/was_at, angle, time, steps, px, py)
+	return
+
+/datum/free_view/proc/fv_swung_nearer(atom/A)
+	return 0
+
+/datum/free_view/proc/fv_rows_look(list/things)
+	return
+
+/datum/free_view/proc/fv_row_look(atom/A)
+	return
+
+/datum/free_view/proc/fv_riders_look()
+	return
+
+/datum/free_view/proc/fv_lowered_look(tilted)
+	return
+
+/datum/free_view/proc/fv_model_for(atom/A, list/model)
+	return model
+
+/datum/free_view/proc/fv_lying_wheels_off(atom/A)
+	return FALSE
+
+/datum/free_view/proc/fv_lying_pieces(atom/A)
+	return A.overlays
+
+/datum/free_view/proc/fv_order_turns_in_tile(atom/A)
+	return FALSE
+
+/datum/free_view/proc/fv_order_in_tile(atom/A, bearing)
+	return 0
+
+/datum/free_view/proc/fv_straight_loads(list/seen, list/angles, each)
+	return
+
+/datum/free_view/proc/fv_tilt_car_covers(atom/A)
+	return FALSE
+
 /datum/free_view/proc/fv_raised_place(side, joined = FALSE)
 	switch (side)
 		if ("front")
@@ -1405,6 +1445,8 @@ var/global/list/free_view_avg_colours = null
 	if (reorder)
 		for (var/mob/M in creatures)
 			creature_picture(M)
+	else if (!turning)
+		fv_riders_look()
 	if (!looks++)
 		fv_on_first_look()
 	var/list/tiles = tiles_round(reach, back, list(bearing) | (quarter + angles[1]) | (quarter + angles[angles.len]))
@@ -1440,6 +1482,7 @@ var/global/list/free_view_avg_colours = null
 	var/seen = tilted ? sides_seen() : 0
 	looked_sides = tilted ? leg_sides() : null
 	var/settling = settled_key(leaning)
+	fv_lowered_look(tilted)
 	var/quick = !crossing && !reorder && settling == settled_for && (!turning || !back)
 	var/seen_changed = seen != settled_seen
 	if (!quick)
@@ -1525,7 +1568,7 @@ var/global/list/free_view_avg_colours = null
 			var/shape = tilted ? fv_solid_shape(A) : 0
 			if (shape && (shape == TILT_SHAPE_CAR || !fv_under_vehicle_roof(A)))
 				solid_look(A, shape, seen, solid, angles, each, rsets, fresh, gone, reorder)
-				if (!quarter || (shape != TILT_SHAPE_CAR || !fv_car_opened(A)))
+				if (shape != TILT_SHAPE_CAR || !fv_car_opened(A))
 					continue
 			var/list/had = shown[A]
 			if (tilted)
@@ -2023,8 +2066,9 @@ var/global/free_view_lying_count = 0
 	var/core = rides ? fv_core_appearance(A) : null
 	var/list/hung = wide_corner(A)
 	var/list/looks = null
+	var/wheels_off = fv_lying_wheels_off(A)
 	if (shares)
-		var/key = "[quarter],[facing],[rides],[hung[1]],[hung[2]]"
+		var/key = "[quarter],[facing],[rides],[hung[1]],[hung[2]],[owner && owner.view_squash != 1],[wheels_off]"
 		if (!free_view_lying)
 			free_view_lying = list()
 		looks = free_view_lying[key]
@@ -2038,9 +2082,11 @@ var/global/free_view_lying_count = 0
 			same.override = TRUE
 			same.loc = A
 			same.core = core
+			same.wheels_off = wheels_off
 			return list(same, look, facing, FALSE, 0, null)
 	var/image/free_view_picture/I = picture_of(A)
 	I.core = core
+	I.wheels_off = wheels_off
 	I.vis_contents.Cut()
 	I.icon = free_view_cut_icon(A.icon, A.icon_state, A.dir)
 	I.icon_state = ""
@@ -2053,7 +2099,7 @@ var/global/free_view_lying_count = 0
 	I.pixel_w = corner[1] - A.pixel_w - hung[1]
 	I.pixel_z = corner[2] - A.pixel_z - hung[2]
 	if (A.overlays.len)
-		I.overlays = lying_overlays(A.overlays, A.dir, A.pixel_w, A.pixel_z, corner)
+		I.overlays = lying_overlays(fv_lying_pieces(A), A.dir, A.pixel_w, A.pixel_z, corner)
 	if (rides)
 		I.appearance_flags &= ~RESET_TRANSFORM
 	var/matrix/T = A.transform && !rides ? matrix(A.transform) : matrix()
@@ -2109,7 +2155,7 @@ var/global/free_view_lying_count = 0
 	if (owner.view_squash != 1)
 		var/list/model = fv_tilt_model(A)
 		if (model)
-			return fv_model_picture(A, model)
+			return fv_model_picture(A, fv_model_for(A, model))
 	var/image/free_view_picture/I = picture_of(A)
 	var/list/size = free_view_icon_size(A.icon)
 	I.icon_dx = (size[1] - 32) * 0.5
@@ -2222,6 +2268,8 @@ var/global/free_view_lying_count = 0
 		if (!fv_atom_climbing(M) && moves_with_storey(M, M.loc, 1))
 			fade_in(I)
 		I.appearance_flags = (I.appearance_flags | PIXEL_SCALE) & ~KEEP_TOGETHER
+		if (owner.view_squash != 1)
+			I.color = creature_light(M)
 		creatures[M] = I
 		person_sources -= M
 	else if (owner.view_squash != 1 && lifts[M] != lift_of(M))
