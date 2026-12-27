@@ -801,6 +801,12 @@
 	if (notify && has_active_betweens())
 		tell("held")
 
+/// Returns list(x, y) of where the handle of what hand s holds is in a pose made of the joint matrices in at, or null when it holds nothing.
+/obj/effect/limb_rig/proc/held_at(s, list/at)
+	var/list/hold = holds?[s]
+	var/matrix/M = at["[s]_held"]
+	return hold && M ? limb_put(M, held_over(s) ? -hold[1] : hold[1], hold[2]) : null
+
 /// Finds the holds again as something begins or ends that turns held pictures over, for every side the body is seen from.
 /obj/effect/limb_rig/proc/held_again()
 	for (var/obj/effect/limb_rig/R in rigs())
