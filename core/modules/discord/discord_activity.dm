@@ -14,6 +14,8 @@
 //   both CORE_HAS_AGENT_API and CORE_DISCORD_ACTIVITY_ACTIONS are defined.
 
 #define CORE_HAS_DISCORD_ACTIVITY 1
+#define CORE_HAS_DISCORD_WINDOW_CALLS 1
+#define CORE_HAS_DISCORD_RADIO_MUSIC 1
 
 #define DISCORD_ACTIVITY_RADIUS 7
 #define DISCORD_ACTIVITY_PART 24000
@@ -367,6 +369,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/list/pages = null
 	var/list/modern_uis = null
 	var/list/pictures = null
+	var/list/window_calls = null
+	var/list/radio_music = null
 
 	// Held-walk stepper & cooldowns
 	var/walk_dir = 0
@@ -388,6 +392,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/answer_timeout = DISCORD_ACTIVITY_ANSWER
 	var/max_windows = DISCORD_ACTIVITY_WINDOWS
 	var/max_html = DISCORD_ACTIVITY_HTML
+	var/max_window_calls = 32
 	var/walk_hold = DISCORD_ACTIVITY_HOLD
 
 /datum/discord_watch/New()
@@ -436,6 +441,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	LAZYINITLIST(pages)
 	LAZYINITLIST(modern_uis)
 	LAZYINITLIST(pictures)
+	LAZYINITLIST(window_calls)
 
 /// TRUE when appearance, runtime icon, or thing registry caps require a cache reset.
 /datum/discord_watch/proc/needs_reset()
@@ -616,9 +622,41 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/existed = (window_id in pages) || (window_id in modern_uis)
 	pages -= window_id
 	modern_uis -= window_id
+	if (window_calls && window_calls.len)
+		var/list/kept = list()
+		for (var/list/call_row in window_calls)
+			if (call_row[2] != window_id)
+				kept += list(call_row)
+		window_calls = kept
 	if (existed)
 		serial++
 	return existed
+
+/// Queues a JS function call (fn_name(payload)) to be dispatched into sandboxed iframe window_id.
+/datum/discord_watch/proc/push_window_call(window_id, fn_name, payload = null)
+	if (!istext(window_id) || !length(window_id) || !istext(fn_name) || !length(fn_name))
+		return FALSE
+	LAZYINITLIST(window_calls)
+	window_calls += list(list(++serial, window_id, fn_name, payload))
+	while (window_calls.len > max_window_calls)
+		window_calls.Cut(1, 2)
+	busy = TRUE
+	return TRUE
+
+/// Sets or clears the active radio_music lease dictionary emitted into play frames.
+/datum/discord_watch/proc/set_radio_music(list/lease)
+	if (!islist(lease) || !lease.len)
+		if (radio_music)
+			radio_music = null
+			serial++
+			busy = TRUE
+		return TRUE
+	var/list/copy = lease.Copy()
+	if (!radio_music || json_encode(radio_music) != json_encode(copy))
+		radio_music = copy
+		serial++
+		busy = TRUE
+	return TRUE
 
 /// Registers an asset picture used by a virtual window (file path + icon_state).
 /datum/discord_watch/proc/show_picture(name, icon_file, state)
@@ -1231,6 +1269,16 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		return TRUE
 	return FALSE
 
+/// Queues a JS function call (fn_name(payload)) for sandboxed iframe window_id on watch W.
+/datum/discord_activity/proc/push_window_call(datum/discord_watch/W, window_id, fn_name, payload = null)
+	if (!W)
+		return FALSE
+	return W.push_window_call(window_id, fn_name, payload)
+
+/// Returns the active radio_music lease dictionary for W/M, or null when silent.
+/datum/discord_activity/proc/radio_music_for(datum/discord_watch/W, mob/M)
+	return (W && islist(W.radio_music)) ? W.radio_music : null
+
 /// Closes a virtual window on watch W.
 /datum/discord_activity/proc/close_window(datum/discord_watch/W, window_id)
 	if (!W)
@@ -1259,6 +1307,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/list/open_out = list()
 	for (var/wid in W.pages)
 		open_out += wid
+	var/list/music = radio_music_for(W, M)
 	var/list/state = list(
 		"stat" = mob_stat_value(M),
 		"waking" = waking_seconds(W, M),
@@ -1271,6 +1320,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		"asks" = W.asks,
 		"open" = open_out,
 	)
+	if (islist(music) && music.len)
+		state["radio_music"] = music
 	var/now = json_encode(state)
 	if (W.told == W.serial && W.told_state == now)
 		return null
@@ -1303,6 +1354,17 @@ var/global/datum/discord_activity/discord_activity_instance = null
 			state["pages"] = new_pages
 		if (new_data.len)
 			state["data"] = new_data
+		if (W.window_calls && W.window_calls.len)
+			var/list/new_calls = list()
+			for (var/list/call_row in W.window_calls)
+				if (call_row[1] > W.told)
+					var/cwid = call_row[2]
+					if (!new_calls[cwid])
+						new_calls[cwid] = list()
+					new_calls[cwid] += list(list(call_row[3], call_row[4]))
+			if (new_calls.len)
+				state["calls"] = new_calls
+			W.window_calls.Cut()
 		var/list/new_pictures = list()
 		for (var/pname in W.pictures)
 			var/list/pic = W.pictures[pname]

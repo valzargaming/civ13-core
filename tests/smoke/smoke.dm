@@ -1002,9 +1002,61 @@ var/global/smoke_failed = FALSE
 	..()
 	spawn(0)
 		smoke_run()
+		smoke_p3_radio_voice()
 		if (!smoke_failed)
 			text2file("PASS\n", "smoke_result.txt")
 		del(world)
+
+/proc/smoke_p3_radio_voice()
+	// 1. Unified frequency pub-sub registry (frequency_bus.dm).
+	var/datum/frequency_bus/bus = frequency_bus()
+	bus.clear()
+	var/obj/smoke_item/r1 = new(locate(1, 1, 1))
+	var/obj/smoke_item/r2 = new(locate(2, 1, 1))
+	var/obj/smoke_item/rm = new(locate(3, 1, 1))
+	smoke_check(bus.subscribe(150, r1) && bus.subscribe("150", r2) && bus.subscribe_multi(rm), "frequency_bus subscribes numeric, text, and multi-freq receivers")
+	smoke_check(bus.subscribe(150, rm), "frequency_bus allows receiver on both specific freq and multi set")
+	var/list/subs = bus.subscribers(150)
+	smoke_check(subs.len == 3 && (r1 in subs) && (r2 in subs) && (rm in subs), "frequency_bus deduplicates multi-freq subscriber present on specific freq")
+	smoke_check(bus.unsubscribe(150, r1) && bus.subscribers(150).len == 2, "frequency_bus unsubscribes specific receiver cleanly")
+	qdel(r2)
+	var/list/pruned = bus.subscribers(150)
+	smoke_check(pruned.len == 1 && pruned[1] == rm && bus.subscriber_count(150) == 1, "frequency_bus lazily prunes QDELETED receivers on read")
+	qdel(rm)
+	smoke_check(!bus.subscribers(150).len && bus.frequency_count() == 0 && bus.subscriber_count() == 0, "frequency_bus drops empty freq buckets and prunes QDELETED multi receivers")
+	qdel(r1)
+	bus.clear()
+
+	// 2. Clientless session attachment on discord_voice (discord_voice.dm).
+	var/datum/discord_voice/dv = new
+	var/mob/smoke_traveller/vm = new(locate(2, 2, 1))
+	var/vkey = "session_test_key_0123456789abcdef01234567"
+	smoke_check(dv.attach_session("watch-1", vkey, "aliceweb", "\ref[vm]", TRUE), "discord_voice attach_session links clientless mob by session id")
+	smoke_check(dv.session_key_of("watch-1") == vkey && dv.virtual_eligible(vkey), "discord_voice session_key_of and virtual_eligible reflect active session")
+	smoke_check(dv.set_session_holding("watch-1", "talk", TRUE), "discord_voice set_session_holding updates PTT state")
+	smoke_check(dv.detach_session("watch-1") && !dv.session_key_of("watch-1") && !dv.virtual_eligible(vkey), "discord_voice detach_session cleans up session and virtual state")
+	smoke_check(!dv.attach_session("bad", "short", "aliceweb", vm, TRUE), "discord_voice attach_session rejects malformed voice keys")
+	qdel(vm)
+	qdel(dv)
+
+	// 3. push_window_call & radio_music lease in discord_activity (discord_activity.dm).
+	var/datum/discord_activity/da = new
+	var/datum/discord_watch/dw = da.new_watch()
+	var/mob/smoke_traveller/wm = new(locate(1, 2, 1))
+	dw.set_target(wm)
+	dw.playing = TRUE
+	smoke_check(da.push_window_call(dw, "radarscope1", "upd", list("c" = list())), "discord_activity push_window_call queues call for iframe window")
+	smoke_check(dw.set_radio_music(list("file" = "track_1.mp3", "started" = 10, "volume" = 80)), "discord_watch set_radio_music records active lease")
+	var/list/news = da.build_play_news(dw, wm)
+	smoke_check(islist(news) && islist(news["calls"]) && islist(news["calls"]["radarscope1"]) && news["calls"]["radarscope1"][1][1] == "upd", "build_play_news emits queued window calls under play.calls")
+	smoke_check(islist(news["radio_music"]) && news["radio_music"]["file"] == "track_1.mp3" && news["radio_music"]["volume"] == 80, "build_play_news emits active radio_music lease")
+	smoke_check(isnull(da.build_play_news(dw, wm)), "build_play_news stays quiet after draining window calls and unchanged lease")
+	dw.set_radio_music(null)
+	var/list/news2 = da.build_play_news(dw, wm)
+	smoke_check(islist(news2) && !("radio_music" in news2) && !("calls" in news2), "build_play_news clears radio_music when lease stops")
+	qdel(wm)
+	qdel(dw)
+	qdel(da)
 
 /// Resting on the ground: down, over to another way of it, with busy arms, and up again.
 /proc/smoke_floor()

@@ -27,6 +27,25 @@ if (inDiscord) {
 }
 for (const link of document.querySelectorAll('nav a')) link.href += location.search; // the hotel's page needs them too
 function discord(message) { (window.parent.opener ?? window.parent).postMessage(message, document.referrer || '*'); }
+const voiceMixSent = new Map();
+/** Syncs per-user voice volume/mute via Discord Embedded App SDK SET_USER_VOICE_SETTINGS when running inside Discord. */
+function syncDiscordVoiceMix(voiceMix) {
+  if (!inDiscord || !voiceMix || typeof voiceMix !== 'object') return;
+  const entries = Array.isArray(voiceMix)
+    ? voiceMix.map(row => [row?.user_id, row])
+    : Object.entries(voiceMix);
+  for (const [uid, raw] of entries) {
+    if (typeof uid !== 'string' || !/^[1-9]\d{16,19}$/.test(uid)) continue;
+    const rawVol = typeof raw === 'number' ? raw : raw?.volume;
+    const volume = Number.isFinite(Number(rawVol)) ? Math.max(0, Math.min(200, Math.round(Number(rawVol)))) : 100;
+    const mute = typeof raw === 'object' && raw !== null ? Boolean(raw.mute) : volume === 0;
+    const sig = `${volume}:${mute ? 1 : 0}`;
+    if (voiceMixSent.get(uid) === sig) continue;
+    voiceMixSent.set(uid, sig);
+    discord([1, { cmd: 'SET_USER_VOICE_SETTINGS', args: { user_id: uid, volume, mute }, nonce: crypto.randomUUID() }]);
+  }
+}
+
 /** Opens a web page in the player's browser. Only Discord may leave this page. */
 function browse(url) {
   if (inDiscord) discord([1, { cmd: 'OPEN_EXTERNAL_LINK', args: { url }, nonce: crypto.randomUUID() }]);
@@ -174,6 +193,7 @@ function take(body) {
   canvas.dataset.frame = body.number;
   $('who').textContent = body.name;
   hear(body);
+  if (body.play?.voice_mix) syncDiscordVoiceMix(body.play.voice_mix);
   $('play').hidden = Boolean(body.playing || body.in_game);
   $('stop').hidden = !body.playing || Boolean(body.lobby);
   if (body.lobby) updateBirthJobs(body.jobs, body.job);
