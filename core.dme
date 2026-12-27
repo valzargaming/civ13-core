@@ -91,6 +91,7 @@
 #include "core\modules\visibility\los_heightfield.dm"
 #include "core\modules\visibility\storey_sight.dm"
 // END_INCLUDE
+#include "core_assembly.dme"
 #ifdef CORE_OPTIN_STOREY_INDEX
 #include "core\modules\storeys\storey_index.dm"
 #endif

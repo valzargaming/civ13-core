@@ -343,7 +343,7 @@ def main():
         )
         (work / 'smoke_ext_probe.dm').write_text(EXTRACTED_PROBE_DM, encoding='utf-8')
         (work / 'smoke_ext.dme').write_text(core_dme + '\n#include "smoke_ext_probe.dm"\n', encoding='utf-8')
-        for name in ('core_timers.dme', 'core_base.dme', 'core_env_sim.dme'):
+        for name in ('core_timers.dme', 'core_base.dme', 'core_env_sim.dme', 'core_assembly.dme'):
             shutil.copy2(root / name, work)
         shutil.copytree(root / 'core', work / 'core')
         shutil.copytree(root / 'tests', work / 'tests')
