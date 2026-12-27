@@ -52,7 +52,14 @@
 #ifndef DISCORD_VOICE_MATRIX_MAX
 #define DISCORD_VOICE_MATRIX_MAX 128
 #endif
+#ifndef DISCORD_VOICE_MATRIX_MAX_EDGES
+#define DISCORD_VOICE_MATRIX_MAX_EDGES 4096
+#endif
+#ifndef DISCORD_VOICE_REDIRECT_TTL
+#define DISCORD_VOICE_REDIRECT_TTL 3000
+#endif
 #define CORE_HAS_DISCORD_VOICE 1
+#define CORE_HAS_DISCORD_VOICE_V2 1
 
 #ifndef PROC_REF
 #define PROC_REF(X) (nameof(.proc/##X))
@@ -69,6 +76,13 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	if (!discord_voice_instance)
 		discord_voice_instance = new discord_voice_type
 	return discord_voice_instance
+
+/// Returns url carrying C's launcher voice key (and confirmed age flag) across a world transfer,
+/// recording the destination host/port so civ13-voice.exe retargets instead of disconnecting.
+/proc/discord_voice_link(client/C, url, topic_host = null, topic_port = null)
+	if (!C || !istext(url) || !length(url))
+		return url
+	return discord_voice().carry_link(C, url, topic_host, topic_port)
 
 /datum/discord_voice
 	/// Tiles a normal voice carries.
@@ -102,6 +116,7 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/tmp/list/virtual_keys_by_mob = null // REF(mob) -> voice key
 	var/tmp/list/of_age = null // voice key -> TRUE when its join link confirmed Discord's minimum age
 	var/tmp/list/poll_ids = null // poll id -> voice key
+	var/tmp/list/redirects = null // poll id -> list("host", "port", "at") for cross-world transfer handoff
 	var/tmp/list/answers = null // voice key -> list("at", "gen", "hear", ...)
 	var/tmp/list/poll_next = null // voice key -> world.time of the next answered poll
 	var/tmp/list/generations = null // voice key -> list("gen", "mob", "alive")
@@ -112,6 +127,7 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/tmp/list/volume_by_key = null // voice key -> 0..200
 	var/tmp/last_roster = null
 	var/tmp/last_roster_at = -100000
+	var/tmp/roster_gen = 0
 	var/tmp/roster_busy = FALSE
 	var/tmp/roster_timer = null
 	var/tmp/empty_ack_at = null
@@ -137,6 +153,33 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/turf/tm = get_step(speaker, 0)
 	return tl && tm && tl.z == tm.z
 #endif
+
+/// Returns the turf atom A stands on (walking out of vehicles/containers), or null.
+/datum/discord_voice/proc/voice_turf(atom/A)
+#ifdef CORE_HAS_PLACES
+	return turf_of(A)
+#else
+	return isarea(A) ? null : get_step(A, 0)
+#endif
+
+/// Returns mobs within direct hearing line-of-sight of listener up to scan_range tiles.
+/// Games with 2.5D storey walls override this (e.g. storey_hearers()) because BYOND's
+/// built-in hearers() only raycasts against storey-0 turf opacity.
+/datum/discord_voice/proc/hearers_for(mob/listener, scan_range)
+	if (!listener)
+		return list()
+	if (isturf(listener.loc))
+		return hearers(scan_range, listener)
+	var/turf/lt = voice_turf(listener)
+	return lt ? hearers(scan_range, lt) : list()
+
+/// Opt-in hook called once before voice_matrix() iterates members, so games can pre-index per-tick caches.
+/datum/discord_voice/proc/prepare_matrix(list/members)
+	return
+
+/// Opt-in hook called after voice_matrix() finishes to release per-tick caches.
+/datum/discord_voice/proc/finish_matrix()
+	return
 
 /// M's team call, as short text, or null for none.
 /datum/discord_voice/proc/team_of(mob/M)
@@ -267,7 +310,9 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	if (old && old != key)
 		forget(old)
 	LAZYSET(keys_by_client, REF(C), key)
-	LAZYSET(poll_ids, poll_id(key), key)
+	var/pid = poll_id(key)
+	LAZYSET(poll_ids, pid, key)
+	LAZYREMOVE(redirects, pid)
 	if (age_confirmed)
 		LAZYSET(of_age, key, TRUE)
 	else
@@ -296,7 +341,9 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		forget(old)
 	LAZYSET(virtual_by_key, key, list("mob" = M, "ckey" = clean, "talk" = FALSE, "team_talk" = FALSE, "radio_talk" = FALSE))
 	LAZYSET(virtual_keys_by_mob, REF(M), key)
-	LAZYSET(poll_ids, poll_id(key), key)
+	var/pid = poll_id(key)
+	LAZYSET(poll_ids, pid, key)
+	LAZYREMOVE(redirects, pid)
 	if (age_confirmed)
 		LAZYSET(of_age, key, TRUE)
 	else
@@ -338,6 +385,38 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		return FALSE
 	entry[action] = held ? TRUE : FALSE
 	return TRUE
+
+/// Appends C's voice key (and civ13_age=1 when confirmed) to a byond:// transfer URL and records
+/// the destination host/port so civ13-voice.exe retargets instead of exiting on detach.
+/datum/discord_voice/proc/carry_link(client/C, url, topic_host = null, topic_port = null)
+	if (!C || !istext(url) || !length(url))
+		return url
+	var/key = key_of(C)
+	if (!key)
+		return url
+	var/dest_host = topic_host
+	var/dest_port = topic_port
+	if (!istext(dest_host) || !length(dest_host) || !isnum(dest_port))
+		var/static/regex/byond_addr = regex(@"^byond://([A-Za-z0-9._-]+):([0-9]{1,5})(?:[/?#]|$)", "i")
+		if (byond_addr.Find(url))
+			if (!istext(dest_host) || !length(dest_host))
+				dest_host = byond_addr.group[1]
+			if (!isnum(dest_port))
+				dest_port = text2num(byond_addr.group[2])
+	if (istext(dest_host) && length(dest_host) && length(dest_host) <= 253 && isnum(dest_port) && dest_port >= 1 && dest_port <= 65535)
+		if (length(redirects) > 2000)
+			for (var/old_pid in redirects.Copy())
+				var/list/old_rec = redirects[old_pid]
+				if (!islist(old_rec) || world.time < old_rec["at"] || world.time - old_rec["at"] > DISCORD_VOICE_REDIRECT_TTL)
+					LAZYREMOVE(redirects, old_pid)
+			if (length(redirects) > 2000)
+				redirects.Cut(1, length(redirects) - 1000)
+		LAZYSET(redirects, poll_id(key), list("host" = dest_host, "port" = round(dest_port), "at" = world.time))
+	if (findtext(url, "civ13_voice="))
+		return url
+	var/sep = findtext(url, "?") ? "&" : "?"
+	var/age_part = (of_age && of_age[key]) ? "&civ13_age=1" : ""
+	return "[url][sep]civ13_voice=[key][age_part]"
 
 /// Drops everything kept for voice key, also when its client or mob is already gone. A client or mob
 /// that has attached another key since keeps that one.
@@ -517,31 +596,38 @@ var/global/datum/discord_voice/discord_voice_instance = null
 /datum/discord_voice/proc/audible_detailed(mob/listener)
 	var/list/hear_map = list()
 	var/list/muffle_map = list()
-	if (!can_hear(listener) || !isturf(listener.loc))
+	var/turf/lt = listener ? voice_turf(listener) : null
+	if (!can_hear(listener) || !lt)
 		return list("hear" = hear_map, "muffle" = muffle_map)
 	var/scan_range = (enable_voice_controls || length(modes_by_key)) ? max(range, shout_range) : range
-	for (var/mob/M in hearers(scan_range, listener)) // any storey: filtered by can_hear_storey below
+	for (var/mob/M in hearers_for(listener, scan_range)) // any storey: filtered by can_hear_storey below
 		if (M == listener || !can_hear_storey(listener, M) || !can_speak(M))
 			continue
 		var/id = speaker_id(M)
 		if (!id)
 			continue
+		var/turf/mt = voice_turf(M)
+		if (!mt)
+			continue
 		var/speaker_range = mob_speak_range(M)
-		var/dist = get_dist(listener, M)
+		var/dist = get_dist(lt, mt)
 		if (dist > speaker_range)
 			continue
 		var/volume = volume_at(dist, speaker_range)
 		if (volume > hear_map[id])
 			hear_map[id] = volume
 	if (occluded_range > 0)
-		for (var/mob/M in orange(occluded_range, listener))
+		for (var/mob/M in orange(occluded_range, lt))
 			if (M == listener || !can_hear_storey(listener, M) || !can_speak(M))
 				continue
 			var/id = speaker_id(M)
 			if (!id || hear_map[id])
 				continue
+			var/turf/mt = voice_turf(M)
+			if (!mt)
+				continue
 			var/speaker_range = mob_speak_range(M)
-			var/dist = get_dist(listener, M)
+			var/dist = get_dist(lt, mt)
 			if (dist > speaker_range)
 				continue
 			var/muffle = wall_muffle(listener, M)
@@ -557,21 +643,23 @@ var/global/datum/discord_voice/discord_voice_instance = null
 /datum/discord_voice/proc/audible(mob/listener)
 	return audible_detailed(listener)["hear"]
 
-/// Builds the bounded pairwise routing matrix:
-/// listener_id -> speaker_id -> list("gain" = 0..100, "muffle" = 0..100, "channel" = "p"|"r"|"t").
+/// Builds the bounded flat pairwise routing matrix matching CivilizationBot VoiceLobbies::parseMatrix():
+/// list(list("s" = speaker_ckey, "l" = listener_ckey, "g" = 1..100, "m" = 0..100, "c" = "p"|"r"|"t"), ...).
 /datum/discord_voice/proc/voice_matrix()
-	var/list/matrix = list()
+	var/list/edges = list()
 	if (!clients_by_key && !virtual_by_key)
-		return matrix
+		return edges
 	var/list/members = list()
+	var/list/seen_ckey = list()
 	for (var/key in clients_by_key)
 		var/client/C = clients_by_key[key]
 		if (!eligible(C))
 			continue
 		var/id = voice_id(C)
-		if (!id)
+		if (!id || seen_ckey[C.ckey])
 			continue
-		members += list(list("key" = key, "client" = C, "virtual" = null, "id" = id, "mob" = C.mob, "team" = can_hear(C.mob) ? team_of(C.mob) : null))
+		seen_ckey[C.ckey] = TRUE
+		members += list(list("key" = key, "client" = C, "virtual" = null, "ckey" = C.ckey, "id" = id, "mob" = C.mob, "team" = can_hear(C.mob) ? team_of(C.mob) : null))
 		if (members.len >= DISCORD_VOICE_MATRIX_MAX)
 			break
 	if (members.len < DISCORD_VOICE_MATRIX_MAX)
@@ -579,16 +667,24 @@ var/global/datum/discord_voice/discord_voice_instance = null
 			if (!virtual_eligible(vkey))
 				continue
 			var/vid = virtual_voice_id(vkey)
-			if (!vid)
-				continue
 			var/list/ventry = virtual_by_key[vkey]
+			var/vckey = ventry["ckey"]
+			if (!vid || !vckey || seen_ckey[vckey])
+				continue
+			seen_ckey[vckey] = TRUE
 			var/mob/vmob = ventry["mob"]
-			members += list(list("key" = vkey, "client" = null, "virtual" = ventry, "id" = vid, "mob" = vmob, "team" = can_hear(vmob) ? team_of(vmob) : null))
+			members += list(list("key" = vkey, "client" = null, "virtual" = ventry, "ckey" = vckey, "id" = vid, "mob" = vmob, "team" = can_hear(vmob) ? team_of(vmob) : null))
 			if (members.len >= DISCORD_VOICE_MATRIX_MAX)
 				break
+	if (!length(members))
+		return edges
+	prepare_matrix(members)
 	for (var/list/L in members)
+		if (edges.len >= DISCORD_VOICE_MATRIX_MAX_EDGES)
+			break
 		var/mob/lmob = L["mob"]
 		var/lid = L["id"]
+		var/lckey = L["ckey"]
 		if (!can_hear(lmob))
 			continue
 		var/lteam = L["team"]
@@ -596,21 +692,29 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		var/list/hear_map = detail["hear"]
 		var/list/muffle_map = detail["muffle"]
 		var/list/radio_map = radio_audible(lmob)
-		var/list/row = list()
 		for (var/list/S in members)
+			if (edges.len >= DISCORD_VOICE_MATRIX_MAX_EDGES)
+				break
 			var/sid = S["id"]
-			if (sid == lid || !can_speak(S["mob"]))
+			var/sckey = S["ckey"]
+			if (sid == lid || sckey == lckey || !can_speak(S["mob"]))
 				continue
-			var/team_held = S["client"] ? holding(S["client"], "team_talk") : (islist(S["virtual"]) && S["virtual"]["team_talk"])
-			if (radio_map && radio_map[sid])
-				row[sid] = list("gain" = 100, "muffle" = 0, "channel" = "r")
-			else if (lteam && S["team"] == lteam && team_held)
-				row[sid] = list("gain" = 100, "muffle" = 0, "channel" = "t")
-			else if (hear_map && hear_map[sid])
-				row[sid] = list("gain" = hear_map[sid], "muffle" = muffle_map && muffle_map[sid] ? muffle_map[sid] : 0, "channel" = "p")
-		if (length(row))
-			matrix[lid] = row
-	return matrix
+			if (hear_map && hear_map[sid] > 0)
+				var/pgain = min(100, max(1, round(hear_map[sid])))
+				var/pmuffle = muffle_map && muffle_map[sid] ? min(100, max(0, round(muffle_map[sid]))) : 0
+				edges += list(list("s" = sckey, "l" = lckey, "g" = pgain, "m" = pmuffle, "c" = "p"))
+			if (edges.len >= DISCORD_VOICE_MATRIX_MAX_EDGES)
+				break
+			if (radio_map && radio_map[sid] > 0)
+				var/rgain = min(100, max(1, round(radio_map[sid])))
+				edges += list(list("s" = sckey, "l" = lckey, "g" = rgain, "m" = 0, "c" = "r"))
+			if (edges.len >= DISCORD_VOICE_MATRIX_MAX_EDGES)
+				break
+			// Authorize team channel edges for all same-team members; the speaker's live PTT flag gates transmission.
+			if (lteam && S["team"] == lteam)
+				edges += list(list("s" = sckey, "l" = lckey, "g" = 100, "m" = 0, "c" = "t"))
+	finish_matrix()
+	return edges
 
 /// The launcher's answer for voice key, as JSON text.
 /datum/discord_voice/proc/state(key)
@@ -668,6 +772,11 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		return ""
 	var/key = poll_ids ? poll_ids[id] : null
 	if (!key)
+		var/list/redir = redirects ? redirects[id] : null
+		if (islist(redir))
+			if (world.time >= redir["at"] && world.time - redir["at"] <= DISCORD_VOICE_REDIRECT_TTL)
+				return json_encode(list("v" = 1, "gen" = 0, "ready" = 0, "redirect" = list("host" = redir["host"], "port" = redir["port"])))
+			LAZYREMOVE(redirects, id)
 		return "{\"v\":1,\"gen\":0,\"ready\":-1}"
 	var/next = poll_next ? poll_next[key] : null
 	if (isnum(next) && world.time < next && world.time >= next - poll_interval)
@@ -703,8 +812,13 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		. += list(member)
 
 /// Encodes the roster payload sent to the bot.
-/datum/discord_voice/proc/roster_body()
+/// Pass gen = 0 to omit "gen" for content-diffing in roster_tick(); otherwise emits "gen"
+/// when provided (> 0) or when enable_voice_matrix is TRUE.
+/datum/discord_voice/proc/roster_body(gen = null)
 	var/list/payload = list("v" = 1, "members" = roster())
+	var/emit_gen = isnum(gen) ? gen : (enable_voice_matrix ? max(1, roster_gen) : 0)
+	if (emit_gen > 0)
+		payload["gen"] = emit_gen
 	var/world_id = roster_world()
 	if (istext(world_id) && length(world_id))
 		payload["world"] = world_id
@@ -738,11 +852,13 @@ var/global/datum/discord_voice/discord_voice_instance = null
 				forget(vkey)
 	if (roster_busy || !roster_url || !roster_key)
 		return
-	var/body = roster_body()
-	if (!roster_due(body, world.time))
+	var/content = roster_body(0)
+	if (!roster_due(content, world.time))
 		return
 	roster_busy = TRUE
-	last_roster = body
+	roster_gen++
+	var/body = roster_body(roster_gen)
+	last_roster = content
 	var/sent_at = world.time
 	last_roster_at = sent_at
 	sent_empty = !length(clients_by_key) && !length(virtual_by_key)

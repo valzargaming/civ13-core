@@ -9,13 +9,22 @@ import { crc32, deflateSync } from 'node:zlib';
 const DIRS = [1, 2, 4, 8, 5, 6, 9, 10];
 const CACHE_BYTES = 256 * 1024 * 1024;
 
-/** The file of a game icon named by a world, or null when the name leaves the icons folder. */
-export async function iconPath(root, source) {
-  if (typeof source !== 'string' || !/\.(dmi|png)$/i.test(source)) return null;
-  try {
-    const base = await realpath(path.join(root, 'icons')), file = await realpath(path.resolve(root, source.replaceAll('\\', '/')));
-    return file.startsWith(base + path.sep) ? file : null;
-  } catch { return null; }
+/** The file of a game icon named by a world, or null when the name leaves the allowlisted icon folders. */
+export async function iconPath(root, source, iconDirs = ['icons']) {
+  if (typeof source !== 'string' || !source || source.includes('\0') || !/\.(dmi|png)$/i.test(source)) return null;
+  const norm = source.replaceAll('\\', '/');
+  if (norm.startsWith('/') || /^[A-Za-z]:/.test(norm) || norm.split('/').some(part => !part || part === '.' || part === '..')) return null;
+  const dirs = Array.isArray(iconDirs) && iconDirs.length ? iconDirs : ['icons'];
+  let file;
+  try { file = await realpath(path.resolve(root, norm)); } catch { return null; }
+  for (const dir of dirs) {
+    if (typeof dir !== 'string' || !dir) continue;
+    try {
+      const base = await realpath(path.join(root, ...dir.replaceAll('\\', '/').split('/').filter(Boolean)));
+      if (file.startsWith(base + path.sep)) return file;
+    } catch { /* folder absent in this root */ }
+  }
+  return null;
 }
 
 export class IconFiles {
@@ -24,10 +33,10 @@ export class IconFiles {
   constructor(decodeDmi) { this.decode = decodeDmi; }
 
   /** One dump icon row decoded, or null when it can't be read. */
-  async load(root, row) {
+  async load(root, row, iconDirs = ['icons']) {
     try {
       if (row?.base64) return this.decode(Buffer.from(row.base64, 'base64'), { plainPng: true });
-      const file = await iconPath(root, row?.source);
+      const file = await iconPath(root, row?.source, iconDirs);
       if (!file) return null;
       const held = this.#cache.get(file);
       if (held) { this.#cache.delete(file); this.#cache.set(file, held); return held; }

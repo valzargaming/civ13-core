@@ -5,6 +5,12 @@
   const isTgui = () => Boolean(document.getElementById('tgui:windowId') || window.Byond?.windowId);
   civ13.follow = link => {
     if (/^(byond:\/\/)?\?/i.test(link)) return tell({ op: 'link', href: link });
+    if (/^byond:\/\/winget\?/i.test(link)) {
+      const cb = new URLSearchParams(link.slice(link.indexOf('?') + 1)).get('callback');
+      const m = /^Byond\.__callbacks__\[(\d+)\]$/.exec(cb ?? '');
+      if (m) queueMicrotask(() => window.Byond?.__callbacks__?.[Number(m[1])]?.({}));
+      return;
+    }
     if (/^byond:\/\/winset\?.*windowclose/i.test(link) || (!isTgui() && /^byond:\/\/winset\?.*is-visible=(false|0)/i.test(link))) return tell({ op: 'close' });
     if (link[0] === '#') document.getElementById(link.slice(1))?.scrollIntoView();
   };
@@ -25,6 +31,7 @@
     IS_LTE_IE9: false,
     IS_LTE_IE10: false,
     IS_LTE_IE11: false,
+    iconRefMap: {},
     sendMessage(type, payload) {
       if (type && typeof type === 'object') {
         const { type: msgType, payload: msgPayload, ...rest } = type;

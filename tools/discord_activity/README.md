@@ -91,6 +91,9 @@ node tools/discord_activity/server.mjs --config D:/private/discord-activity.json
       "token_file": "D:/KeplerStation/discordplay-token.txt",
       "tgui_dir": "tgui/public",
       "tgui_regex": "^(tgui(?:-common|-panel)?\\.bundle)\\.(js|css)$",
+      "icon_dirs": ["icons"],
+      "sound_dirs": ["sound"],
+      "lobby_land": null,
       "slots": [],
       "planners": false,
       "single_world": { "id": "station", "port": 2506 }
