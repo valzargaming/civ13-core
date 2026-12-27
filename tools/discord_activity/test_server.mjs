@@ -1191,3 +1191,82 @@ test('supports multi-dir icon_dirs/sound_dirs, custom limb_masks/mask_sets, TGUI
     await rm(fortRoot, { recursive: true, force: true });
   }
 });
+
+test('proxies allowlisted /radio-music/<file>.mp3, rejects traversal, and validates sound.js/windowCall contracts', async () => {
+  const seen = [];
+  const upstream = http.createServer((req, res) => {
+    seen.push({ method: req.method, url: req.url, range: req.headers.range ?? null });
+    if (req.url === '/civ13-radio/track_01-mix.mp3') {
+      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Accept-Ranges': 'bytes', 'Location': 'https://evil.example/x' });
+      res.end(Buffer.from('ID3FAKE'));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${upstream.address().port}`;
+  const app = await createApp(
+    {
+      port: 0,
+      application_id: APP,
+      public_key: PUBLIC,
+      group_root: tempRoot,
+      servers: [SERVER],
+      radio_music_origin: origin,
+    },
+    { decodeDmi: mockDecodeDmi, ingameRender: 'export {};', profileOrigin: null },
+  );
+  const base = await listenApp(app);
+  try {
+    const okRes = await fetch(`${base}/radio-music/track_01-mix.mp3`, { headers: { Range: 'bytes=0-6' } });
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get('content-type'), 'audio/mpeg');
+    assert.equal(okRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(okRes.headers.get('location'), null);
+    assert.equal(await okRes.text(), 'ID3FAKE');
+    assert.deepEqual(seen.at(-1), { method: 'GET', url: '/civ13-radio/track_01-mix.mp3', range: 'bytes=0-6' });
+
+    for (const bad of [
+      '/radio-music/../secret.mp3',
+      '/radio-music/%2e%2e/secret.mp3',
+      '/radio-music/.hidden.mp3',
+      '/radio-music/a..b.mp3',
+      '/radio-music/sub/track.mp3',
+      '/radio-music/track.ogg',
+    ]) {
+      assert.equal((await fetch(`${base}${bad}`)).status, 404, `expected 404 for ${bad}`);
+    }
+    assert.equal((await fetch(`${base}/radio-music/track_01-mix.mp3`, { method: 'POST' })).status, 405);
+
+    const parsedCli = parseCliArgs(['--config', 'c.json', '--radio-music-origin', 'https://music.example.test']);
+    assert.equal(parsedCli.overrides.radio_music_origin, 'https://music.example.test');
+    const parsedOff = parseCliArgs(['--config', 'c.json', '--no-radio-music']);
+    assert.equal(parsedOff.overrides.radio_music_origin, null);
+
+    const { radioMusicUrl } = await import('./public/sound.js');
+    assert.equal(radioMusicUrl('march.mp3'), '/radio-music/march.mp3');
+    assert.equal(radioMusicUrl({ file: 'march_2.mp3' }), '/radio-music/march_2.mp3');
+    assert.equal(radioMusicUrl({ url: 'https://civ13.github.io/civ13-radio/song-1.mp3' }), '/radio-music/song-1.mp3');
+    assert.equal(radioMusicUrl('../evil.mp3'), null);
+    assert.equal(radioMusicUrl('https://evil.example/civ13-radio/../../x.mp3'), null);
+    assert.equal(radioMusicUrl('track.wav'), null);
+
+    const playJs = await readFile(new URL('./public/play.js', import.meta.url), 'utf8');
+    const gamePageJs = await readFile(new URL('./public/game-page.js', import.meta.url), 'utf8');
+    const appJs = await readFile(new URL('./public/app.js', import.meta.url), 'utf8');
+    const keysJs = await readFile(new URL('./public/keys.js', import.meta.url), 'utf8');
+    assert.match(playJs, /sounds\.radioMusic\(/);
+    assert.match(playJs, /function windowCalls\(/);
+    assert.match(playJs, /PTT_KEY/);
+    assert.match(gamePageJs, /BLOCKED_CALLS/);
+    assert.match(gamePageJs, /event\.data\?\.calls/);
+    assert.match(appJs, /SET_USER_VOICE_SETTINGS/);
+    assert.match(appJs, /body\.play\?\.voice_mix/);
+    assert.match(keysJs, /export const PTT_KEY = 'v'/);
+  } finally {
+    await closeApp(app);
+    upstream.closeAllConnections?.();
+    await new Promise(resolve => upstream.close(resolve));
+  }
+});

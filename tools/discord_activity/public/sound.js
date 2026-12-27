@@ -10,8 +10,27 @@ export function heard(volume, right, up, near) {
   return { gain: volume / 100 * Math.min(1, 2 * near / far), pan: Math.max(-0.9, Math.min(0.9, right / (far + 2))) };
 }
 
+const RADIO_MUSIC_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.mp3$/;
+
+/** Validates a radio_music lease ({file, url}) and returns a safe same-origin /radio-music/<file>.mp3 path or null. */
+export function radioMusicUrl(lease) {
+  let raw = '';
+  if (typeof lease === 'string') raw = lease;
+  else if (lease && typeof lease === 'object') raw = typeof lease.file === 'string' && lease.file ? lease.file : (typeof lease.url === 'string' ? lease.url : '');
+  if (!raw) return null;
+  const trimmed = raw.trim().replaceAll('\\', '/');
+  let name = '';
+  const localMatch = /^\/radio-music\/([^/?#]+)$/.exec(trimmed);
+  const remoteMatch = /^https?:\/\/[^/?#]+\/civ13-radio\/([^/?#]+)$/i.exec(trimmed);
+  if (localMatch) name = localMatch[1];
+  else if (remoteMatch) name = remoteMatch[1];
+  else if (!trimmed.includes('/') && !trimmed.includes('?') && !trimmed.includes('#')) name = trimmed;
+  if (!name || name.includes('..') || !RADIO_MUSIC_NAME.test(name)) return null;
+  return `/radio-music/${name}`;
+}
+
 export class Sounds {
-  #context = null; #out = null; #musicOut = null; #files = new Map(); #bytes = 0; #playing = 0; #loops = new Map(); #volume; #musicVolume; #unlocked = false;
+  #context = null; #out = null; #musicOut = null; #files = new Map(); #bytes = 0; #playing = 0; #loops = new Map(); #radio = null; #volume; #musicVolume; #unlocked = false;
 
   constructor() {
     let kept = null, keptMusic = null;
@@ -162,9 +181,68 @@ export class Sounds {
     }
   }
 
+  /** Routes an active body.play.radio_music stream via /radio-music/ into #musicOut. */
+  radioMusic(lease) {
+    const url = lease ? radioMusicUrl(lease) : null;
+    if (!url || this.#volume <= 0 || this.#musicVolume <= 0) {
+      this.#stopRadio();
+      return null;
+    }
+    const trackVol = lease && typeof lease === 'object' && Number.isFinite(Number(lease.volume))
+      ? Math.max(0, Math.min(100, Number(lease.volume)))
+      : 100;
+    const offset = lease && typeof lease === 'object' && Number.isFinite(Number(lease.offset)) && Number(lease.offset) > 0
+      ? Number(lease.offset)
+      : 0;
+    if (this.#radio && this.#radio.url === url) {
+      this.#radio.volume = trackVol;
+      if (this.#radio.gain && this.#context) this.#radio.gain.gain.setTargetAtTime(trackVol / 100, this.#context.currentTime, FADE_S / 2);
+      else if (this.#radio.audio) this.#radio.audio.volume = (this.#volume / 100) * (this.#musicVolume / 100) * (trackVol / 100);
+      return url;
+    }
+    this.#stopRadio();
+    if (typeof Audio !== 'function') return null;
+    const audio = new Audio(url);
+    audio.crossOrigin = 'anonymous';
+    audio.preload = 'auto';
+    audio.loop = true;
+    const applyOffset = () => {
+      if (offset > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
+        try { audio.currentTime = offset % audio.duration; } catch { /* ignore seek refusal */ }
+      }
+    };
+    audio.addEventListener?.('loadedmetadata', applyOffset, { once: true });
+    let node = null, gain = null;
+    if (this.#context && this.#musicOut && typeof this.#context.createMediaElementSource === 'function') {
+      try {
+        node = this.#context.createMediaElementSource(audio);
+        gain = this.#context.createGain();
+        gain.gain.value = trackVol / 100;
+        node.connect(gain).connect(this.#musicOut);
+      } catch {
+        node = null;
+        gain = null;
+      }
+    }
+    if (!gain) audio.volume = (this.#volume / 100) * (this.#musicVolume / 100) * (trackVol / 100);
+    this.#radio = { url, audio, node, gain, volume: trackVol };
+    audio.play?.().catch?.(() => {});
+    return url;
+  }
+
+  #stopRadio() {
+    if (!this.#radio) return;
+    const { audio, node, gain } = this.#radio;
+    this.#radio = null;
+    try { audio.pause?.(); } catch { /* ignore */ }
+    try { audio.removeAttribute?.('src'); audio.load?.(); } catch { /* ignore */ }
+    try { node?.disconnect?.(); } catch { /* ignore */ }
+    try { gain?.disconnect?.(); } catch { /* ignore */ }
+  }
+
   /** Nothing goes on any more: the character isn't played. */
-  quiet() { this.#end(() => true); }
+  quiet() { this.#end(() => true); this.#stopRadio(); }
 
   /** For the tests: what is playing now. */
-  get state() { return { context: this.#context?.state ?? null, playing: this.#playing, loops: [...this.#loops.values()].map(l => [l.file, l.volume, Boolean(l.source)]), files: this.#files.size, musicVolume: this.#musicVolume }; }
+  get state() { return { context: this.#context?.state ?? null, playing: this.#playing, loops: [...this.#loops.values()].map(l => [l.file, l.volume, Boolean(l.source)]), radio: this.#radio?.url ?? null, files: this.#files.size, musicVolume: this.#musicVolume }; }
 }

@@ -45,6 +45,12 @@ export const PROFILE_ORIGIN = process.env.DISCORD_ACTIVITY_PROFILE_ORIGIN !== un
 const PROFILE_PATHS = /^\/(?:profile|card)(?:\/|$)/;
 const PROFILE_ASK = ['accept', 'accept-encoding', 'accept-language', 'user-agent', 'if-none-match', 'if-modified-since'];
 const PROFILE_GIVE = ['content-type', 'content-length', 'content-encoding', 'content-security-policy', 'cache-control', 'etag', 'last-modified', 'vary', 'location', 'accept-ranges', 'x-content-type-options', 'referrer-policy']; // headers passed through
+export const RADIO_MUSIC_ORIGIN = process.env.DISCORD_ACTIVITY_RADIO_MUSIC_ORIGIN !== undefined
+  ? (process.env.DISCORD_ACTIVITY_RADIO_MUSIC_ORIGIN || null)
+  : 'https://civ13.github.io';
+const RADIO_MUSIC_ROUTE = /^\/radio-music\/([A-Za-z0-9][A-Za-z0-9._-]{0,127}\.mp3)$/;
+const RADIO_MUSIC_ASK = ['accept', 'range', 'if-none-match', 'if-modified-since', 'user-agent'];
+const RADIO_MUSIC_GIVE = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'cache-control', 'etag', 'last-modified'];
 const MESSAGES = {
   absent: "None of your characters is in the open in a world that is awake now.",
   absent_slot: "That character isn't in the open in a world that is awake now. They may be inside something, away or dead.",
@@ -325,6 +331,7 @@ export function checkConfig(raw, defaults = {}) {
   if (c.hotel_root !== null && (typeof c.hotel_root !== 'string' || !c.hotel_root)) throw new Error('hotel_root must be a folder');
   c.public_url = c.public_url !== null ? checkOrigin(c.public_url, 'public_url') : null;
   c.profile_origin = c.profile_origin !== undefined ? checkOrigin(c.profile_origin, 'profile_origin') : (defaults.profileOrigin !== undefined ? checkOrigin(defaults.profileOrigin, 'profile_origin') : PROFILE_ORIGIN);
+  c.radio_music_origin = c.radio_music_origin !== undefined ? checkOrigin(c.radio_music_origin, 'radio_music_origin') : (defaults.radioMusicOrigin !== undefined ? checkOrigin(defaults.radioMusicOrigin, 'radio_music_origin') : RADIO_MUSIC_ORIGIN);
   c.session_cookie = checkCookieName(c.session_cookie ?? defaults.sessionCookie ?? SESSION_COOKIE, 'session_cookie');
   c.state_cookie = checkCookieName(c.state_cookie ?? defaults.stateCookie ?? STATE_COOKIE, 'state_cookie');
   c.device_cookie = checkCookieName(c.device_cookie ?? defaults.deviceCookie ?? DEVICE_COOKIE, 'device_cookie');
@@ -823,6 +830,7 @@ export async function createApp(raw, options = {}) {
   const key = publicKey(config.public_key);
   const oauth = discord ?? new DiscordOAuth(config.application_id, { userAgent: config.user_agent });
   const profileBase = config.profile_origin;
+  const radioMusicBase = config.radio_music_origin;
   const devtools = path.resolve(config.devtools);
   const decodeDmi = customDecodeDmi ?? (await import(pathToFileURL(path.join(devtools, 'src', 'dmi.js')))).decodeDmi;
   const pluginBase = config.plugin_dir ? path.resolve(config.plugin_dir) : HERE;
@@ -1145,6 +1153,36 @@ export async function createApp(raw, options = {}) {
     upstream.end();
   }
 
+  /** Allowlisted MP3 radio music proxy locked to /civ13-radio/<file>.mp3 on configured radio_music_origin. */
+  function radioMusicProxy(req, res, url) {
+    if (!radioMusicBase) return send(req, res, 404, { error: 'not_found' });
+    if (req.method !== 'GET' && req.method !== 'HEAD') return send(req, res, 405, { error: 'method_not_allowed' });
+    const match = RADIO_MUSIC_ROUTE.exec(url.pathname);
+    const file = match ? match[1] : null;
+    if (!file || file.includes('..')) return send(req, res, 404, { error: 'not_found' });
+    const target = new URL(`/civ13-radio/${file}`, radioMusicBase);
+    const headers = { host: target.host };
+    const skipAsk = nominated(req.headers);
+    for (const name of RADIO_MUSIC_ASK) if (!skipAsk.has(name) && typeof req.headers[name] === 'string') headers[name] = req.headers[name];
+    const client = target.protocol === 'https:' ? https : http;
+    const upstream = client.request(target, { method: req.method, headers, timeout: 15000 }, answer => {
+      const out = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' };
+      const skipGive = nominated(answer.headers);
+      for (const name of RADIO_MUSIC_GIVE) if (!skipGive.has(name) && answer.headers[name] !== undefined) out[name] = answer.headers[name];
+      if (!out['content-type']) out['content-type'] = 'audio/mpeg';
+      answer.on('error', () => res.destroy());
+      res.writeHead(answer.statusCode ?? 502, out);
+      if (req.method === 'HEAD') { answer.resume(); res.end(); } else answer.pipe(res);
+    });
+    upstream.on('timeout', () => upstream.destroy(new Error('timed out')));
+    upstream.on('error', () => {
+      if (!res.headersSent) send(req, res, 502, { error: 'upstream', message: "The radio music stream isn't answering right now." });
+      else res.destroy();
+    });
+    res.on('close', () => { if (!res.writableEnded) upstream.destroy(); });
+    upstream.end();
+  }
+
   /** A file a game window asks for: a picture it was given, or its own game's allowlisted scripts and styles. */
   async function windowFile(url) {
     const three = /^\/window\/([a-z0-9_-]{1,24})\/([a-z0-9_-]{1,24})\/([\w.-]{1,80})$/.exec(url);
@@ -1427,6 +1465,7 @@ export async function createApp(raw, options = {}) {
     }
     if (file) return send(req, res, 200, file.body, TYPES[file.type]);
     if (PROFILE_PATHS.test(url.pathname)) return profileProxy(req, res, url);
+    if (url.pathname.startsWith('/radio-music/')) return radioMusicProxy(req, res, url);
     if (req.method === 'GET' && url.pathname.startsWith('/plan/')) {
       return (async () => {
         for (const entry of games.values()) {
@@ -1499,6 +1538,8 @@ export function parseCliArgs(argv) {
   const tguiRegex = value('--tgui-regex'); if (tguiRegex) overrides.default_tgui_regex = tguiRegex;
   if (argv.includes('--no-profile')) overrides.profile_origin = null;
   else { const profileOrigin = value('--profile-origin'); if (profileOrigin) overrides.profile_origin = profileOrigin; }
+  if (argv.includes('--no-radio-music')) overrides.radio_music_origin = null;
+  else { const radioMusicOrigin = value('--radio-music-origin'); if (radioMusicOrigin) overrides.radio_music_origin = radioMusicOrigin; }
   const sessionCookie = value('--session-cookie'); if (sessionCookie) overrides.session_cookie = sessionCookie;
   const stateCookie = value('--state-cookie'); if (stateCookie) overrides.state_cookie = stateCookie;
   const deviceCookie = value('--device-cookie'); if (deviceCookie) overrides.device_cookie = deviceCookie;
