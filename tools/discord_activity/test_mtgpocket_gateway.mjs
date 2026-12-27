@@ -49,7 +49,12 @@ class FakeMtgGateway {
       res.end(Buffer.from('WEBP'));
       return true;
     }
-    if (url.pathname.startsWith('/api/v1/matches/')) {
+    if (url.pathname === '/mtg/client.js') {
+      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+      res.end('// mtg client');
+      return true;
+    }
+    if (url.pathname === '/api/v1/matches' || url.pathname === '/api/v1/sessions/mint' || url.pathname.startsWith('/api/v1/matches/')) {
       const identity = await this.opts.authResolver(req);
       if (!identity) {
         res.writeHead(401, { 'Content-Type': 'application/json' });
@@ -141,6 +146,15 @@ describe('discord_activity/server.mjs mtgpocket gateway mounting', () => {
 
         const unauthRes = await fetch(`http://127.0.0.1:${port}/api/v1/matches/m1/view`);
         assert.equal(unauthRes.status, 401);
+
+        const clientRes = await fetch(`http://127.0.0.1:${port}/mtg/client.js`);
+        assert.equal(clientRes.status, 200);
+
+        const listRes = await fetch(`http://127.0.0.1:${port}/api/v1/matches`, { headers: signedHeaders() });
+        assert.equal(listRes.status, 200);
+
+        const mintRes = await fetch(`http://127.0.0.1:${port}/api/v1/sessions/mint`, { method: 'POST', headers: signedHeaders() });
+        assert.equal(mintRes.status, 200);
 
         const authRes = await fetch(`http://127.0.0.1:${port}/api/v1/matches/m1/view`, { headers: signedHeaders() });
         assert.equal(authRes.status, 200);
