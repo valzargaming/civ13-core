@@ -114,10 +114,19 @@
 		return list(list(4, "ease", "legs out"), list(3.5, "ease", goal))
 	return list(list(4, "ease", goal))
 
+/// Returns a pose with the legs of somebody who sits or lies as in seat: only the arms, the trunk and the head are its own.
+/proc/limb_over_seat(list/pose, list/seat)
+	if (!seat)
+		return pose
+	var/static/list/upper = limb_upper_numbers()
+	. = seat.Copy()
+	for (var/k in upper)
+		.[k] = pose[k]
+
 // ---- The rig ----
 
-/// Goes down to rest on the ground in the way of this name, or shifts to it from another. at_once is for somebody who was there already. The game sees to it that the limbs are free, and calls it again when they turn.
-/obj/effect/limb_rig/proc/settle_down(name, at_once = FALSE)
+/// Goes down to rest on the ground in the way of this name, or shifts to it from another. With a time in tenths of a second it goes straight there, and with 0 it is there at once, for somebody who rested there already. The game sees to it that the limbs are free, and calls it again when they turn.
+/obj/effect/limb_rig/proc/settle_down(name, time = null)
 	set waitfor = FALSE
 	if (!limb_floor_ways()[name])
 		return
@@ -128,14 +137,18 @@
 		R.low = name
 	var/way = limb_facing(owner.dir)
 	if (facing != way)
-		if (from && from == name)
-			at_once = TRUE // somebody who turns shows from the other side, and does not get up for it
+		if (from == name)
+			time = 0 // somebody who turns shows from the other side, and does not get up for it
 		else
 			face_all(way)
 	for (var/obj/effect/limb_rig/R in rigs())
 		R.seat_pose = limb_floor_pose(name, turn(way, R.by), R.joints)
 	ground_line(TRUE)
-	if (at_once)
+	if (isnull(time))
+		floor_walk(limb_floor_route(from, name))
+	else if (time > 0)
+		floor_walk(list(list(time, "out", name)))
+	else
 		floor_run++
 		for (var/obj/effect/limb_rig/R in rigs())
 			R.face_due = null
@@ -144,8 +157,6 @@
 			R.pose_key = null
 			R.pose_key_for = null
 			R.settle()
-		return
-	floor_walk(limb_floor_route(from, name))
 
 /// Gets up from the ground, then lets the limbs rest.
 /obj/effect/limb_rig/proc/get_up()

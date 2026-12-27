@@ -12,6 +12,7 @@
 	var/tmp/obj/instrument = null // holder: cleared on COMSIG_QDELETING, left_by(), and Destroy()
 	/// The degrees the long side of its own picture is turned anticlockwise from lying with its far end to the right.
 	var/lie = 0
+	on_ground = TRUE
 
 /datum/limb_routine/tune/New(new_kind, obj/new_instrument, new_lie = 0)
 	..()
@@ -41,7 +42,7 @@
 /datum/limb_routine/tune/round_for(obj/effect/limb_rig/R)
 	. = list()
 	for (var/list/P in limb_music_poses(kind, R.facing))
-		. += list(list(1, "out", 0, P))
+		. += list(list(1, "out", 0, R.on_ground ? limb_over_seat(P, R.seat_pose) : P))
 
 /datum/limb_routine/tune/can_go_on(obj/effect/limb_rig/R)
 	return instrument && !instrument.gc_destroyed && instrument.loc == R.owner

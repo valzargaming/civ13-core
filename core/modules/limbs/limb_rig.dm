@@ -1758,7 +1758,7 @@ var/global/list/limb_tracks_moving = null
 /obj/effect/limb_rig/proc/start(new_mode, hold = 1, new_wrist = null, datum/limb_routine/what = null)
 	. = ++run
 	end_routine()
-	if (on_ground && new_mode != floor_mode() && new_mode != LIMBS_WORKING)
+	if (on_ground && new_mode != floor_mode() && new_mode != LIMBS_WORKING && !what?.on_ground)
 		leave_floor() // jumped up to do something else
 	routine = what
 	mode = new_mode
@@ -1766,9 +1766,12 @@ var/global/list/limb_tracks_moving = null
 	wrist = new_wrist
 	held_again()
 
-/// Brings the limbs to rest and drops the rig a little later, unless something moves them first.
+/// Brings the limbs to rest and drops the rig a little later, unless something moves them first. Whoever rests on the ground goes on with that; leave_floor() first ends it.
 /obj/effect/limb_rig/proc/rest(time = 1.5)
 	set waitfor = FALSE
+	if (low)
+		settle_down(low, max(time, 2))
+		return
 	var/me = start(LIMBS_IDLE)
 	strike_all(list(), time, "out")
 	sleep(time)
@@ -1806,6 +1809,8 @@ var/global/list/limb_tracks_moving = null
 	/// How far they turn back as an arm is raised to the side, seen from the front or back (0.3 suits a dance); null to go by hold.
 	var/wrist = null
 	var/hands_free = FALSE
+	/// Whether it leaves whoever rests on the ground there. Its poses are then made with limb_over_seat(pose, R.seat_pose).
+	var/on_ground = FALSE
 
 /// Returns one round for this rig, for the way it is seen (R.by), as a list of list(beats, easing, way to face or 0, pose or null to hold still, cue or nothing). An empty round ends it.
 /datum/limb_routine/proc/round_for(obj/effect/limb_rig/R)

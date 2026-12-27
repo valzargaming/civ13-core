@@ -116,7 +116,7 @@ A game adds movements of its own through the `limb_act_moves(act)` hook, which i
 
 `limb_floor_ways()` names six ways to rest on bare ground: `cross-legged`, `legs out`, `knees up`, `kneeling`, `lounging` and `on the back`. `settle_down(name)` goes down into one with a hand to the ground, or shifts to it from another without standing up, and `get_up()` stands up again. The arms are free meanwhile: acts, stances and work go on over it as in a chair.
 
-The game keeps the name of the way somebody rests, and says when it ends. It calls `settle_down(name)` again when they turn, and `settle_down(name, TRUE)` when the limbs come back into sight. A walk, a dance or anything else that takes the whole body ends it at once. A rig that isn't `/obj/effect/limb_rig/person` gives the mode it sits in with `floor_mode()`.
+The game keeps the name of the way somebody rests, and says when it ends. It calls `settle_down(name)` again when they turn, and `settle_down(name, 0)` when the limbs come back into sight. `rest()` goes back to it, and `leave_floor()` ends it for somebody who jumps up. A walk, a dance or anything else that takes the whole body ends it too, unless a routine says that it goes on there (`on_ground`), as music does; `limb_over_seat(pose, R.seat_pose)` puts its poses over the legs. A rig that isn't `/obj/effect/limb_rig/person` gives the mode it sits in with `floor_mode()`.
 
 The poses are written for a body with 11 pixels of leg and fitted to other legs by its `/datum/limb_joints`. Skirts fold down on the ground (`gather` in a pose), and coat tails are cut off at the ground's edge. From between two quarters, somebody lying down shows as from the nearer one.
 
