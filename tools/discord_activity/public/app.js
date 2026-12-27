@@ -1,7 +1,7 @@
 // The page Discord opens: says hello to the Discord client, follows the character on view and
 // draws them, and starts or stops playing them (play.js).
 import { Painter, unpack } from './paint.js';
-import { connect, hear, isPlaying, join, openSetup, quiet, setLauncherVoice, start, stop } from './play.js';
+import { connect, hear, isPlaying, join, offeredPresses, openSetup, quiet, setLauncherVoice, start, stop } from './play.js';
 
 let plannersMod = null;
 async function loadPlanners() {
@@ -74,7 +74,7 @@ addEventListener('civ13-signin', event => {
 // --- Drawing -----------------------------------------------------------------------------
 
 const coarse = matchMedia('(pointer: coarse)');
-const scene = new Scene(name => coarse.matches && spare(name));
+const scene = new Scene(name => coarse.matches && spare(name, offeredPresses()));
 const fovCache = new Map(); // url -> decoded sprite
 let fovKey = '';
 let painter = null, drawer = null, news = [], changed = false, still = false; // still: nothing moved when it was last drawn
@@ -712,6 +712,7 @@ async function follow({ fresh = false, ask = false } = {}) {
 
 connect({
   scene,
+  browse,
   async post(body) {
     try {
       const { body: answer } = await post('/api/play', { view, ...body });

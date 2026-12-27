@@ -3,15 +3,26 @@
 (function () {
   const { tell } = civ13;
   const isTgui = () => Boolean(document.getElementById('tgui:windowId') || window.Byond?.windowId);
+  // The game reckons a window in the pixels of the screen, and `pos` and `size` as {x, y}.
+  const scale = () => window.devicePixelRatio || 1;
+  const measures = () => ({
+    pos: { x: Math.round((window.screenX || 0) * scale()), y: Math.round((window.screenY || 0) * scale()) },
+    size: { x: Math.round(innerWidth * scale()), y: Math.round(innerHeight * scale()) },
+  });
   civ13.follow = link => {
     if (/^(byond:\/\/)?\?/i.test(link)) return tell({ op: 'link', href: link });
     if (/^byond:\/\/winget\?/i.test(link)) {
       const cb = new URLSearchParams(link.slice(link.indexOf('?') + 1)).get('callback');
       const m = /^Byond\.__callbacks__\[(\d+)\]$/.exec(cb ?? '');
-      if (m) queueMicrotask(() => window.Byond?.__callbacks__?.[Number(m[1])]?.({}));
+      if (m) queueMicrotask(() => window.Byond?.__callbacks__?.[Number(m[1])]?.(measures()));
       return;
     }
     if (/^byond:\/\/winset\?.*windowclose/i.test(link) || (!isTgui() && /^byond:\/\/winset\?.*is-visible=(false|0)/i.test(link))) return tell({ op: 'close' });
+    if (/^byond:\/\/winset\?/i.test(link)) {
+      const [, w, h] = /^(\d{2,5})[x,](\d{2,5})$/.exec(new URLSearchParams(link.slice(link.indexOf('?') + 1)).get('size') ?? '') ?? [];
+      if (w) tell({ op: 'size', width: Math.round(w / scale()), height: Math.round(h / scale()) });
+      return;
+    }
     if (link[0] === '#') document.getElementById(link.slice(1))?.scrollIntoView();
   };
   window.cef_to_byond = link => civ13.follow(String(link));
@@ -56,7 +67,8 @@
       return Byond.call('winset', props);
     },
     winget(id, propName) {
-      return Promise.resolve(propName && propName !== '*' && !Array.isArray(propName) ? '' : {});
+      const now = measures();
+      return Promise.resolve(propName && propName !== '*' && !Array.isArray(propName) ? now[propName] ?? '' : now);
     },
     parseJson(json) {
       return JSON.parse(json, (_, value) => (value && typeof value === 'object' && value.__number__ !== undefined) ? parseFloat(value.__number__) : value);

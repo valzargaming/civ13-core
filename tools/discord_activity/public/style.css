@@ -270,7 +270,7 @@ input:focus-visible { outline: 2px solid #ffd985; outline-offset: 1px; }
 #pad { display: none; }
 #acts { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); align-content: start; gap: 4px; }
 #acts button { display: flex; align-items: center; justify-content: space-between; gap: 2px; min-width: 0; min-height: 30px; padding: 0 6px; font-size: 13px; }
-#acts .extra { display: none; }
+#acts .extra, #acts .unoffered { display: none; }
 #acts button[aria-pressed="true"] { color: #211c16; background: #d9b45b; border-color: #ffd985; font-weight: 600; }
 #all { grid-column: span 2; }
 #more { display: none !important; }

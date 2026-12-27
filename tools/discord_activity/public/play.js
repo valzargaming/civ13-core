@@ -3,7 +3,7 @@
 import { VIEW } from './scene.js';
 import { choices, chooseByKey, number, tabs } from './choices.js';
 import { fitting, spoken, topics } from './commands.js';
-import { ACTIONS, ALSO, consumeModifiers, covering, createModifierState, cycleModifier, meaning, PAGE, PHONE, PHONE_NAMES, PTT_KEY, resolveBindings, saying, shown } from './keys.js';
+import { ACTIONS, ALSO, consumeModifiers, covering, createModifierState, cycleModifier, meaning, offers, PAGE, phonePages, PHONE_NAMES, PTT_KEY, resolveBindings, saying, shown } from './keys.js';
 import { createFrameDialogHost } from './dialog-bridge.js';
 import { createDrawerState, filterMenuGroups, formatStatusSnapshot, handleMenuNavKey, hoverLabelForHit, openTileInspector, recordRecentCommand, selectDrawerTab, shouldShowMenuFilter, toggleDrawer } from './inspector.js';
 import { Sounds } from './sound.js';
@@ -262,7 +262,7 @@ addEventListener('keydown', event => {
   event.preventDefault();
   if (event.repeat) return;
   if (what.walk) { held.set(event.code, what.walk); walk(); }
-  else if (what.press) send({ do: 'press', key: what.press });
+  else if (what.press) { if (offers(offered, what.press)) send({ do: 'press', key: what.press }); }
   else if (what.page === 'commands') openCommands();
   else if (what.page === 'keys') openKeys();
   else talk(what.page);
@@ -966,11 +966,24 @@ addEventListener('resize', updateAimCross);
 function openKeys() {
   const groups = new Map(['Moving', 'This page', 'Hands', 'Bags', 'Talking', 'Fighting'].map(name => [name, []]));
   for (const { group, does, key, shown: text, id } of [...ALSO, ...ACTIONS, ...PAGE]) {
+    if (id && !offers(offered, id) && ACTIONS.some(a => a.id === id)) continue;
     const effective = id && bindings.keysByAction.has(id) ? bindings.keysByAction.get(id) : key;
     const label = text ?? (effective ? shown(effective) : 'Unbound');
     groups.get(group).push(el('div', {}, el('kbd', { textContent: label }), el('span', { textContent: does })));
   }
   openSheet('Keys', el('div', { className: 'keys' }, ...[...groups].map(([name, rows]) => el('section', {}, el('h3', { textContent: name }), ...rows))));
+}
+
+let offered = null; // the presses this game has a use for, or null for all
+let layButtons = () => {};
+export const offeredPresses = () => offered;
+/** Keeps only the buttons and keys that do something in this game. */
+function offer(presses) {
+  const next = Array.isArray(presses) ? new Set(presses) : null;
+  if (next === offered || (next && offered && next.size === offered.size && [...next].every(id => offered.has(id)))) return;
+  offered = next;
+  layButtons();
+  buttons();
 }
 
 // The buttons beside the chat. A phone has more of them, a page at a time, with the last button to turn the page.
@@ -980,13 +993,23 @@ function openKeys() {
   const all = ACTIONS.filter(a => a.name || PHONE_NAMES[a.id]).map(a => { const b = press({ ...a, name: a.name || PHONE_NAMES[a.id] }); b.classList.toggle('extra', !a.name); return b; });
   const stance = button(PHONE_NAMES['combat stance'], '', { className: 'plain extra', title: 'Combat stance', onclick() { const id = overlay.get('combat stance')?.id; if (id) send({ do: 'click', id, button: 'left', ix: 16, iy: 16, sx: 0, sy: 0 }); } });
   stance.dataset.press = 'combat stance';
-  const turn = to => { $('acts').dataset.page = to; more.firstChild.textContent = ['More', 'Fighting', 'Back'][to]; };
-  const more = button('', '', { id: 'more', onclick: () => turn((Number($('acts').dataset.page) + 1) % PHONE.length) });
-  turn(0);
+  let pages = 0;
+  const turn = to => { $('acts').dataset.page = to; more.firstChild.textContent = to === pages - 1 ? 'Back' : to ? 'Fighting' : 'More'; };
+  const more = button('', '', { id: 'more', onclick: () => turn((Number($('acts').dataset.page) + 1) % pages) });
   const commands = button('Commands', 'tab', { id: 'all', onclick: openCommands });
   commands.dataset.press = 'commands';
   all.push(stance, commands, button('Keys', '?', { id: 'keys', onclick: openKeys }), button('Menu', 'escape', { id: 'menu-button', onclick: () => $('open-top').click() }));
-  PHONE.forEach((ids, page) => ids.forEach((id, i) => { const b = all.find(one => one.dataset.press === id); b.classList.add(`page${page}`); b.style.setProperty('--at', i); }));
+  layButtons = () => {
+    for (const b of all) {
+      b.classList.remove('page0', 'page1', 'page2');
+      b.classList.toggle('unoffered', Boolean(b.dataset.press) && !offers(offered, b.dataset.press));
+    }
+    const rows = phonePages(offered);
+    pages = rows.length;
+    rows.forEach((ids, page) => ids.forEach((id, i) => { const b = all.find(one => one.dataset.press === id); b.classList.add(`page${page}`); b.style.setProperty('--at', i); }));
+    turn(0);
+  };
+  layButtons();
   $('acts').append(...all, more);
   $('acts').addEventListener('click', event => { if (event.detail && precise.matches && !document.querySelector('dialog[open]')) canvas.focus({ preventScroll: true }); });
 }
@@ -1230,7 +1253,7 @@ function openWindow(name, { title, width, height, html }) {
     box.onpointerdown = () => { box.style.zIndex = ++top; };
     let grip = null;
     bar.onpointerdown = event => { if (event.target.tagName !== 'BUTTON') { grip = [event.clientX - box.offsetLeft, event.clientY - box.offsetTop]; bar.setPointerCapture(event.pointerId); } };
-    bar.onpointermove = event => { if (grip) Object.assign(box.style, within(event.clientX - grip[0], event.clientY - grip[1], w)); };
+    bar.onpointermove = event => { if (grip) Object.assign(box.style, within(event.clientX - grip[0], event.clientY - grip[1], box.offsetWidth)); };
     bar.onpointerup = bar.onpointercancel = () => { if (grip) places.set(name, [parseFloat(box.style.left), parseFloat(box.style.top)]); grip = null; };
     $('windows').append(box);
   }
@@ -1247,6 +1270,14 @@ function openWindow(name, { title, width, height, html }) {
   // Its text may come from other players: it gets no part of this page.
   panel.frame.sandbox = 'allow-scripts allow-forms';
   panel.box.append(panel.frame);
+}
+/** A window that asks for its own size gets it, unless the player has pulled it to another. */
+function sizeWindow(panel, width, height) {
+  const { box } = panel;
+  if (!(width >= 100 && height >= 60) || (panel.sized && (box.style.width !== panel.sized[0] || box.style.height !== panel.sized[1]))) return;
+  const w = Math.min(width, innerWidth - 16), h = Math.min(height + 40, innerHeight - 16);
+  panel.sized = [`${w}px`, `${h}px`];
+  Object.assign(box.style, { width: panel.sized[0], height: panel.sized[1], left: `${Math.max(8, Math.min(box.offsetLeft, innerWidth - w - 8))}px`, top: `${Math.max(8, Math.min(box.offsetTop, innerHeight - h - 8))}px` });
 }
 function windowData(name, json) {
   const panel = panels.get(name);
@@ -1275,6 +1306,7 @@ addEventListener('message', event => {
       send({ do: 'link', window: name, href: `byond://?${qs.toString()}` });
     }
     if (op === 'close') { shut(name); send({ do: 'close', window: name }); }
+    if (op === 'size') sizeWindow(panel, Number(event.data.width), Number(event.data.height));
     if (op === 'scrolled') panel.scroll = Number(y) || 0;
     if (op === 'say') tell(String(text));
     if (op === 'dialog') frameDialogs?.enqueue(event.source, event.data, panel.box.querySelector('b')?.textContent || 'Window');
@@ -1309,7 +1341,7 @@ function read(scene) {
   }
 }
 function buttons() {
-  $('wake').hidden = !playing || !asleep;
+  $('wake').hidden = !playing || !asleep || !offers(offered, 'wake');
   document.body.classList.toggle('playing', playing);
   const showVoice = launcherVoice && playing;
   if ($('voice-talk')) $('voice-talk').hidden = !showVoice;
@@ -1342,6 +1374,7 @@ export function hear(frame) {
       lastStatus = news.status;
       renderStatusPanel();
     }
+    offer(news.presses);
     if ('keybindings' in news) applyKeybindings(news.keybindings);
     const on = new Set([...news.on ?? [], ...(news.throwing ? ['throw'] : [])]);
     if (on.has('sprint')) on.add('run');
@@ -1351,6 +1384,7 @@ export function hear(frame) {
     if (playing) sounds.loops(soundScope, loops);
     sounds.radioMusic(playing ? (news.radio_music ?? null) : null);
     for (const sound of news.sounds ?? []) sounds.play(soundScope, sound);
+    for (const url of news.links ?? []) if (/^https:\/\//i.test(url)) link.browse?.(url);
     if (news.lines) chat(...news.lines.map(clean));
     const open = new Set(news.open);
     for (const name of panels.keys()) if (!open.has(name)) shut(name);

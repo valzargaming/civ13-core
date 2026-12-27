@@ -105,6 +105,12 @@ node tools/discord_activity/server.mjs --config D:/private/discord-activity.json
   `single_world` is used only when `launcher-host-status.json` is absent. Window assets are
   served from `/window/<game>/<land>/<name>` (and `/window/<land>/<name>` for the first
   configured game) and restricted to `tgui_dir` and `tgui_regex` with symlink-escape checks.
+  The icon fonts of a tgui window (`font-awesome.css`, `v4shim.css`, `tgfont.css` and their font
+  files) come from the game's `html/font-awesome/` and `tgui/packages/tgfont/static/`.
+
+A game that supports only some of the keys names them in `offered_presses()`; the page then leaves
+out the other buttons and keys. `command_refusal()` decides which commands still run while a
+character can't act, and what the player is told about the rest.
 
 ## Parameterization & Optional Plugins
 
