@@ -144,6 +144,8 @@
 	/// The first row from the top under the hands, for a skirt so wide that it covers them, and the columns of the hands.
 	var/wide_row = 21
 	var/list/hand_columns = list(9, 23)
+	/// How many rows further down such a skirt still shows there. A sleeve with a glove on ends with the hand.
+	var/wide_below = 4
 
 /// The base's joints, made on first use.
 var/global/datum/limb_joints/limb_joints_shared = null

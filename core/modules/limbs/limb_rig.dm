@@ -1963,7 +1963,7 @@ var/global/list/limb_icon_facts = null
 			limb_icon_facts[key] = found
 		. = max(., limb_icon_facts[key])
 
-/// Returns those of these images that cover both hands of somebody standing, which only a wide skirt does.
+/// Returns those of these images that cover both hands of somebody standing as a wide skirt does. The sleeves of plate armour or a sealed suit do not count: they go with the arms.
 /datum/limb_joints/proc/over_hands(list/garments)
 	. = list()
 	for (var/image/I in garments)
@@ -1974,6 +1974,10 @@ var/global/list/limb_icon_facts = null
 		if (isnull(limb_icon_facts[key]))
 			var/icon/garment = icon(I.icon, I.icon_state, SOUTH, 1)
 			var/row = icon_size - wide_row + 1
-			limb_icon_facts[key] = garment.GetPixel(hand_columns[1], row) && garment.GetPixel(hand_columns[2], row) ? TRUE : FALSE
+			var/covers = TRUE
+			for (var/column in hand_columns)
+				if (!garment.GetPixel(column, row) || !garment.GetPixel(column, row - wide_below))
+					covers = FALSE
+			limb_icon_facts[key] = covers
 		if (limb_icon_facts[key])
 			. += I
