@@ -2,7 +2,8 @@
 
 declare(strict_types=1);
 
-require __DIR__ . '/../vendor/autoload.php';
+$loader = require __DIR__ . '/../vendor/autoload.php';
+$loader->addPsr4('Civ13Core\\Sidecars\\', dirname(__DIR__) . '/src/', true);
 
 use Civ13Core\Sidecars\SidecarConfigException;
 use Civ13Core\Sidecars\SidecarSupervisor;
@@ -116,7 +117,7 @@ $healthProbe = static function (string $name, array $svc): bool {
     }
     $host = (string) $svc['host'];
     $port = (int) $svc['port'];
-    if ($name === 'proc-db' || $name === 'proc-http') {
+    if ($name === 'proc-db' || $name === 'proc-http' || $name === 'mtgpocket') {
         $context = stream_context_create([
             'http' => [
                 'method' => 'GET',
@@ -124,7 +125,8 @@ $healthProbe = static function (string $name, array $svc): bool {
                 'ignore_errors' => true,
             ],
         ]);
-        $body = @file_get_contents("http://{$host}:{$port}/health", false, $context);
+        $healthPath = $name === 'mtgpocket' ? '/internal/v1/health' : '/health';
+        $body = @file_get_contents("http://{$host}:{$port}{$healthPath}", false, $context);
         if ($body === false) {
             return false;
         }

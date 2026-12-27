@@ -33,7 +33,7 @@ final class SidecarSupervisorTest extends TestCase
 
         self::assertSame('php', $plan['php_binary']);
         self::assertSame(
-            ['proc-db', 'proc-http', 'proc-rustg', 'game-server'],
+            ['proc-db', 'proc-http', 'proc-rustg', 'game-server', 'mtgpocket'],
             array_keys($plan['services'])
         );
 
@@ -76,6 +76,16 @@ final class SidecarSupervisorTest extends TestCase
             '--snapshot-dir', 'data/sidecars/snapshots',
             '--tick-ms', '50',
         ], $plan['services']['game-server']['command']);
+
+        self::assertSame([
+            'php',
+            $binDir . DIRECTORY_SEPARATOR . 'mtgpocket.php',
+            '--host', '127.0.0.1',
+            '--port', '45304',
+            '--db', 'data/sidecars/mtgpocket.sqlite',
+            '--token-file', 'config/sidecar-mtgpocket-token.txt',
+            '--entrypoint', '../DiscordPHP-MTGPocket/bin/mtgpocket-server.php',
+        ], $plan['services']['mtgpocket']['command']);
 
         // Plan must be identical across calls even if input service keys are shuffled.
         $raw = json_decode((string) file_get_contents($examplePath), true);
@@ -304,11 +314,22 @@ final class SidecarSupervisorTest extends TestCase
 
         $decoded = json_decode($stdout, true);
         self::assertIsArray($decoded);
-        self::assertSame(['proc-db', 'proc-http', 'proc-rustg', 'game-server'], array_keys($decoded['services']));
+        self::assertSame(['proc-db', 'proc-http', 'proc-rustg', 'game-server', 'mtgpocket'], array_keys($decoded['services']));
         self::assertSame(45300, $decoded['services']['proc-db']['port']);
         self::assertSame(45301, $decoded['services']['proc-http']['port']);
         self::assertSame(45302, $decoded['services']['proc-rustg']['port']);
         self::assertSame(45303, $decoded['services']['game-server']['port']);
+        self::assertSame(45304, $decoded['services']['mtgpocket']['port']);
+    }
+
+    public function testMtgpocketRejectsInvalidVerifierUrlAndNonLoopback(): void
+    {
+        $cfg = $this->validConfig();
+        $cfg['services']['mtgpocket']['verifier_url'] = 'ftp://invalid.local/verified';
+
+        $this->expectException(SidecarConfigException::class);
+        $this->expectExceptionMessage("field 'verifier_url' must be a valid http(s) URL");
+        SidecarSupervisor::fromArray($cfg);
     }
 
     /**
