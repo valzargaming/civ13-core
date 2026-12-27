@@ -71,8 +71,10 @@
 	owner.images += I
 	owner.images += none
 
-/// Returns TRUE when A's beam originates behind an upper floor drawn for this viewer.
+/// Returns TRUE when A's beam originates behind an upper floor drawn for this viewer, or A itself is left out with its wall/ceiling.
 /datum/free_view/proc/beam_hidden(atom/A)
+	if (shown[A] && shown[A][FREE_PIC_LOOK] == FREE_PIC_NONE)
+		return TRUE
 	return owner.view_squash != 1 && fv_has_reader() && floor_hides(A, map_turn_atom_turf(A))
 
 /// Orders an upright beam image among standing things in the lighting of its tile.

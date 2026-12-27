@@ -550,6 +550,8 @@ var/global/list/free_view_avg_colours = null
 	var/list/tiles_cached_areas = null
 	var/turf/tiles_cached_centre = null
 	var/tiles_cached_reach = 0
+	var/tiles_cached_back = 0
+	var/tiles_cached_bearings = null
 	var/reach = 0
 	var/waiting = 0
 	var/held = 0 // 1 clockwise, -1 anticlockwise
@@ -649,11 +651,38 @@ var/global/list/free_view_avg_colours = null
 	straight_end()
 	planes = null
 	if (owner && person_sources && person_sources.len)
-		for (var/mob/M in person_sources)
-			if (!QDELETED(M))
+		for (var/mob/M as anything in person_sources)
+			if (M && !QDELETED(M))
 				fv_person_left_between(M, owner.ckey)
 		person_sources.Cut()
 	creatures = null
+	lifts = null
+	straight_at = null
+	straight_raised_at = null
+	straight_since = null
+	others = null
+	settled = null
+	tiles_cached = null
+	tiles_cached_areas = null
+	tiles_cached_centre = null
+	tiles_cached_bearings = null
+	raised_from = null
+	cuts = null
+	cuts_were = null
+	cut_whole = null
+	cut_own = null
+	hall_rows = null
+	hall_rows_centre = null
+	hall_floor = null
+	hall_spans = null
+	floors_up = null
+	climb_drawn = null
+	climb_ends = null
+	leaning_tiles = null
+	swing_tiles = null
+	swings = null
+	roofed = null
+	lamps_due = null
 	frustum_tile_in = null
 	frustum_culled = null
 	frustum_vecs = null
@@ -1342,6 +1371,11 @@ var/global/list/free_view_avg_colours = null
 			owner.images -= gone
 	shown = kept
 	upright_sets_angles = null
+	if (!crossing)
+		straight_raised_at = null
+		straight_since = null
+		if (lamps_due)
+			lamps_due.Cut()
 	clear_raised(crossing)
 	fades_clear(kept)
 	settled = list()
@@ -1523,12 +1557,12 @@ var/global/list/free_view_avg_colours = null
 	var/row_mod = turning ? 9 : 6
 	var/list/piled = fv_item_pile_images()
 	if (leaning)
-		if (!back && tiles == tiles_cached && tiles_cached_areas)
+		if (tiles == tiles_cached && tiles_cached_areas)
 			areas = tiles_cached_areas
 		else
 			for (var/turf/T2 as anything in tiles)
 				areas[T2.loc] = TRUE
-			if (!back && tiles == tiles_cached)
+			if (tiles == tiles_cached)
 				tiles_cached_areas = areas
 	var/list/loft_blanked = fv_loft_blanked()
 	var/has_fades_lo = fades.len > 0
@@ -1735,6 +1769,7 @@ var/global/list/free_view_avg_colours = null
 		if (!solid[A])
 			for (var/list/piece as anything in solids[A][3])
 				gone += piece[1]
+			solid_adj -= A
 	solids = solid
 	if (gone.len)
 		owner.images -= gone
@@ -1777,7 +1812,7 @@ var/global/list/free_view_avg_colours = null
 	var/leg_turn = !swing && turn_time > 0 && world.time < turn_start + turn_time
 	var/b1 = leg_turn ? turn_from : quarter + angles[1]
 	var/b2 = leg_turn ? turn_to : quarter + angles[n]
-	var/fkey = "[centre.x],[centre.y],[size[1]],[size[2]],[sq],[back],[b1],[b2],[held]"
+	var/fkey = "[centre.x],[centre.y],[centre.z],[size[1]],[size[2]],[sq],[back],[b1],[b2],[held]"
 	if (frustum_active && frustum_key == fkey)
 		return
 	frustum_key = fkey
@@ -1848,8 +1883,14 @@ var/global/list/free_view_avg_colours = null
 
 /// Returns the turfs within reach tiles of centre (cached when back == 0).
 /datum/free_view/proc/tiles_round(reach, back = 0, list/bearings = null)
-	if (!back && tiles_cached && tiles_cached_centre == centre && tiles_cached_reach == reach)
-		return tiles_cached
+	var/bkey = null
+	if (!back)
+		if (tiles_cached && tiles_cached_centre == centre && tiles_cached_reach == reach && !tiles_cached_back)
+			return tiles_cached
+	else
+		bkey = bearings ? jointext(bearings, ",") : ""
+		if (tiles_cached && tiles_cached_centre == centre && tiles_cached_reach == reach && tiles_cached_back == back && tiles_cached_bearings == bkey)
+			return tiles_cached
 	. = list()
 	var/list/middles = list(list(0, 0))
 	var/far_x = reach
@@ -1877,11 +1918,12 @@ var/global/list/free_view_avg_colours = null
 		first = max(-round(-first), -far_x)
 		last = min(round(last), far_x)
 		. += block(locate(max(1, centre.x + first), y, centre.z), locate(min(world.maxx, centre.x + last), y, centre.z))
-	if (!back)
-		tiles_cached = .
-		tiles_cached_areas = null
-		tiles_cached_centre = centre
-		tiles_cached_reach = reach
+	tiles_cached = .
+	tiles_cached_areas = null
+	tiles_cached_centre = centre
+	tiles_cached_reach = reach
+	tiles_cached_back = back
+	tiles_cached_bearings = bkey
 
 /// Updates flat depth ordering bearing and origin; returns TRUE when the order changed.
 /datum/free_view/proc/depth_update(bearing)
@@ -1890,6 +1932,9 @@ var/global/list/free_view_avg_colours = null
 	if (abs(map_turn_fold(bearing - depth_bearing)) < (tilted ? 0.1 : FREE_VIEW_REORDER) && abs(here - depth_zero) < (tilted ? TILT_DRIFT : FREE_VIEW_DRIFT))
 		return FALSE
 	depth_bearing = bearing
+	depth_trig_for = bearing
+	depth_sin = sin(bearing)
+	depth_cos = cos(bearing)
 	depth_zero = here
 	return TRUE
 
@@ -2305,7 +2350,7 @@ var/global/free_view_lying_count = 0
 		run = TRUE
 	var/was_between_bed = owner.view_squash != 1 && fv_bed_lying(M) && creature_is_between_limb(M)
 	if (!person_busy || !person_sources[M])
-		aim_person(M, I)
+		aim_person(M, I, null, null, null, null, FALSE)
 	var/now_between_bed = owner.view_squash != 1 && fv_bed_lying(M) && creature_is_between_limb(M)
 	if (now_between_bed != was_between_bed)
 		run = TRUE

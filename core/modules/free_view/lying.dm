@@ -44,6 +44,8 @@
 	old.core = I.core
 	old.wheels_off = I.wheels_off
 	old.turns = I.turns
+	old.icon_dx = I.icon_dx
+	old.icon_dy = I.icon_dy
 	pic[FREE_PIC_IMAGE] = old
 
 /// Notifies all active free_views that things in was_at just rotated with a vehicle.

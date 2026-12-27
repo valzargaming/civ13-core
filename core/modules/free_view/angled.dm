@@ -82,33 +82,62 @@
 /// Aims all tracked creatures toward the current bearing, yielding over ticks for large crowds.
 /datum/free_view/proc/aim_people()
 	set waitfor = FALSE
+	if (!owner)
+		return
 	var/turning = (turn_time > 0 && world.time < turn_start + turn_time) || !!leg_timer || abs(map_turn_fold(goal - bearing_now())) > 0.5
-	var/way = "[person_bearing()] [quarter] [owner && owner.mob ? owner.mob.see_invisible : 0]"
-	if (way == person_way && (person_busy || looks % 3))
+	var/bearing = person_bearing()
+	var/way = "[bearing] [quarter] [owner.mob ? owner.mob.see_invisible : 0]"
+	if (way == person_way && turning == person_turning && (person_busy || looks % 3))
 		return
 	person_way = way
 	person_turning = turning
 	person_busy = TRUE
 	var/run = ++person_run
-	for (var/mob/M in person_sources)
-		if (!creatures[M])
+	for (var/mob/M as anything in person_sources)
+		if (!M || QDELETED(M))
+			person_sources -= M
+		else if (!creatures[M])
 			person_sources -= M
 			if (owner)
 				fv_person_left_between(M, owner.ckey)
 	var/done = 0
-	var/is_diag = !!(person_bearing() %% 90)
+	var/is_diag = !!(bearing %% 90)
 	var/datum/core_hooks/H = core_hooks()
 	var/list/active_clients = H.free_view_clients()
 	var/top_d = owner ? H.creature_depth_top(owner) : NORTH
+	var/list/blockers = null
+	if (active_clients.len > 1)
+		for (var/client/C as anything in active_clients)
+			if (C == owner)
+				continue
+			if (C.free_view ? C.free_view.fades.len : !!C.creature_depth_shown)
+				if (!blockers)
+					blockers = list()
+				blockers += C
+	var/block_arg = blockers || FALSE
 	for (var/mob/L in creatures)
 		if (!(++done % PERSON_LEAST) && world.tick_usage > PERSON_BUSY)
 			sleep(world.tick_lag)
 			if (!owner || run != person_run)
+				if (!owner)
+					person_busy = FALSE
 				return
+			bearing = person_bearing()
+			is_diag = !!(bearing %% 90)
 			active_clients = H.free_view_clients()
 			top_d = H.creature_depth_top(owner)
+			blockers = null
+			if (active_clients.len > 1)
+				for (var/client/C as anything in active_clients)
+					if (C == owner)
+						continue
+					if (C.free_view ? C.free_view.fades.len : !!C.creature_depth_shown)
+						if (!blockers)
+							blockers = list()
+						blockers += C
+			block_arg = blockers || FALSE
 		if (creatures[L])
-			aim_person(L, creatures[L], active_clients, top_d)
+			aim_person(L, creatures[L], active_clients, top_d, bearing, block_arg)
 			if (is_diag)
 				var/ps = person_sources[L]
 				var/is_between = istext(ps) && findtext(ps, "*limb-between-") == 1
@@ -150,31 +179,45 @@
 		aim_person(L, creatures[L])
 
 /// Points image I of mob L at L's current bearing view (direct_vis when safe, else render_source).
-/datum/free_view/proc/aim_person(mob/L, image/I, list/active_clients = null, top_d = null)
+/datum/free_view/proc/aim_person(mob/L, image/I, list/active_clients = null, top_d = null, bearing = null, blockers = null, reorient = TRUE)
+	if (!owner)
+		return
 	if (!fades[I] && person_hidden(L))
 		person_out(L)
 		return
-	var/bearing = person_bearing()
+	if (isnull(bearing))
+		bearing = person_bearing()
 	var/datum/core_hooks/H = core_hooks()
 	if (!active_clients)
 		active_clients = H.free_view_clients()
 	if (isnull(top_d))
 		top_d = H.creature_depth_top(owner)
 	var/want_direct = !fades[I] && fv_can_direct(L)
-	if (want_direct && active_clients.len > 1)
-		for (var/client/C as anything in active_clients)
-			if (C == owner)
-				continue
-			if (C.free_view)
-				if (C.free_view.fades.len)
+	if (want_direct)
+		if (islist(blockers))
+			for (var/client/C as anything in blockers)
+				if (C.free_view)
 					var/image/CI = C.free_view.creatures[L]
 					if (CI && C.free_view.fades[CI])
 						want_direct = FALSE
 						break
-			else if (C.creature_depth_shown && C.creature_depth_shown[L])
-				want_direct = FALSE
-				break
-	var/is_bed = owner.view_squash != 1 && fv_bed_lying(L)
+				else if (C.creature_depth_shown && C.creature_depth_shown[L])
+					want_direct = FALSE
+					break
+		else if (isnull(blockers) && active_clients.len > 1)
+			for (var/client/C as anything in active_clients)
+				if (C == owner)
+					continue
+				if (C.free_view)
+					if (C.free_view.fades.len)
+						var/image/CI = C.free_view.creatures[L]
+						if (CI && C.free_view.fades[CI])
+							want_direct = FALSE
+							break
+				else if (C.creature_depth_shown && C.creature_depth_shown[L])
+					want_direct = FALSE
+					break
+	var/is_bed = reorient && owner.view_squash != 1 && fv_bed_lying(L)
 	var/was_bed_between = is_bed && creature_is_between_limb(L)
 	var/atom/movable/view = null
 	if (bearing %% 90)
@@ -205,9 +248,10 @@
 			for (var/client/C as anything in active_clients)
 				if (C != owner && C.free_view)
 					var/image/CI = C.free_view.creatures[L]
-					if (CI && istext(C.free_view.person_sources[L]))
+					var/cps = CI ? C.free_view.person_sources[L] : null
+					if (CI && istext(cps) && cps != PERSON_OUT)
 						C.free_view.aim_person(L, CI)
-		if ((is_bed && creature_is_between_limb(L)) != was_bed_between)
+		if (reorient && (is_bed && creature_is_between_limb(L)) != was_bed_between)
 			var/list/angles = leg_angles()
 			run_creature(L, I, angles, leg_each(angles), list())
 		return
@@ -229,7 +273,7 @@
 		I.overlays = list(seen, after)
 	else
 		I.overlays = list(seen)
-	if ((is_bed && creature_is_between_limb(L)) != was_bed_between)
+	if (reorient && (is_bed && creature_is_between_limb(L)) != was_bed_between)
 		var/list/angles = leg_angles()
 		run_creature(L, I, angles, leg_each(angles), list())
 

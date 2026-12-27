@@ -171,11 +171,12 @@ var/global/list/turn_swing_starts = null
 // TRUE when M stood on from before a turn of angle about (px, py) and now
 // stands where that turn takes it.
 /// Returns TRUE when M, turning around px, py by angle from turf from, is carried along.
-/proc/turn_swing_carried(atom/movable/M, turf/from, px, py, angle)
-	if (!M || !istype(from) || !isturf(M.loc) || M.z != from.z)
+/proc/turn_swing_carried(atom/movable/M, turf/from, px, py, angle, c = null, s = null)
+	if (QDELETED(M) || !istype(from) || !isturf(M.loc) || M.z != from.z)
 		return FALSE
-	var/c = cos(angle)
-	var/s = sin(angle)
+	if (isnull(c))
+		c = cos(angle)
+		s = sin(angle)
 	var/nx = px + c * (from.x - px) - s * (from.y - py)
 	var/ny = py + s * (from.x - px) + c * (from.y - py)
 	return abs(nx - M.x) < 0.1 && abs(ny - M.y) < 0.1
@@ -188,10 +189,12 @@ var/global/list/turn_swing_starts = null
 // body's size in tiles: a big body's arc is cut finer, so its far corners
 // keep to the circle.
 /// Animates M swinging around px, py by angle over time.
-/proc/turn_swing(atom/movable/M, px, py, angle, time, turned = FALSE, span = 0, drawn = FALSE, spin = null, cover = FALSE)
+/proc/turn_swing(atom/movable/M, px, py, angle, time, turned = FALSE, span = 0, drawn = FALSE, spin = null, cover = FALSE, list/arc_trig = null)
 	if (!M || !angle || time <= 0)
 		return
-	var/steps = turn_swing_steps(angle, span)
+	var/steps = arc_trig ? arc_trig[1] : turn_swing_steps(angle, span)
+	var/list/cos_tab = arc_trig ? arc_trig[2] : null
+	var/list/sin_tab = arc_trig ? arc_trig[3] : null
 	var/rx = M.x - px
 	var/ry = M.y - py
 	// From where it is drawn (its offset and the lean it is drawn with), the pivot given the same way.
@@ -203,9 +206,19 @@ var/global/list/turn_swing_starts = null
 	var/matrix/rest_t = turned ? matrix(M.transform) : null
 	craft_drawing_mob(M, time)
 	for (var/k = 0, k <= steps, k++)
-		var/list/at = turn_swing_offset(rx, ry, -angle * (steps - k) / steps)
-		var/to_x = rest_x + round(at[1] * world.icon_size, 1)
-		var/to_y = rest_y + round(at[2] * world.icon_size, 1)
+		var/at_x
+		var/at_y
+		if (cos_tab)
+			var/ck = cos_tab[k + 1]
+			var/sk = sin_tab[k + 1]
+			at_x = ck * rx - sk * ry - rx
+			at_y = sk * rx + ck * ry - ry
+		else
+			var/list/at = turn_swing_offset(rx, ry, -angle * (steps - k) / steps)
+			at_x = at[1]
+			at_y = at[2]
+		var/to_x = rest_x + round(at_x * world.icon_size, 1)
+		var/to_y = rest_y + round(at_y * world.icon_size, 1)
 		var/matrix/T = null
 		if (turned)
 			T = matrix(rest_t)
@@ -313,7 +326,8 @@ var/global/list/turn_swing_starts = null
 		if (elapsed < t + piece[1] || k == steps)
 			break
 		t += piece[1]
-	var/g = turn_swing_eased(clamp((elapsed - t) / max(piece[1], world.tick_lag), 0, 1), piece[2])
+	var/f = clamp((elapsed - t) / max(piece[1], world.tick_lag), 0, 1)
+	var/g = turn_swing_eased(f, piece[2])
 	var/list/a0 = turn_swing_offset(S[6], S[7], -S[8] * (steps - k + 1) / steps)
 	var/list/a1 = turn_swing_offset(S[6], S[7], -S[8] * (steps - k) / steps)
 	var/x0 = S[4] + round(a0[1] * world.icon_size, 1)
@@ -323,7 +337,6 @@ var/global/list/turn_swing_starts = null
 	pixel_x = round(x0 + (x1 - x0) * g, 1)
 	pixel_y = round(y0 + (y1 - y0) * g, 1)
 	// The rest of this piece, along its own easing in a few straight parts, ending when the rider's and the map's do.
-	var/f = clamp((elapsed - t) / max(piece[1], world.tick_lag), 0, 1)
 	var/left = t + piece[1] - elapsed
 	var/parts = piece[2] == LINEAR_EASING ? 1 : 3
 	var/first = TRUE
@@ -382,13 +395,15 @@ var/global/list/turn_swing_starts = null
 
 /// Returns how many of its pieces a swing drawn over time in steps pieces has done elapsed deciseconds in, a fraction part-way through one.
 /proc/turn_swing_done(elapsed, time, steps)
-	if (elapsed >= time)
+	if (steps < 1 || elapsed >= time)
 		return steps
+	if (elapsed <= 0)
+		return 0
 	var/t = 0
 	for (var/k = 1, k <= steps, k++)
 		var/list/piece = turn_swing_piece(k, steps, time)
 		if (elapsed < t + piece[1] || k == steps)
-			return k - 1 + turn_swing_eased(clamp((elapsed - t) / piece[1], 0, 1), piece[2])
+			return k - 1 + turn_swing_eased(clamp((elapsed - t) / max(piece[1], world.tick_lag), 0, 1), piece[2])
 		t += piece[1]
 
 /// Where the swing kept in arc (as turn_swing_arc) draws its body, in pixels, done pieces in: straight between the pieces' ends, as animate() draws it.
@@ -397,7 +412,7 @@ var/global/list/turn_swing_starts = null
 	var/steps = arc[3]
 	var/k0 = clamp(round(done), 0, steps)
 	var/k1 = min(k0 + 1, steps)
-	var/g = done - k0
+	var/g = clamp(done - k0, 0, 1)
 	var/rx = arc[6] + lag_x / world.icon_size
 	var/ry = arc[7] + lag_y / world.icon_size
 	var/list/a0 = turn_swing_offset(rx, ry, -arc[8] * (steps - k0) / steps)
@@ -462,6 +477,7 @@ var/global/list/turn_swing_starts = null
 	if (was)
 		var/list/place = core_hooks().swing_deck_place(src)
 		if (!place || place[1] != was[1])
+			turn_swing_arc = null
 			return
 		dx = place[2] - was[2]
 		dy = place[3] - was[3]
@@ -505,7 +521,7 @@ var/global/list/turn_swing_starts = null
 	if (!core_hooks().camera_shaken(src))
 		step_lag_camera_from(C, .) // before the camera's own swing starts, as above
 	var/list/CS = C.turn_swing_camera
-	if (CS && CS[1] == S[1])
+	if (CS && CS[1] == S[1] && !core_hooks().swing_carries_camera(C))
 		CS[6] = S[6]
 		CS[7] = S[7]
 		// On the swing's first tick there is nothing yet to resume: it is swung from the start along the new arc.
@@ -563,10 +579,23 @@ var/global/list/turn_swing_starts = null
 	var/px = fit[1]
 	var/py = fit[2]
 	var/a = fit[3]
+	var/fit_c = cos(a)
+	var/fit_s = sin(a)
 	if (time <= 0)
 		time = turn_swing_time(span)
 	// Drawn leaning before and after (list(degrees clockwise, middle x, middle y in tiles)): one rigid swing from the old lean to the new.
 	var/list/lean = (lean_from && lean_to) ? turn_swing_lean_pivot(px, py, a, lean_from, lean_to) : null
+	var/swing_px = lean ? lean[1] : px
+	var/swing_py = lean ? lean[2] : py
+	var/swing_angle = lean ? lean[3] : a
+	var/swing_steps = turn_swing_steps(swing_angle, span)
+	var/list/cos_tab = list()
+	var/list/sin_tab = list()
+	for (var/k = 0, k <= swing_steps, k++)
+		var/phi = -swing_angle * (swing_steps - k) / swing_steps
+		cos_tab += cos(phi)
+		sin_tab += sin(phi)
+	var/list/arc_trig = list(swing_steps, cos_tab, sin_tab)
 	var/datum/core_hooks/hooks = core_hooks()
 	var/swung = 0
 	var/turned_count = 0
@@ -574,7 +603,7 @@ var/global/list/turn_swing_starts = null
 		var/turf/from = was_at[M]
 		if (QDELETED(M) || M.invisibility >= 101)
 			continue
-		if (!turn_swing_carried(M, from, px, py, a))
+		if (!turn_swing_carried(M, from, px, py, a, fit_c, fit_s))
 			. += M
 			continue
 		var/was_dir = dirs ? dirs[M] : null
@@ -585,25 +614,22 @@ var/global/list/turn_swing_starts = null
 			if (!turned && (M.turn_swing_turns() || hooks.swing_lies_with_floor(M)))
 				turned = TRUE
 				spin = turn_swing_lean_spin(M, was_dir, lean_from, lean_to)
-			turn_swing(M, lean[1], lean[2], lean[3], time, turned, span, TRUE, spin, M.turn_swing_turns())
+			turn_swing(M, swing_px, swing_py, swing_angle, time, turned, span, TRUE, spin, M.turn_swing_turns(), arc_trig)
 			if (turned)
-				own_spin = isnull(spin) ? lean[3] : spin
+				own_spin = isnull(spin) ? swing_angle : spin
 		else if (!turned && M.turn_swing_turns())
 			// A floor that kept its facing: its picture stays put while the arc carries it round.
-			turn_swing(M, px, py, a, time, TRUE, span, FALSE, 0, TRUE)
+			turn_swing(M, px, py, a, time, TRUE, span, FALSE, 0, TRUE, arc_trig)
 		else
-			turn_swing(M, px, py, a, time, turned, span)
+			turn_swing(M, px, py, a, time, turned, span, FALSE, null, FALSE, arc_trig)
 			if (turned)
 				own_spin = a
 		swung++
 		if (turned)
 			turned_count++
-		hooks.swing_drawn(M, lean ? lean[3] : a, time, span, own_spin)
-	hooks.swing_shown(was_at, dirs, lean ? lean[3] : a, time, turn_swing_steps(lean ? lean[3] : a, span), lean ? lean[1] : px, lean ? lean[2] : py)
-	if (lean)
-		turn_swing_last = list(lean[1], lean[2], lean[3], swung, turned_count, time)
-	else
-		turn_swing_last = list(px, py, a, swung, turned_count, time)
+		hooks.swing_drawn(M, swing_angle, time, span, own_spin)
+	hooks.swing_shown(was_at, dirs, swing_angle, time, swing_steps, swing_px, swing_py)
+	turn_swing_last = list(swing_px, swing_py, swing_angle, swung, turned_count, time)
 
 // How far the picture of M, drawn turned with the floor, turns of its own in a
 // lean swing (degrees clockwise), or null for the whole swing. A thing that
@@ -620,17 +646,19 @@ var/global/list/turn_swing_faced_pictures = null // lazy: "icon|state|dir|dir" =
 
 /// TRUE when M's sprite for its facing now differs from the one for was_dir (a crate drawn the same every way does not).
 /proc/turn_swing_faces(atom/movable/M, was_dir)
-	if (!M.icon)
+	if (!M.icon || was_dir == M.dir)
 		return FALSE
-	var/key = "[M.icon]|[M.icon_state]|[was_dir]|[M.dir]"
+	var/d0 = min(was_dir, M.dir)
+	var/d1 = max(was_dir, M.dir)
+	var/key = "[M.icon]|[M.icon_state]|[d0]|[d1]"
 	LAZYINITLIST(turn_swing_faced_pictures)
 	if (!isnull(turn_swing_faced_pictures[key]))
 		return turn_swing_faced_pictures[key]
 	var/icon/A = icon(M.icon, M.icon_state, was_dir, 1)
 	var/icon/B = icon(M.icon, M.icon_state, M.dir, 1)
-	var/faces = FALSE
 	var/w = A.Width()
 	var/h = A.Height()
+	var/faces = (w != B.Width() || h != B.Height())
 	for (var/x = 1, x <= w && !faces, x += 2)
 		for (var/y = 1, y <= h, y += 2)
 			if (A.GetPixel(x, y) != B.GetPixel(x, y))

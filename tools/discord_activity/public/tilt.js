@@ -10,9 +10,21 @@ const TILE = 32, TABLE = 1, STANDS = new Set([2, 3, 5, 7, 8, 11, 100]);
 /** How a thing of a kind is drawn: 'up' on its feet, 'top' raised like a table, or null flat on the ground. */
 export const way = kind => STANDS.has(kind) ? 'up' : kind === TABLE ? 'top' : null;
 
+const tintCache = new Map();
 const tint = (hex, dark) => {
-  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255 * (1 - dark));
-  return [r, 0, 0, 0, 0, g, 0, 0, 0, 0, b, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+  const raw = typeof hex === 'string' && hex.length >= 4 ? hex : '#808080';
+  const key = `${raw}|${dark}`;
+  let cached = tintCache.get(key);
+  if (cached) return cached;
+  const full = raw.length === 4 ? `#${raw[1]}${raw[1]}${raw[2]}${raw[2]}${raw[3]}${raw[3]}` : raw;
+  const scale = (1 - dark) / 255;
+  const ch = i => {
+    const v = parseInt(full.slice(i, i + 2), 16);
+    return (Number.isNaN(v) ? 0x80 : v) * scale;
+  };
+  cached = [ch(1), 0, 0, 0, 0, ch(3), 0, 0, 0, 0, ch(5), 0, 0, 0, 0, 1, 0, 0, 0, 0];
+  tintCache.set(key, cached);
+  return cached;
 };
 
 /** Whether the wall on a tile is cut away: it is nearer than the character in row `mine`, and would hide ground they see. */
@@ -26,7 +38,7 @@ export function faces(walls, floor, mine, bricks, blank, [x, y, material, colour
   const cut = cutAway(walls, floor, mine, x, y), tall = cut ? STUB : WALL, sprite = bricks[material] ?? blank, out = [];
   const front = walls.get(`${x},${y - 1}`), hidden = front && !(cutAway(walls, floor, mine, x, y - 1) && !cut);
   const from = opening && door && !cut ? DOOR : 0; // over a door the wall goes on
-  if (!hidden) for (let up = from; up < tall; up += sprite.height) {
+  if (!hidden && sprite.height > 0) for (let up = from; up < tall; up += sprite.height) {
     const height = Math.min(sprite.height, tall - up);
     out.push({ sprite, x: 0, y: up, width: TILE, height, matrix: tint(colour, 0.1), lit: 10 });
   }
