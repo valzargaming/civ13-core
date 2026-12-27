@@ -41,13 +41,17 @@ var/global/list/limb_gait_tracks = null
 /mob/proc/limbs_moved(gait, dx, dy, time)
 	if ((!dx && !dy) || time <= 0 || !limb_gait_size(gait))
 		return FALSE
-	if (limb_rig && limb_rig.mode != LIMBS_IDLE && limb_rig.mode != LIMBS_GAIT)
+	if (limb_rig && !limb_rig.can_step())
 		return FALSE
 	var/obj/effect/limb_rig/R = limbs()
 	if (!R)
 		return FALSE
 	R.stepped(gait, sqrt(dx * dx + dy * dy) / time, time)
 	return TRUE
+
+/// TRUE when the legs may walk now, whatever else goes on.
+/obj/effect/limb_rig/proc/can_step()
+	return mode == LIMBS_IDLE || mode == LIMBS_GAIT
 
 /// Goes on with a gait at a speed in pixels per tenth of a second, or starts it.
 /obj/effect/limb_rig/proc/stepped(new_gait, speed, time)

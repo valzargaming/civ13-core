@@ -1966,10 +1966,20 @@ var/global/smoke_failed = FALSE
 			smoke_check(islist(move[4]), "every step of [dance] has a pose")
 		smoke_check(beats > 0 && round(beats) == beats, "a round of [dance] is whole beats")
 	smoke_check(limb_sit_pose(EAST) && limb_sit_pose(SOUTH), "sitting has a pose from the side and the front")
-	smoke_check(hands.take_stance("level", FALSE, 0) && hands.stance == "level" && worker.limbs_moved("walk", 32, 0, 5) == FALSE, "a stance is taken up")
+	smoke_check(hands.take_stance("level", FALSE, 0) && hands.stance == "level" && hands.mode == LIMBS_ONCE, "a stance is taken up")
+	worker.dir = EAST
+	smoke_check(worker.limbs_moved("walk", 32, 0, 5) && hands.mode == LIMBS_GAIT && hands.facing == EAST && !hands.acting && hands.stance == "level", "whoever sets off in the middle of a blow or a stance turns and walks at once")
 	hands.drop_stance("grip")
 	smoke_check(hands.stance == "level", "only the stance named is let go")
 	hands.drop_stance()
+	hands.rest(0)
+	smoke_check(hands.act("wave") && worker.limbs_moved("walk", 32, 0, 5) && hands.mode == LIMBS_GAIT && hands.acting, "a wave goes on over the first steps")
+	hands.rest(0)
+	hands.act("breathe")
+	hands.act_idle = TRUE
+	smoke_check(worker.limbs_moved("walk", 32, 0, 5) && hands.mode == LIMBS_GAIT && !hands.acting, "a deep breath ends with them")
+	hands.rest(0)
+	smoke_check(hands.work("mine", locate(3, 2, 1)) && worker.limbs_moved("walk", 32, 0, 5) && hands.mode == LIMBS_GAIT, "work ends with them")
 	// An instrument is drawn at the body instead of in the hand, and only while it is played.
 	var/obj/smoke_item/lute = new(worker)
 	lute.icon = 'smoke_tile.dmi'
