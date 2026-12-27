@@ -657,6 +657,8 @@
 		if (R.direct_vis && length(R.filters))
 			R.to_direct(FALSE)
 		R.put_on(state, over_hands, new_hem)
+	if (!one && low)
+		hands_changed()
 	if (!one && betweens)
 		for (var/obj/effect/limb_between/B in betweens.Copy())
 			if (B.paused && B.outfit != outfit)

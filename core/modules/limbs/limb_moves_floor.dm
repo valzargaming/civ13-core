@@ -20,9 +20,11 @@
 /proc/limb_floor_lies(name)
 	return name == "lounging" || name == "on the back"
 
-/// Returns the pose of a way to rest, or of a stage on the way there, for the way a body faces. J is the body's joints: short legs fold up less far. The list is shared: nobody may change it.
-/proc/limb_floor_pose(name, facing, datum/limb_joints/J)
+/// Returns the pose of a way to rest, or of a stage on the way there, for the way a body faces. J is the body's joints: short legs fold up less far. full is for hands that hold something, which are then not behind the back or the head. The list is shared: nobody may change it.
+/proc/limb_floor_pose(name, facing, datum/limb_joints/J, full = FALSE)
 	var/static/list/kept = list()
+	if (full && (name == "legs out" || name == "on the back"))
+		name += " full"
 	var/key = "[name] [facing] [J?.type]"
 	if (kept[key])
 		return kept[key]
@@ -55,6 +57,11 @@
 			return list(
 				limb_pose(ra = -34, re = -6, la = -42, le = -4, rl = 80, rk = 6, ll = 86, lk = 2, lean = -16, head = 8, hop = 2.5) + list("gather" = 0.55),
 				limb_pose(ra = 28, re = 6, la = 28, le = 6, rl = 12, ll = 12, hop = 1.5, flare = 0.2) + list("r_short" = 4, "l_short" = 4, "r_lift" = 4, "l_lift" = 4, "gather" = 0.55))
+		if ("legs out full")
+			// Sitting up, the hands in the lap.
+			return list(
+				limb_pose(ra = 40, re = 34, la = 34, le = 40, rl = 80, rk = 6, ll = 86, lk = 2, lean = -4, head = 2, hop = 2.5) + list("gather" = 0.55),
+				limb_pose(ra = 20, re = -58, la = 20, le = -58, rl = 12, ll = 12, hop = 1.5, flare = 0.2) + list("r_short" = 4, "l_short" = 4, "r_lift" = 4, "l_lift" = 4, "gather" = 0.55))
 		if ("knees up")
 			return list(
 				limb_pose(ra = 62, re = 14, la = 54, le = 20, rl = 126, rk = -140, ll = 116, lk = -128, lean = 10, hop = 1) + list("gather" = 0.5),
@@ -74,6 +81,11 @@
 			return list(
 				limb_pose(ra = 180, re = -60, la = 180, le = -60, rl = 2, ll = 44, lk = -84, head = 6, hop = 1, flare = -1, spin = -90),
 				limb_pose(ra = 140, re = 100, la = 140, le = 100, rl = -3, ll = 6, lk = -14, hop = 2, spin = 90))
+		if ("on the back full")
+			// The hands on the belly.
+			return list(
+				limb_pose(ra = 16, re = 40, la = 12, le = 44, rl = 2, ll = 44, lk = -84, head = 6, hop = 1, flare = -1, spin = -90),
+				limb_pose(ra = 16, re = -62, la = 16, le = -62, rl = -3, ll = 6, lk = -14, hop = 2, spin = 90))
 		// On the way down and up.
 		if ("squat")
 			return list(
@@ -141,8 +153,9 @@
 			time = 0 // somebody who turns shows from the other side, and does not get up for it
 		else
 			face_all(way)
+	var/full = hands_full()
 	for (var/obj/effect/limb_rig/R in rigs())
-		R.seat_pose = limb_floor_pose(name, turn(way, R.by), R.joints)
+		R.seat_pose = limb_floor_pose(name, turn(way, R.by), R.joints, full)
 	ground_line(TRUE)
 	if (isnull(time))
 		floor_walk(limb_floor_route(from, name))
@@ -182,13 +195,29 @@
 /// Goes through the stages of a route. Returns FALSE when something else moves the limbs before the end.
 /obj/effect/limb_rig/proc/floor_walk(list/route)
 	var/me = ++floor_run
+	var/full = hands_full()
 	for (var/list/stage in route)
 		for (var/obj/effect/limb_rig/R in rigs())
-			R.strike(limb_floor_pose(stage[3], R.facing, R.joints), stage[1], stage[2], arms_busy() ? "lower" : null)
+			R.strike(limb_floor_pose(stage[3], R.facing, R.joints, full), stage[1], stage[2], arms_busy() ? "lower" : null)
 		sleep(stage[1])
 		if (!owner || floor_run != me || mode != floor_mode())
 			return FALSE
 	return TRUE
+
+/// TRUE when either hand holds something.
+/obj/effect/limb_rig/proc/hands_full()
+	return held_images ? TRUE : FALSE
+
+/// Puts the hands of somebody on the ground where they belong when something was taken up or put away.
+/obj/effect/limb_rig/proc/hands_changed()
+	var/full = hands_full()
+	if (seat_pose == limb_floor_pose(low, facing, joints, full))
+		return
+	if (mode == floor_mode())
+		settle_down(low, 3)
+		return
+	for (var/obj/effect/limb_rig/R in rigs())
+		R.seat_pose = limb_floor_pose(low, R.facing, R.joints, full)
 
 /// The mode of a rig that rests on the ground.
 /obj/effect/limb_rig/proc/floor_mode()

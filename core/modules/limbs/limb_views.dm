@@ -382,7 +382,7 @@
 	low = main.low
 	on_ground = main.on_ground
 	if (low)
-		seat_pose = limb_floor_pose(low, turn(main.facing, by), joints)
+		seat_pose = limb_floor_pose(low, turn(main.facing, by), joints, main.hands_full())
 
 /// Puts the limbs where they are in what the first rig is in the middle of.
 /obj/effect/limb_rig/proc/join_in(obj/effect/limb_rig/main)
