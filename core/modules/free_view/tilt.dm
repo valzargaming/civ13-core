@@ -1673,6 +1673,25 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			scanned[N] = 1
 	raised_from = null
 
+/// Draws T afresh at the next look when a wall, window or the like was set up or taken away there, not when its scan runs out seconds later.
+/datum/free_view/proc/tile_changed(turf/T)
+	if (!T || !scanned[T])
+		return
+	var/stood = sites[T]
+	read_site(T)
+	if (stood || sites[T])
+		door_moved(T)
+	else
+		scanned[T] = 1
+
+/// Notifies every tilted viewer that something was built or taken down on T. Games call it wherever a wall, window or floor changes.
+/proc/free_views_tile_changed(turf/T)
+	if (!T)
+		return
+	for (var/client/C in core_hooks().free_view_clients())
+		if (C.view_squash != 1 && C.free_view)
+			C.free_view.tile_changed(T)
+
 /// Notifies every tilted viewer that door A opened or shut so it and its wall redraw immediately.
 /proc/free_views_door_moved(atom/A)
 	for (var/client/C in core_hooks().free_view_clients())
@@ -2264,9 +2283,10 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	I.icon_dx = 0
 	I.icon_dy = 0
 	I.plain_pos = TRUE
+	var/high = 0
 	if (!isnull(ground_base))
 		var/turf/ht = isturf(hung) ? hung : map_turn_atom_turf(hung)
-		var/high = fv_ground_of(ht)
+		high = fv_ground_of(ht)
 		if (side != "top" && !storey && ground_corners && ground_corners[ht])
 			var/list/C = ground_corners[ht]
 			var/low = min(C[1], C[2], C[3], C[4])
@@ -2284,7 +2304,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	I.layer = tilt_layer(hung, storey, part)
 	I.override = over
 	if (texture)
-		var/w_up = storey ? up - storey * TILT_STOREY : (side == "top" ? 0 : max(0, up))
+		var/w_up = side == "top" ? 0 : max(0, up - high - storey * TILT_STOREY) // from the foot of its storey, however high the ground is
 		var/w_tall = side == "top" ? 0 : tall
 		I.tex_info = list(texture, w_up, w_tall)
 		var/flat_t = tilt_uniform_rgb(shade)

@@ -27,6 +27,10 @@
 #define FREE_VIEW_STRAIGHT_PIECE 22.5 // the same while standing pictures draw straight on the screen (straight.dm)
 #define FREE_VIEW_FILM_PIECE 5 // the same for a film camera, whose server may take its time
 #define FREE_VIEW_LOOK 3 // deciseconds between looks over the things around a turned view
+#define FREE_VIEW_JUMP 3 // tiles a player moves between two looks that bring things into sight the client has not been sent
+#define FREE_VIEW_LATE 2 // deciseconds after a jump until pictures are sent once more
+#define FREE_VIEW_LATE_BUSY 20 // the same for a busy server, which sends a new place in pieces
+#define FREE_VIEW_LATE_WAIT 10 // deciseconds left of a turn that sending them once more waits for
 #define FREE_VIEW_COAST 4 // degrees a turn runs on once its key is let go
 #define FREE_VIEW_HOLD_MAX 300 // deciseconds a turn key can be held for, should its release never arrive
 #define FREE_VIEW_LYING_MAX 4000 // finished looks of lying pictures kept before starting afresh
@@ -530,6 +534,8 @@ var/global/list/free_view_avg_colours = null
 	var/list/lifts = null // mob = how far up the screen its image was put
 	var/list/planes = null // the plane masters turned
 	var/turf/centre = null
+	var/turf/looked_from = null // where the player was at the last look
+	var/list/late = null // moments to send the pictures once more after a jump, soonest first
 	var/list/others = null // atom = TRUE where another system draws an override image for this player
 	var/list/roofs = null // roof image = list(copy_image, appearance)
 	var/list/texts = null // overhead chat/alert image = TRUE, kept upright
@@ -1428,6 +1434,26 @@ var/global/list/free_view_avg_colours = null
 	owner.images += fresh + back
 	roofs = own
 
+/// Sends the pictures of things once more, a moment after a jump. A client that is told of a picture in the tick a far place comes into sight has not been sent the things there yet, and forgets it: they would lie flat for good.
+/// Returns TRUE when they must be made afresh instead, in the middle of a long turn: sent again they would jump to its end.
+/datum/free_view/proc/send_late()
+	if (!length(late) || world.time < late[1])
+		return FALSE
+	var/left = max(turn_time > 0 ? turn_start + turn_time - world.time : 0, tip_left())
+	if (left > 0 && left <= FREE_VIEW_LATE_WAIT)
+		return FALSE
+	late.Cut(1, 2)
+	if (left > 0)
+		return TRUE
+	var/list/pictures = list()
+	for (var/image/free_view_picture/I in owner.images)
+		if (istype(I.loc, /atom/movable) && !fades[I])
+			pictures += I
+	if (pictures.len)
+		owner.images -= pictures
+		owner.images += pictures
+	return FALSE
+
 /// Reconciles pictures around the player: new things, changed ones, and those left behind.
 /datum/free_view/proc/look_over(crossing = FALSE)
 	if (!owner || !owner.mob)
@@ -1440,6 +1466,9 @@ var/global/list/free_view_avg_colours = null
 	centre = map_turn_atom_turf(owner.eye)
 	if (!centre)
 		return
+	if (!looked_from || looked_from.z != centre.z || get_dist(looked_from, centre) >= FREE_VIEW_JUMP)
+		late = list(world.time + FREE_VIEW_LATE, world.time + FREE_VIEW_LATE_BUSY)
+	looked_from = centre
 	fades_sweep()
 	fv_climb_ends_sweep()
 	if (!straight && planes.len && straight_fits())
@@ -1448,7 +1477,7 @@ var/global/list/free_view_avg_colours = null
 		stop()
 	if (!crossing)
 		fv_follow_update()
-	if (fv_hill_rebase())
+	if (fv_hill_rebase() || send_late())
 		clear_pictures()
 		crossing = TRUE
 		draw()
@@ -2419,6 +2448,10 @@ var/global/free_view_lying_count = 0
 #undef FREE_VIEW_STRAIGHT_PIECE
 #undef FREE_VIEW_FILM_PIECE
 #undef FREE_VIEW_LOOK
+#undef FREE_VIEW_JUMP
+#undef FREE_VIEW_LATE
+#undef FREE_VIEW_LATE_BUSY
+#undef FREE_VIEW_LATE_WAIT
 #undef FREE_VIEW_COAST
 #undef FREE_VIEW_HOLD_MAX
 #undef FREE_VIEW_DEPTH

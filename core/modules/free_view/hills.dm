@@ -406,7 +406,8 @@
 	var/image/free_view_picture/I = new(fv_tiles_ic, T, "ramp")
 	I.plane = isnull(hill_plane_num) ? core_hooks().free_view_hill_plane() : hill_plane_num
 	I.layer = tilt_layer(T, 0, 0)
-	I.appearance_flags = RESET_TRANSFORM | RESET_COLOR | RESET_ALPHA
+	// Its colour is a height. The hill plane's own NO_CLIENT_COLOR does not reach what is on it: tinted, the ground would sink away from what stands on it.
+	I.appearance_flags = RESET_TRANSFORM | RESET_COLOR | RESET_ALPHA | NO_CLIENT_COLOR
 	I.mouse_opacity = 0
 	var/size = share + HILL_OVERLAP / 32
 	var/low = high - (east + north) * size / 2 + TILT_HILL_MOST + 1
