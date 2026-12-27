@@ -613,7 +613,12 @@ var/global/datum/region_directory/region_directory_instance = null
 		var/list/peer = peers[id]
 		if (!peer)
 			continue
-		var/list/entry = (hosted && peer_is_local(id)) ? hosted["[region_address_port(peer["address"])]"] : null
+		var/local = peer_is_local(id)
+		// Never direct-poll local peers when the configured doorman did not answer:
+		// frozen worlds hold their ports open, stalling sequential polls and risking wakes.
+		if (!hosted && doorman && local)
+			continue
+		var/list/entry = (hosted && local) ? hosted["[region_address_port(peer["address"])]"] : null
 		if (islist(entry) && entry["state"] != "awake" && (entry["state"] != "waking" || !poll_peer(id)))
 			record_sleeping(id, entry, world.time)
 			continue
@@ -630,10 +635,14 @@ var/global/datum/region_directory/region_directory_instance = null
 	var/list/peer = peers[id]
 	if (!peer)
 		return FALSE
-	var/list/entry = doorman_entry(peer, id)
-	if (entry && entry["state"] != "awake")
-		record_sleeping(id, entry, world.time)
-		return FALSE
+	if (doorman && peer_is_local(id))
+		var/list/hosted = doorman_states()
+		if (!hosted)
+			return FALSE
+		var/list/entry = hosted["[region_address_port(peer["address"])]"]
+		if (islist(entry) && entry["state"] != "awake")
+			record_sleeping(id, entry, world.time)
+			return FALSE
 	return poll_peer(id)
 
 /// The doorman's entry for a local peer it hosts, or null. Sleeps.
