@@ -27,7 +27,7 @@
 #define TILT_CUT_MORE 3 // extra rows per extra storey
 #define TILT_PANE 38 // window pane pixel height in a wall
 #define TILT_SILL 11 // window sill elevation in pixels
-#define TILT_RUN 40 // max tiles a standalone wall cuts down along its length
+#define TILT_RUN 40 // max tiles followed along a wall: one that is cut down, or a row of openings in one
 #define TILT_SIDE 0.25 // sine threshold for near_sides()
 #define TILT_AJAR 7 // index of open doors map in tilt_site() record
 #define TILT_UNSEEN -1
@@ -2061,21 +2061,29 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	raised_blanks_inv[T] = see_inv
 	raised_blanks_los[T] = blanks_sig
 
-/// Returns the wall flanking a row of openings on storey s of T.
+/// Returns the wall nearest to T along its row of openings on storey s, or null.
 /datum/free_view/proc/wall_along(turf/T, s)
 	. = fv_wall_beside(T, s)
 	if (.)
 		return
-	for (var/way in free_view_cardinals())
-		var/turf/N = T
-		for (var/n = 1 to 5)
-			N = get_step(N, way)
+	var/list/dirs = free_view_cardinals()
+	var/list/ways = list(T, T, T, T)
+	for (var/n = 1 to TILT_RUN)
+		var/going = FALSE
+		for (var/k = 1 to 4)
+			var/turf/N = ways[k]
+			N = N ? get_step(N, dirs[k]) : null
 			var/list/parts = N && site_parts(N)
 			if (!parts || !parts[2]["[s]"])
-				break
+				ways[k] = null
+				continue
 			. = fv_wall_beside(N, s)
 			if (.)
 				return
+			ways[k] = N
+			going = TRUE
+		if (!going)
+			return
 
 /// Builds all raised wall, floor, and roof pieces for tile T up to cutaway storey cut.
 /datum/free_view/proc/raised_pieces(turf/T, cut, skip_blanks = FALSE, seen_sides = 0)
