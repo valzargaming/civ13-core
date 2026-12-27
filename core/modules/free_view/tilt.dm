@@ -1266,7 +1266,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		var/list/over_floors = over[3]
 		while (view_ceiling < over[4] && !over_floors["[view_ceiling]"])
 			view_ceiling++
-	cuts_were = cuts
+	cuts_were = cuts_kept(tiles)
 	cut_update(bearing, own)
 	var/cut_by = "[jointext(near_ways, " ")],[view_ceiling],[in_hall],[cut_whole.len],[own.len]"
 	if (cut_by != cuts_by)
@@ -1289,6 +1289,18 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		fv_hall_hide(tiles, cuts_moved || hall_top != was_hall_top)
 	if (. && owner && owner.mob && fv_atom_climbing(owner.mob))
 		fv_ride_passes()
+
+/// Returns where every tile was cut when it was last looked at, or null before the first look.
+/// A short look, as in a running turn, asks about a few tiles only: what fades is told from what was cut before it.
+/datum/free_view/proc/cuts_kept(list/tiles)
+	if (!cuts)
+		return null
+	if (!cuts_known || cuts_known.len > tiles.len * 2)
+		cuts_known = cuts.Copy()
+	else
+		for (var/turf/T as anything in cuts)
+			cuts_known[T] = cuts[T]
+	return cuts_known
 
 /// Reconciles raised walls, upper floors, roofs, and unseen blocks for tiles.
 /datum/free_view/proc/look_raised(list/tiles, reach, list/angles, each)
@@ -1461,7 +1473,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		else
 			leaning_tiles[T] = lean
 		var/list/pieces = raised_pieces(T, cut, TRUE, seen_sides)
-		var/same_quarter = !had || had.len < 7 || had[7] == quarter
+		var/same_quarter = !had || drawn_for_quarter(had, floor_only)
 		var/list/same_ones = had && carrier == T && !turned ? raised_keep(had[TILT_REC_PIECES], pieces, !same_quarter) : null
 		if (had && same_quarter && carrier == T && !turned && had[TILT_REC_KEY] != key && had[TILT_REC_KEY] != TILT_UNSEEN)
 			swap_pieces(had[TILT_REC_PIECES], pieces, same_ones, had.len < TILT_REC_CUT ? null : had[TILT_REC_CUT], cut, gone)
@@ -1524,6 +1536,11 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		owner.images -= gone
 	if (fresh.len)
 		owner.images += fresh
+
+/// Returns TRUE when the pictures in raised record had are those of the quarter in hand.
+/// A tile with floors only looks the same in every quarter, so its record may still name the one it was made in.
+/datum/free_view/proc/drawn_for_quarter(list/had, floor_only)
+	return had.len < 7 || had[7] == quarter || (floor_only && findtextEx(had[TILT_REC_KEY], "F,") == 1)
 
 /// Reuses matching raised piece images across redraws and quarter crossings.
 /datum/free_view/proc/raised_keep(list/had, list/pieces, crossed = FALSE)
