@@ -379,6 +379,10 @@
 	routine = main.routine
 	rounds = main.rounds
 	base_layer = main.base_layer
+	low = main.low
+	on_ground = main.on_ground
+	if (low)
+		seat_pose = limb_floor_pose(low, turn(main.facing, by), joints)
 
 /// Puts the limbs where they are in what the first rig is in the middle of.
 /obj/effect/limb_rig/proc/join_in(obj/effect/limb_rig/main)

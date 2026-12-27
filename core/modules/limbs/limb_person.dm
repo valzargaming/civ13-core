@@ -25,8 +25,6 @@
 	/// The kind of work going on, and whether the timed action it shows has ended.
 	var/tmp/work_kind = null
 	var/tmp/work_over = FALSE
-	/// How a sitter sits when the arms are doing nothing else.
-	var/tmp/list/seat_pose = null
 	/// When the arms are down again after an act or a stance.
 	var/tmp/lowered = 0
 
@@ -351,6 +349,7 @@
 		if (!ready())
 			return FALSE
 		start(LIMBS_SITTING)
+	leave_floor()
 	if (facing != limb_facing(owner.dir))
 		face_all(limb_facing(owner.dir))
 	for (var/obj/effect/limb_rig/person/R in rigs())
@@ -360,6 +359,8 @@
 
 /// Remembers how the sitter sits, for when the arms are done with something else.
 /obj/effect/limb_rig/person/proc/keep_seat()
+	if (low)
+		return // settle_down() says how they rest, also while they are still on the way there
 	for (var/obj/effect/limb_rig/person/R in rigs())
 		R.seat_pose = R.pose
 

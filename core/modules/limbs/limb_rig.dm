@@ -178,6 +178,15 @@
 	var/tmp/list/move_now = null
 	/// Tenths of a second the rig stays after the limbs come to rest, in case they move again.
 	var/tmp/linger = 6
+	/// The way the owner rests on the ground (limb_moves_floor.dm), or null, and a number raised by each change of it.
+	var/tmp/low = null
+	var/tmp/floor_run = 0
+	/// Set from the moment they go down until they stand again: what would hang below the ground is hidden.
+	var/tmp/on_ground = FALSE
+	/// How a sitter sits when the arms are doing nothing else.
+	var/tmp/list/seat_pose = null
+	/// The filters of what is worn, without the rig's own.
+	var/tmp/worn_filters = null
 
 /// Returns this mob's rig, made now if need be, or null when the game has no limbs for it.
 /mob/proc/limbs()
@@ -643,7 +652,8 @@
 	var/new_hem = joints.hem_of(state.skirts)
 	var/list/over_hands = joints.over_hands(state.skirts)
 	for (var/obj/effect/limb_rig/R in one ? list(one) : rigs())
-		R.filters = state.filters
+		R.worn_filters = state.filters
+		R.filters = R.all_filters()
 		if (R.direct_vis && length(R.filters))
 			R.to_direct(FALSE)
 		R.put_on(state, over_hands, new_hem)
@@ -1073,17 +1083,20 @@ var/global/list/limb_tracks_moving = null
 	if (hem)
 		var/base_hang = tan(lean * 0.3 + P["swish"])
 		var/flare_scale = 1 + P["flare"] * 0.35
-		var/skirt_mul = wide ? 0.3 : 0.9
+		// Folded down on the ground it is lower and spreads less far.
+		var/fold = 1 - P["gather"]
+		var/skirt_mul = (wide ? 0.3 : 0.9) * (0.6 + 0.4 * fold)
+		var/skirt_up = drop + (1 - fold) * J.waist_y
 		var/r_slope = (r_hip_x + sway - r_kx) / max(2, J.hip_y - r_ky)
 		if (hem > J.long_hem)
 			r_slope = (r_slope + (r_hip_x + sway - r_fx) / max(4, J.hip_y - r_fy)) / 2
 		var/r_sh = base_hang + max(-0.8, min(0.8, r_slope)) * skirt_mul
-		out["r_skirt"] = matrix(flare_scale, r_sh, waist_x - flare_scale * mid - r_sh * J.waist_y, 0, 1, drop)
+		out["r_skirt"] = matrix(flare_scale, r_sh, waist_x - flare_scale * mid - r_sh * J.waist_y, 0, fold, skirt_up)
 		var/l_slope = (l_hip_x + sway - l_kx) / max(2, J.hip_y - l_ky)
 		if (hem > J.long_hem)
 			l_slope = (l_slope + (l_hip_x + sway - l_fx) / max(4, J.hip_y - l_fy)) / 2
 		var/l_sh = base_hang + max(-0.8, min(0.8, l_slope)) * skirt_mul
-		out["l_skirt"] = matrix(flare_scale, l_sh, waist_x - flare_scale * mid - l_sh * J.waist_y, 0, 1, drop)
+		out["l_skirt"] = matrix(flare_scale, l_sh, waist_x - flare_scale * mid - l_sh * J.waist_y, 0, fold, skirt_up)
 
 	var/lean_sin = sin(lean)
 	var/lean_cos = cos(lean)
@@ -1189,14 +1202,28 @@ var/global/list/limb_tracks_moving = null
 
 /// Returns the pose now with one half of the body, "upper" or "lower", from another pose.
 /obj/effect/limb_rig/proc/half_pose(list/target, half)
-	var/static/list/upper = list("lean", "head", "nod", "tip", "r_arm", "r_elbow", "l_arm", "l_elbow", "r_ashort", "l_ashort", "r_aim", "l_aim", "r_angle", "l_angle")
+	var/static/list/upper = limb_upper_numbers()
 	var/list/P = half == "upper" ? pose.Copy() : target.Copy()
 	var/list/arms = half == "upper" ? target : pose
 	for (var/k in upper)
 		var/v = arms[k]
 		if (!isnull(v) || !isnull(P[k]))
 			P[k] = v
+	if (seat_pose && limb_floor_lies(low) && target != seat_pose)
+		// Whoever lies down does things lying, and one who lounges leans on an elbow unless both hands are wanted.
+		var/list/rest_on = half == "upper" ? seat_pose : target
+		P["lean"] = rest_on["lean"]
+		P["head"] = rest_on["head"]
+		if (half == "upper" && low == "lounging" && abs(target["l_arm"]) <= abs(target["r_arm"]))
+			P["l_arm"] = seat_pose["l_arm"]
+			P["l_elbow"] = seat_pose["l_elbow"]
+			P["l_ashort"] = seat_pose["l_ashort"]
 	return P
+
+/// The numbers of a pose that belong to the trunk, the head and the arms.
+/proc/limb_upper_numbers()
+	var/static/list/numbers = list("lean", "head", "nod", "tip", "r_arm", "r_elbow", "l_arm", "l_elbow", "r_ashort", "l_ashort", "r_aim", "l_aim", "r_angle", "l_angle")
+	return numbers
 
 /// Moves the pieces to one pose for every side the body is seen from.
 /obj/effect/limb_rig/proc/strike_all(list/target, time, kind, only = null)
@@ -1731,6 +1758,8 @@ var/global/list/limb_tracks_moving = null
 /obj/effect/limb_rig/proc/start(new_mode, hold = 1, new_wrist = null, datum/limb_routine/what = null)
 	. = ++run
 	end_routine()
+	if (on_ground && new_mode != floor_mode() && new_mode != LIMBS_WORKING)
+		leave_floor() // jumped up to do something else
 	routine = what
 	mode = new_mode
 	grip = hold

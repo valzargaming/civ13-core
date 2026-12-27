@@ -1299,10 +1299,26 @@ var/global/list/limb_between_poses_kept = null
 	var/f2 = second.facing
 	var/m1 = J.joint_x("middle", null, f1)
 	var/m2 = J.joint_x("middle", null, f2)
-	. = list()
 	var/static/list/sides = null
 	if (!sides)
 		sides = list("r", "l")
+	var/matrix/B1 = A["body"]
+	var/matrix/B2 = B["body"]
+	if (B1.a * B2.a + B1.b * B2.b + B1.d * B2.d + B1.e * B2.e < 1)
+		// Somebody lies, more than 60 degrees apart from the two sides. There is no way between them: they are seen as from the nearer.
+		var/static/list/hangs = list("thigh" = "hip", "shin" = "hip", "upper" = "shoulder", "fore" = "elbow")
+		var/near = w1 >= w2
+		var/list/N = near ? A : B
+		. = N.Copy()
+		for (var/s in sides)
+			for (var/joint in hangs)
+				var/x1 = J.joint_x(hangs[joint], s, f1) - m1
+				var/x2 = J.joint_x(hangs[joint], s, f2) - m2
+				var/over = (near ? x1 : x2) - (w1 * x1 + w2 * x2)
+				var/matrix/M = N["[s]_[joint]"]
+				.["[s]_[joint]"] = matrix(M.a, M.b, M.c + M.a * over, M.d, M.e, M.f + M.d * over)
+		return
+	. = list()
 	for (var/s in sides)
 		var/x1 = J.joint_x("hip", s, f1)
 		var/x2 = J.joint_x("hip", s, f2)
@@ -1325,7 +1341,8 @@ var/global/list/limb_between_poses_kept = null
 			var/matrix/S2 = B["[s]_skirt"]
 			if (S1 && S2)
 				var/hang = w1 * S1.b + w2 * S2.b
-				.["[s]_skirt"] = matrix(ww1 * S1.a + ww2 * S2.a, hang, waist_x - hang * wy, 0, 1, waist_y - wy)
+				var/fold = ww1 * S1.e + ww2 * S2.e
+				.["[s]_skirt"] = matrix(ww1 * S1.a + ww2 * S2.a, hang, waist_x - hang * wy, 0, fold, waist_y - fold * wy)
 	if (length(side.holds))
 		for (var/s in sides)
 			if (!side.holds[s] || !C["[s]_held"])
@@ -1360,8 +1377,6 @@ var/global/list/limb_between_poses_kept = null
 			var/matrix/own = matrix(C[joint])
 			own.Translate(waist_x - was_x, waist_y - was_y)
 			.[joint] = own
-	var/matrix/B1 = A["body"]
-	var/matrix/B2 = B["body"]
 	.["body"] = limb_same_matrix(B1, B2) ? B1 : (B1 * ww1 + B2 * ww2)
 
 /// Returns where the point of a piece at height y, at x1 in the one picture and x2 in the other, is from here.
