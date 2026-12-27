@@ -1005,6 +1005,7 @@ $('wake').onclick = () => send({ do: 'press', key: 'wake' });
 const KEPT = new Set('B I U EM STRONG SPAN FONT BR P DIV SMALL BIG H1 H2 H3 H4 HR UL OL LI TABLE TBODY THEAD TR TD TH CENTER SUB SUP A'.split(' '));
 const DROPPED = new Set('SCRIPT STYLE IFRAME OBJECT EMBED TITLE HEAD TEMPLATE SVG MATH'.split(' '));
 const COLOUR = /^(#[0-9a-f]{3,8}|[a-z]{3,20}|rgb\([\d ,.%]+\))$/i;
+let htmlParser = null;
 /** A line of the game's chat with only the marks of text left. */
 function clean(html) {
   const out = document.createDocumentFragment();
@@ -1027,7 +1028,8 @@ function clean(html) {
       to.append(e);
     }
   };
-  copy(new DOMParser().parseFromString(html, 'text/html').body, out);
+  htmlParser ??= new DOMParser();
+  copy(htmlParser.parseFromString(html, 'text/html').body, out);
   return out;
 }
 function chat(...lines) {

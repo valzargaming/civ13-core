@@ -113,13 +113,15 @@ var/global/datum/chat_translator/chat_translator_instance = null
 	return url ? TRUE : FALSE
 
 /datum/chat_translator/proc/clean_mode(mode)
-	return (mode in list("off", "demand", "auto")) ? mode : ""
+	var/static/list/modes = list("off", "demand", "auto")
+	return (mode in modes) ? mode : ""
 
 /datum/chat_translator/proc/clean_language_choice(lang)
 	return istext(lang) && (lang == "system" || languages[lang]) ? lang : ""
 
 /datum/chat_translator/proc/clean_scope(scope)
-	return (scope in list("all", "selected")) ? scope : ""
+	var/static/list/scopes = list("all", "selected")
+	return (scope in scopes) ? scope : ""
 
 /// Tells client C's chat window the reader's saved choice and whether this world translates.
 /datum/chat_translator/proc/announce(client/C)
@@ -127,7 +129,7 @@ var/global/datum/chat_translator/chat_translator_instance = null
 		return
 	var/list/choice = reader_choice(C)
 	C << output(list2params(list(clean_mode(choice[1]), clean_language_choice(choice[2]), clean_scope(choice[3]))), "browser_chat:setTranslatePrefs")
-	C << output(enabled() ? "1" : "0", "browser_chat:setTranslateServer")
+	C << output((enabled() && world.time >= paused_until) ? "1" : "0", "browser_chat:setTranslateServer")
 
 /// Saves the reader's choice from the chat window, when it is valid and changed.
 /datum/chat_translator/proc/save_reader_choice(client/C, mode, lang, scope)
@@ -171,15 +173,15 @@ var/global/datum/chat_translator/chat_translator_instance = null
 		cache.set_value(key, list("en", ""))
 		deliver(C, id, "en", "")
 		return
+	if (waiting && waiting[key])
+		var/list/W = waiting[key]
+		W += list(list(C, id))
+		return
 	if (!allow(C))
 		deliver(C, id, lang, "")
 		return
 	LAZYINITLIST(waiting)
 	LAZYINITLIST(queue)
-	if (waiting[key])
-		var/list/W = waiting[key]
-		W += list(list(C, id))
-		return
 	if (queue.len >= CHAT_TRANSLATE_QUEUE_LIMIT)
 		// Under a burst, drop the oldest waiting text rather than fall behind.
 		var/oldest = queue[1]
@@ -207,11 +209,13 @@ var/global/datum/chat_translator/chat_translator_instance = null
 
 /// The text trimmed, cut to length and on one line, or null when there is nothing to translate.
 /datum/chat_translator/proc/clean_text(text)
+	var/static/regex/latin_letter = regex(@"[A-Za-z]")
+	var/static/list/controls = list("\n", ascii2text(13), "\t")
 	text = copytext_char(text, 1, CHAT_TRANSLATE_MAX_CHARS + 1)
-	for (var/control in list("\n", ascii2text(13), "\t"))
+	for (var/control in controls)
 		text = replacetext(text, control, " ")
 	text = trim(text)
-	if (!length(text) || (!findtext(text, regex(@"[A-Za-z]")) && length(text) == length_char(text)))
+	if (!length(text) || (!findtext(text, latin_letter) && length(text) == length_char(text)))
 		return null
 	return text
 
@@ -219,7 +223,7 @@ var/global/datum/chat_translator/chat_translator_instance = null
 /datum/chat_translator/proc/looks_english(text)
 	if (length(text) != length_char(text))
 		return FALSE
-	var/regex/word = regex(@"[A-Za-z']+", "g")
+	var/static/regex/word = regex(@"[A-Za-z']+", "g")
 	var/total = 0
 	var/common = 0
 	var/position = 1
@@ -288,7 +292,8 @@ var/global/datum/chat_translator/chat_translator_instance = null
 		return null
 	var/source = lowertext(copytext("[answer["source"]]", 1, 3))
 	var/translation = trim(copytext_char("[answer["translation"]]", 1, CHAT_TRANSLATE_MAX_CHARS * 2))
-	if (!findtext(source, regex(@"^[a-z]{2}$")))
+	var/static/regex/lang_code = regex(@"^[a-z]{2}$")
+	if (!findtext(source, lang_code))
 		source = "und"
 	if (source == lang || !length(translation) || translation == text)
 		translation = ""
