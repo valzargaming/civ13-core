@@ -89,9 +89,9 @@ Use `strike(pose, time, easing, only)` with `only` set to `"upper"` or `"lower"`
 
 | Call | What it does |
 | --- | --- |
-| `act(name, left)` | One movement from start to end: a blow, a wave, a hand on a lever. Walking, the legs go on and only the trunk and arms do it |
+| `act(name, left)` | One movement from start to end: a blow, a wave, a hand on a lever. Walking, the legs go on and only the trunk and arms do it. Whoever sets off in the middle of one walks at once. Set `act_idle` afterwards for one that means nothing, such as a deep breath, and it ends there |
 | `take_stance(name, left, time)`, `drop_stance(name)` | A pose kept up for a time, or for as long as `stance_ok()` says |
-| `work(kind, target, left)`, `work_ended(number)` | Work in rounds, around a timed action. Give the number `work()` returned back to `work_ended()` |
+| `work(kind, target, left)`, `work_ended(number)` | Work in rounds, around a timed action. Give the number `work()` returned back to `work_ended()`. A step ends it too |
 | `sit(pose_for)` | Sitting, in the pose a proc gives for each facing |
 | `settle_down(name)`, `get_up()` | Resting on the ground, see below |
 | `ready()` | Whether the limbs are free for any of these |

@@ -15,6 +15,8 @@
 	var/tmp/acting = FALSE
 	var/tmp/act_run = 0
 	var/tmp/act_began = 0
+	/// Set after act() for a movement that means nothing, such as a deep breath: it ends when its owner walks off.
+	var/tmp/act_idle = FALSE
 	/// The stance kept up now, whether the left hand does it, and when it ends (0: when stance_ok() says so).
 	var/tmp/stance = null
 	var/tmp/stance_left = FALSE
@@ -82,6 +84,7 @@
 	set waitfor = FALSE
 	var/me = ++act_run
 	acting = TRUE
+	act_idle = FALSE
 	act_began = world.time
 	if (mode == LIMBS_GAIT)
 		if (!stance)
@@ -156,6 +159,17 @@
 
 /obj/effect/limb_rig/person/arms_busy()
 	return acting || stance
+
+// Whoever sets off in the middle of an act or a stance walks at once, and the arms go on with it unless the body turns.
+// Work ends there, but for somebody in a seat that moves. A movement of the whole body that a game plays with once(), such as a fall, goes first.
+/obj/effect/limb_rig/person/can_step()
+	return ..() || (mode == LIMBS_WORKING && !seated()) || (mode == LIMBS_ONCE && arms_busy())
+
+/obj/effect/limb_rig/person/stepped(new_gait, speed, time)
+	if (acting && act_idle && mode == LIMBS_ONCE)
+		act_run++
+		acting = FALSE
+	..()
 
 /obj/effect/limb_rig/person/gait_over()
 	if (arms_busy())
