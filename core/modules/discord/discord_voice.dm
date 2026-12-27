@@ -682,25 +682,25 @@ var/global/datum/discord_voice/discord_voice_instance = null
 /// "age" = 1 only when their join link confirmed it.
 /datum/discord_voice/proc/roster()
 	. = list()
+	var/list/entries = list()
 	for (var/key in clients_by_key)
 		var/client/C = clients_by_key[key]
 		if (!eligible(C))
 			continue
-		var/team = can_hear(C.mob) ? team_of(C.mob) : null
-		var/list/member = list("ckey" = C.ckey, "key" = key, "team" = team ? team : "")
-		if (of_age && of_age[key])
-			member["age"] = 1
-		. += list(member)
+		entries += list(list("key" = key, "ckey" = C.ckey, "mob" = C.mob))
 	for (var/vkey in virtual_by_key)
 		if (!virtual_eligible(vkey))
 			continue
 		var/list/ventry = virtual_by_key[vkey]
-		var/mob/vmob = ventry["mob"]
-		var/vteam = can_hear(vmob) ? team_of(vmob) : null
-		var/list/vmember = list("ckey" = ventry["ckey"], "key" = vkey, "team" = vteam ? vteam : "")
-		if (of_age && of_age[vkey])
-			vmember["age"] = 1
-		. += list(vmember)
+		entries += list(list("key" = vkey, "ckey" = ventry["ckey"], "mob" = ventry["mob"]))
+	for (var/list/entry in entries)
+		var/key = entry["key"]
+		var/mob/M = entry["mob"]
+		var/team = can_hear(M) ? team_of(M) : null
+		var/list/member = list("ckey" = entry["ckey"], "key" = key, "team" = team ? team : "")
+		if (of_age && of_age[key])
+			member["age"] = 1
+		. += list(member)
 
 /// Encodes the roster payload sent to the bot.
 /datum/discord_voice/proc/roster_body()
