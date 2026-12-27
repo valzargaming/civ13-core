@@ -26,6 +26,12 @@
 	if (!P || (!P.is_liquid && P.hydrostatic_kpa <= 0))
 		return 0
 	var/base_kpa = P.hydrostatic_kpa > 0 ? P.hydrostatic_kpa : env_depth_hydrostatic_kpa(P.water_depth_m, ENV_ONE_ATM_KPA, P.gravity_g)
+#ifdef CORE_HAS_ENV_OCEAN
+	if (env_ocean_grid_for(T.z, FALSE))
+		var/surge_m = max(0, env_ocean_surge_at(T))
+		if (surge_m > 0)
+			base_kpa += env_water_column_kpa(surge_m, P.gravity_g)
+#endif
 	if (!s)
 		return base_kpa
 	var/delta_m = -s * ENV_STOREY_HEIGHT_M

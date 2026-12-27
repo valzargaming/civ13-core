@@ -291,6 +291,11 @@
 	if (fresh.len && owner)
 		owner.images += fresh
 	if (flat || !owner)
+		if (flat && planes)
+			for (var/atom/movable/P in planes)
+				var/existing = P.filters ? P.filters[HILL_FILTER] : null
+				if (existing)
+					P.filters -= existing
 		return
 	if (!hill_plane)
 		hill_plane = new
@@ -401,7 +406,8 @@
 	var/image/free_view_picture/I = new(fv_tiles_ic, T, "ramp")
 	I.plane = isnull(hill_plane_num) ? core_hooks().free_view_hill_plane() : hill_plane_num
 	I.layer = tilt_layer(T, 0, 0)
-	I.appearance_flags = RESET_TRANSFORM | RESET_COLOR | RESET_ALPHA
+	// Its colour is a height. The hill plane's own NO_CLIENT_COLOR does not reach what is on it: tinted, the ground would sink away from what stands on it.
+	I.appearance_flags = RESET_TRANSFORM | RESET_COLOR | RESET_ALPHA | NO_CLIENT_COLOR
 	I.mouse_opacity = 0
 	var/size = share + HILL_OVERLAP / 32
 	var/low = high - (east + north) * size / 2 + TILT_HILL_MOST + 1
@@ -465,6 +471,8 @@
 		walked = list()
 	var/list/moved = list()
 	for (var/mob/M as anything in creatures)
+		if (QDELETED(M))
+			continue
 		var/high = fv_hill_lift(M)
 		if (walked[M] == high || fv_atom_climbing(M))
 			continue
@@ -475,13 +483,15 @@
 		moved[M] = TRUE
 		lifts[M] = lift_of(M)
 		if (turning)
-			run_upright(creatures[M], angles, each, 0, null, list(), lifts[M])
+			run_creature(M, creatures[M], angles, each, list())
 		else
 			var/image/I = creatures[M]
-			var/list/stands = list(free_view_upright(angles[1], 0, null, squash_at(1), lifts[M] * tip_of(1)))
+			var/list/stands = list(free_view_upright(angles[1], 0, fv_stood_person(M), squash_at(1), lifts[M] * tip_of(1)))
 			if (straight && I.plane == tp)
 				stands = straight_matrices(I, stands, straight_grounds(angles))
 			animate(I, transform = stands[1], time = hill_pace(M))
+			if (fades[I])
+				fade_run(I)
 	if (moved.len && texts)
 		for (var/image/I as anything in texts)
 			if (moved[I.loc])

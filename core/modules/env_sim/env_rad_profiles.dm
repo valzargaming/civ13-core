@@ -26,11 +26,11 @@
 	src.atmo_shield = atmo_shield
 	src.cme_multiplier = cme_multiplier
 
-/// Effective magnetosphere shielding fraction clamped to [0, 1].
+/// Effective magnetosphere shielding fraction clamped to 0..1.
 /datum/env_rad_profile/proc/effective_mag_shield(extra_bonus = 0)
 	return clamp(mag_shield + mag_shield_bonus + extra_bonus, 0, 1)
 
-/// Effective atmospheric shielding fraction clamped to [0, 1].
+/// Effective atmospheric shielding fraction clamped to 0..1.
 /datum/env_rad_profile/proc/effective_atmo_shield()
 	return clamp(atmo_shield, 0, 1)
 

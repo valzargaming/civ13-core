@@ -189,7 +189,11 @@
 			.[k] *= scale
 
 /datum/free_view/fv_lean_layers(atom/movable/A)
-	return -((A.pixel_x + A.step_x) * sin(depth_bearing) + (A.pixel_y + A.step_y) * cos(depth_bearing)) / 32 * TILT_ROW
+	if (depth_trig_for != depth_bearing)
+		depth_trig_for = depth_bearing
+		depth_sin = sin(depth_bearing)
+		depth_cos = cos(depth_bearing)
+	return -((A.pixel_x + A.step_x) * depth_sin + (A.pixel_y + A.step_y) * depth_cos) / 32 * TILT_ROW
 
 /datum/free_view/fv_run_leaning(list/piece, lean, list/angles, each)
 	var/image/I = piece[1]

@@ -1,0 +1,12 @@
+// Assembly Core: game-neutral typed slot hosts, internal bus graphs, 3D layered blueprints
+// (C13ASM/2), unified runtime assemblies/bodies, and design plan / session / piece plan bases.
+// Include after core_base.dme (and after core/modules/mfd/mfd.dm for MFD v2 integration),
+// or include core.dme.
+// BEGIN_INCLUDE
+#include "core\__defines\assembly.dm"
+#include "core\modules\assembly\slot_host.dm"
+#include "core\modules\assembly\bus_graph.dm"
+#include "core\modules\assembly\blueprint.dm"
+#include "core\modules\assembly\assembly.dm"
+#include "core\modules\assembly\design_plan.dm"
+// END_INCLUDE

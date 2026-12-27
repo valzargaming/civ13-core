@@ -41,6 +41,14 @@
       "token_file": "config/sidecar-game-token.txt",
       "snapshot_dir": "data/sidecars/snapshots",
       "tick_ms": 50
+    },
+    "mtgpocket": {
+      "enabled": true,
+      "host": "127.0.0.1",
+      "port": 45304,
+      "db": "data/sidecars/mtgpocket.sqlite",
+      "token_file": "config/sidecar-mtgpocket-token.txt",
+      "entrypoint": "../DiscordPHP-MTGPocket/bin/mtgpocket-server.php"
     }
   }
 }

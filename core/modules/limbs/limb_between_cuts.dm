@@ -26,6 +26,8 @@
 	var/list/made = between?["[degrees]"]
 	if (made)
 		return world.time >= made[2] ? made[1] : null
+	if (limb_cuts_full())
+		return null
 	if (!(degrees in between_due))
 		LAZYADD(between_due, degrees)
 		if (icon)
@@ -39,7 +41,7 @@
 
 /// Makes the pictures for so many degrees past a quarter.
 /datum/limb_outfit/proc/cut_between(degrees)
-	if (between?["[degrees]"])
+	if (between?["[degrees]"] || limb_cuts_full())
 		return
 	var/list/parts = icon_states(icon)
 	var/list/finished = list()
@@ -59,6 +61,11 @@
 		for (var/part in parts)
 			if (part == "gear")
 				continue // on the head
+			if ((part == "r_skirt" && pictures["l_skirt"]) || (part == "l_skirt" && pictures["r_skirt"]))
+				var/icon/skirt_pic = pictures["l_skirt"] || pictures["r_skirt"]
+				finished["[part]-[way]"] = skirt_pic
+				pictures[part] = skirt_pic
+				continue
 			limb_cut_pause(LIMB_BETWEEN_BUSY, 30)
 			var/icon/piece = between_picture(part, way, next, degrees, src_icon, w1, w2, reach)
 			finished["[part]-[way]"] = piece
@@ -108,16 +115,15 @@
 	var/size = joints.icon_size
 	var/list/box = list(1, 1, size, size)
 	var/icon/I = null
+	if (!src_icon)
+		I = icon(icon, part, way)
 	if (part == "l_skirt" || part == "r_skirt")
-		// From the side each half is a whole skirt.
-		var/base = src_icon || icon
-		I = icon(base, part, way)
-		I.Blend(icon(base, part == "l_skirt" ? "r_skirt" : "l_skirt", way), ICON_UNDERLAY)
-	else
-		if (!src_icon)
-			I = icon(icon, part, way)
-		if (!(part == "head" && has_headgear))
-			box = mask_box(part, way)
+		box = mask_box(bare ? "lower_wide" : "lower", way)
+		var/hem_y1 = size - hem + 1
+		if (hem_y1 > box[2])
+			box = list(box[1], hem_y1, box[3], box[4])
+	else if (!(part == "head" && has_headgear))
+		box = mask_box(part, way)
 	var/x1 = box[1]
 	var/y1 = box[2]
 	var/x2 = box[3]
@@ -126,29 +132,35 @@
 		for (var/y = 1 to size)
 			var/list/row = null
 			if (y >= y1 && y <= y2)
+				var/last_x = 0
 				for (var/x = x1 to x2)
 					var/colour = I.GetPixel(x, y)
 					if (colour)
 						if (!row)
-							row = list(x, x)
-						while (row.len - 1 < x - row[1] + 1) // a hole in the row
-							row += null
-						row += colour
-						row[2] = x
+							row = list(x, x, colour)
+						else
+							if (x > last_x + 1) // a hole in the row
+								row.len += x - last_x - 1
+							row += colour
+							row[2] = x
+						last_x = x
 			. += list(row)
 	else
 		for (var/y = 1 to size)
 			var/list/row = null
 			if (y >= y1 && y <= y2)
+				var/last_x = 0
 				for (var/x = x1 to x2)
 					var/colour = src_icon.GetPixel(x, y, part, way)
 					if (colour)
 						if (!row)
-							row = list(x, x)
-						while (row.len - 1 < x - row[1] + 1) // a hole in the row
-							row += null
-						row += colour
-						row[2] = x
+							row = list(x, x, colour)
+						else
+							if (x > last_x + 1) // a hole in the row
+								row.len += x - last_x - 1
+							row += colour
+							row[2] = x
+						last_x = x
 			. += list(row)
 	if (pixels)
 		pixels[key] = .
@@ -174,13 +186,18 @@ var/global/list/limb_mask_boxes = null
 				.[3] = max(.[3], x)
 				.[4] = max(.[4], y)
 	if (part == "torso")
-		// fill is baked underneath torso in outfit.icon; include its mask bounds too.
+		// fill is baked underneath torso in outfit.icon; include its mask bounds and the 1px arm-edge back fill.
 		var/list/fill_box = mask_box("fill", way)
 		if (fill_box[1] <= fill_box[3])
 			.[1] = min(.[1], fill_box[1])
 			.[2] = min(.[2], fill_box[2])
 			.[3] = max(.[3], fill_box[3])
 			.[4] = max(.[4], fill_box[4])
+		if (.[1] <= .[3])
+			if (way == EAST)
+				.[3] = min(size, .[3] + 1)
+			else if (way == WEST)
+				.[1] = max(1, .[1] - 1)
 	limb_mask_boxes[key] = .
 
 /// Cached transparent blank icon per mask_icon so between_picture() skips repeating Blend("#00000000", ICON_MULTIPLY).
@@ -224,10 +241,17 @@ var/global/list/limb_blank_icons = null
 		var/r2 = w2 * b
 		var/R = sqrt(r1 * r1 + r2 * r2)
 		var/inv_R = 1 / R
-		var/a_inv_R = a * inv_R
-		var/b_inv_R = b * inv_R
-		var/inv_aa = 1 / (a * a)
-		var/reach_inv_bb = reach / (b * b)
+		var/ar1 = a * inv_R * r1
+		var/ar2 = a * inv_R * r2
+		var/br2 = b * inv_R * r2
+		var/br1 = b * inv_R * r1
+		var/p_split = -2
+		if (A && B)
+			var/ratio = reach * a / b
+			ratio *= ratio
+			p_split = (1 - ratio) / (1 + ratio)
+		else if (!A)
+			p_split = 2
 		// The middle of the row from the middle of the icon.
 		var/mid1 = A ? (A[1] + A[2] - 1) / 2 - half : axis1
 		var/mid2 = B ? (B[1] + B[2] - 1) / 2 - half : axis2
@@ -239,8 +263,10 @@ var/global/list/limb_blank_icons = null
 		var/A2 = A ? A[2] : 0
 		var/B1 = B ? B[1] : 0
 		var/B2 = B ? B[2] : 0
-		var/mid1_h = mid1 + half
-		var/mid2_h = mid2 + half
+		var/offA = 3 - A1
+		var/offB = 3 - B1
+		var/mid1_p = mid1 + half + 1
+		var/mid2_p = mid2 + half + 1
 		var/run_from = 0
 		var/run_colour = null
 		for (var/x = from to upto + 1)
@@ -249,12 +275,10 @@ var/global/list/limb_blank_icons = null
 				// Where this column cuts the ellipse: twice, and the nearer spot shows.
 				var/p = clamp((x - 0.5 - half_at) * inv_R, -1, 1)
 				var/q = sqrt(1 - p * p)
-				var/x1 = a_inv_R * (p * r1 - q * r2)
-				var/x2 = b_inv_R * (p * r2 + q * r1)
-				if (A && (!B || reach_inv_bb * x2 >= -x1 * inv_aa))
-					colour = A[3 + clamp(round(mid1_h + x1) + 1, A1, A2) - A1]
+				if (p >= p_split)
+					colour = A[offA + clamp(round(mid1_p + p * ar1 - q * ar2), A1, A2)]
 				else
-					colour = B[3 + clamp(round(mid2_h + x2) + 1, B1, B2) - B1]
+					colour = B[offB + clamp(round(mid2_p + p * br2 + q * br1), B1, B2)]
 			if (colour == run_colour)
 				continue
 			if (run_colour)

@@ -56,14 +56,21 @@
 			if ("l_")
 				.["r_" + copytext(k, 3)] = P[k]
 			else
-				.[k] = (k in list("hip", "lean", "head", "x")) ? -P[k] : P[k]
+				.[k] = (k == "hip" || k == "lean" || k == "head" || k == "x") ? -P[k] : P[k]
 
 /// Returns a pose with only the arms swapped, for something held in the other hand side on.
 /proc/limb_pose_other_hand(list/P)
 	. = P.Copy()
-	for (var/k in list("arm", "elbow", "ashort", "aim", "angle"))
-		.["r_[k]"] = P["l_[k]"]
-		.["l_[k]"] = P["r_[k]"]
+	.["r_arm"] = P["l_arm"]
+	.["l_arm"] = P["r_arm"]
+	.["r_elbow"] = P["l_elbow"]
+	.["l_elbow"] = P["r_elbow"]
+	.["r_ashort"] = P["l_ashort"]
+	.["l_ashort"] = P["r_ashort"]
+	.["r_aim"] = P["l_aim"]
+	.["l_aim"] = P["r_aim"]
+	.["r_angle"] = P["l_angle"]
+	.["l_angle"] = P["r_angle"]
 
 /// Returns the way a four-way icon shows for a direction.
 /proc/limb_facing(direction)
@@ -137,6 +144,8 @@
 	/// The first row from the top under the hands, for a skirt so wide that it covers them, and the columns of the hands.
 	var/wide_row = 21
 	var/list/hand_columns = list(9, 23)
+	/// How many rows further down such a skirt still shows there. A sleeve with a glove on ends with the hand.
+	var/wide_below = 4
 
 /// The base's joints, made on first use.
 var/global/datum/limb_joints/limb_joints_shared = null

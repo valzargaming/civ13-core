@@ -15,6 +15,7 @@ final class SidecarSupervisor
         'proc-http',
         'proc-rustg',
         'game-server',
+        'mtgpocket',
     ];
 
     public const MIN_PORT = 1024;
@@ -37,6 +38,7 @@ final class SidecarSupervisor
         'proc-http' => 'proc-http.php',
         'proc-rustg' => 'proc-rustg.php',
         'game-server' => 'game-server.php',
+        'mtgpocket' => 'mtgpocket.php',
     ];
 
     /** @var array<string, mixed> */
@@ -256,6 +258,7 @@ final class SidecarSupervisor
                 'proc-http' => self::validateProcHttp($entry, $enabled),
                 'proc-rustg' => self::validateProcRustg($entry, $enabled),
                 'game-server' => self::validateGameServer($entry, $enabled),
+                'mtgpocket' => self::validateMtgpocket($entry, $enabled),
             };
 
             if ($enabled && isset($normalized['port']) && is_int($normalized['port'])) {
@@ -323,6 +326,7 @@ final class SidecarSupervisor
                 'proc-http' => $this->buildProcHttpArgs($php, $scriptPath, $svc),
                 'proc-rustg' => $this->buildProcRustgArgs($php, $scriptPath, $svc),
                 'game-server' => $this->buildGameServerArgs($php, $scriptPath, $svc),
+                'mtgpocket' => $this->buildMtgpocketArgs($php, $scriptPath, $svc),
             };
 
             $entry = [
@@ -357,6 +361,12 @@ final class SidecarSupervisor
             }
             if (isset($svc['tick_ms'])) {
                 $entry['tick_ms'] = $svc['tick_ms'];
+            }
+            if (isset($svc['entrypoint'])) {
+                $entry['entrypoint'] = $svc['entrypoint'];
+            }
+            if (isset($svc['verifier_url'])) {
+                $entry['verifier_url'] = $svc['verifier_url'];
             }
 
             $plannedServices[$name] = $entry;
@@ -779,6 +789,38 @@ final class SidecarSupervisor
 
     /**
      * @param array<string, mixed> $entry
+     * @return array<string, mixed>
+     */
+    private static function validateMtgpocket(array $entry, bool $enabled): array
+    {
+        $host = self::requireLoopbackHost($entry, 'mtgpocket');
+        $port = self::requirePort($entry, 'mtgpocket');
+        $db = self::requirePath($entry, 'mtgpocket', 'db', true);
+        $tokenFile = self::requirePath($entry, 'mtgpocket', 'token_file', false);
+        $entrypoint = self::requirePath($entry, 'mtgpocket', 'entrypoint', false);
+
+        $out = [
+            'enabled' => $enabled,
+            'host' => $host,
+            'port' => $port,
+            'db' => $db,
+            'token_file' => $tokenFile,
+            'entrypoint' => $entrypoint,
+        ];
+
+        if (array_key_exists('verifier_url', $entry) && $entry['verifier_url'] !== null && $entry['verifier_url'] !== '') {
+            $url = $entry['verifier_url'];
+            if (!is_string($url) || preg_match('#^https?://#i', trim($url)) !== 1 || str_contains($url, "\0") || preg_match('/[\r\n]/', $url) === 1) {
+                throw new SidecarConfigException("Service 'mtgpocket' field 'verifier_url' must be a valid http(s) URL.");
+            }
+            $out['verifier_url'] = trim($url);
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $entry
      */
     private static function requireLoopbackHost(array $entry, string $service): string
     {
@@ -955,6 +997,34 @@ final class SidecarSupervisor
             '--tick-ms',
             (string) $svc['tick_ms'],
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $svc
+     * @return list<string>
+     */
+    private function buildMtgpocketArgs(string $php, string $script, array $svc): array
+    {
+        $args = [
+            $php,
+            $script,
+            '--host',
+            $svc['host'],
+            '--port',
+            (string) $svc['port'],
+            '--db',
+            $svc['db'],
+            '--token-file',
+            $svc['token_file'],
+            '--entrypoint',
+            $svc['entrypoint'],
+        ];
+        if (isset($svc['verifier_url'])) {
+            $args[] = '--verifier-url';
+            $args[] = $svc['verifier_url'];
+        }
+
+        return $args;
     }
 
     private function assertConfiguredService(string $name): void

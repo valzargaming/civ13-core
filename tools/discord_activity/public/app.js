@@ -1,7 +1,7 @@
 // The page Discord opens: says hello to the Discord client, follows the character on view and
 // draws them, and starts or stops playing them (play.js).
 import { Painter, unpack } from './paint.js';
-import { connect, hear, isPlaying, join, openSetup, quiet, start, stop } from './play.js';
+import { connect, hear, isPlaying, join, openSetup, quiet, setLauncherVoice, start, stop } from './play.js';
 
 let plannersMod = null;
 async function loadPlanners() {
@@ -196,7 +196,81 @@ async function ask(url, options) {
 const post = (url, body) => ask(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 let run = 0, view = null, modes = [], games = [], activeGame = null, activeFilter = 'all';
-let autoHubOnAbsent = false, hubBannerState = null, currentTab = 'live';
+let autoHubOnAbsent = false, hubBannerState = null, currentTab = 'live', currentLand = null;
+const launcherWebView = typeof window !== 'undefined' ? window.chrome?.webview ?? null : null;
+let lastBridgeStateJson = '';
+
+function notifyLauncher(payload) {
+  if (!launcherWebView || typeof launcherWebView.postMessage !== 'function') return;
+  try { launcherWebView.postMessage(payload); } catch { /* host closed */ }
+}
+
+function parseByondVoiceUrl(raw) {
+  if (typeof raw !== 'string' || !/^byond:\/\/[^/\s]+:\d+$/i.test(raw)) return null;
+  try {
+    const u = new URL(raw);
+    const port = Number(u.port);
+    if (!u.hostname || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return { host: u.hostname.toLowerCase(), port };
+  } catch { return null; }
+}
+
+function reportLauncherState(force = false) {
+  if (!launcherWebView) return;
+  const payload = {
+    type: 'state',
+    tab: currentTab,
+    gameId: activeGame?.id ?? null,
+    gameName: activeGame?.name ?? null,
+    land: currentLand ?? null,
+    playing: Boolean(isPlaying()),
+    joinUrl: activeGame?.join_url ?? null,
+  };
+  const encoded = JSON.stringify(payload);
+  if (!force && encoded === lastBridgeStateJson) return;
+  lastBridgeStateJson = encoded;
+  notifyLauncher(payload);
+}
+
+if (launcherWebView && typeof launcherWebView.addEventListener === 'function') {
+  launcherWebView.addEventListener('message', async event => {
+    const data = event?.data;
+    if (!data || typeof data !== 'object') return;
+    if (data.type === 'launcher_hello') {
+      if (!data.voice) setLauncherVoice(false);
+      reportLauncherState(true);
+    } else if (data.type === 'voice_attach') {
+      if (!view || !isPlaying() || typeof data.key !== 'string' || data.age !== 1) {
+        setLauncherVoice(false);
+        notifyLauncher({ type: 'voice_state', attached: false, error: 'Not currently playing.' });
+        return;
+      }
+      try {
+        const { status, body } = await post('/api/play', { view, op: 'voice_attach', key: data.key, age: 1 });
+        if (status !== 200 || body.error) {
+          setLauncherVoice(false);
+          notifyLauncher({ type: 'voice_state', attached: false, error: body.message || body.error || 'Voice attach failed.' });
+          return;
+        }
+        const endpoint = parseByondVoiceUrl(body.voice_url || activeGame?.join_url || '');
+        if (!endpoint) {
+          setLauncherVoice(false);
+          notifyLauncher({ type: 'voice_state', attached: false, error: 'No public BYOND voice endpoint configured for this mode.' });
+          return;
+        }
+        setLauncherVoice(true);
+        notifyLauncher({ type: 'voice_state', attached: true, host: endpoint.host, port: endpoint.port });
+      } catch {
+        setLauncherVoice(false);
+        notifyLauncher({ type: 'voice_state', attached: false, error: 'Voice attach request failed.' });
+      }
+    } else if (data.type === 'voice_detach') {
+      setLauncherVoice(false);
+      if (view) { try { await post('/api/play', { view, op: 'voice_detach' }); } catch { /* ignore */ } }
+      notifyLauncher({ type: 'voice_state', attached: false });
+    }
+  });
+}
 const birthJobWrap = $('birth-job-wrap'), birthJob = $('birth-job');
 const tabHub = $('tab-hub'), tabLive = $('tab-live'), tabPlan = $('tab-plan');
 const hubNotice = $('hub-notice'), hubFilters = $('hub-filters'), hubGrid = $('hub-grid'), hubRefresh = $('hub-refresh');
@@ -238,6 +312,7 @@ function applyGameFeatures(game) {
   slot.value = slots.includes(Number(current)) ? current : '';
   if (slotPicker) slotPicker.hidden = slots.length === 0;
   if (gameSelect && game) gameSelect.value = game.id;
+  reportLauncherState();
 }
 
 function populateModePicker() {
@@ -619,6 +694,10 @@ connect({
       return answer.error && !answer.message ? { ...answer, message: 'That did not work. Try again.' } : answer;
     } catch { return { error: 'offline', message: 'The connection dropped. Try again.' }; }
   },
+  onState({ land: nextLand }) {
+    currentLand = nextLand || null;
+    reportLauncherState();
+  },
 });
 
 /** Action buttons under the note. */
@@ -669,6 +748,7 @@ function show(tab, { skipFollow = false } = {}) {
     if (!followed) run++;
     renderHub();
   }
+  reportLauncherState();
 }
 
 $('play').onclick = async () => {

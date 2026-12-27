@@ -217,7 +217,7 @@ function checkPluginPath(value, label) {
 
 /** Checks a config object and fills its defaults. */
 export function checkConfig(raw, defaults = {}) {
-  const c = { port: 47302, everyone: false, servers: [], players: [], hotel: null, hotel_root: null, modes_file: null, public_url: null, ...raw };
+  const c = { port: 47302, everyone: false, servers: [], players: [], hotel: null, hotel_root: null, modes_file: null, public_url: null, mtgpocket: null, ...raw };
   if (!Number.isInteger(c.port) || c.port < 0 || c.port > 65535) throw new Error('port must be a port number');
   if (!isId(c.application_id)) throw new Error('application_id must be the Discord application ID');
   if (!/^[0-9a-f]{64}$/i.test(c.public_key ?? '')) throw new Error("public_key must be the application's public key (64 hex characters)");
@@ -228,6 +228,7 @@ export function checkConfig(raw, defaults = {}) {
   if (typeof defaultGameName !== 'string' || !defaultGameName.trim() || defaultGameName.length > 64) throw new Error('default_game_name must be a short string');
   const defaultGameDescription = checkMetaText(c.default_game_description ?? defaults.defaultGameDescription ?? '', 240, 'default_game_description');
   const defaultGameCategory = checkMetaText(c.default_game_category ?? defaults.defaultGameCategory ?? '', 40, 'default_game_category');
+  const defaultGameJoinUrl = checkJoinUrl(c.default_game_join_url ?? defaults.defaultGameJoinUrl ?? null, 'default_game_join_url');
   const hotelName = c.hotel_name ?? defaults.hotelName ?? 'Social Lounge';
   if (typeof hotelName !== 'string' || !hotelName.trim() || hotelName.length > 64) throw new Error('hotel_name must be a short string');
   const hotelDescription = checkMetaText(c.hotel_description ?? defaults.hotelDescription ?? '', 240, 'hotel_description');
@@ -238,6 +239,7 @@ export function checkConfig(raw, defaults = {}) {
   c.default_game_name = defaultGameName;
   c.default_game_description = defaultGameDescription;
   c.default_game_category = defaultGameCategory;
+  c.default_game_join_url = defaultGameJoinUrl;
   c.hotel_name = hotelName;
   c.hotel_description = hotelDescription;
   c.hotel_category = hotelCategory;
@@ -253,6 +255,7 @@ export function checkConfig(raw, defaults = {}) {
         name: defaultGameName,
         description: defaultGameDescription,
         category: defaultGameCategory,
+        ...(defaultGameJoinUrl && { join_url: defaultGameJoinUrl }),
         group_root: c.group_root,
         ...(c.repo_root && { repo_root: c.repo_root }),
         tgui_dir: defaultTguiDir,
@@ -271,6 +274,7 @@ export function checkConfig(raw, defaults = {}) {
       if (id === defaultGameId) {
         if (!parsed.description && defaultGameDescription) parsed.description = defaultGameDescription;
         if (!parsed.category && defaultGameCategory) parsed.category = defaultGameCategory;
+        if (!parsed.join_url && defaultGameJoinUrl) parsed.join_url = defaultGameJoinUrl;
       }
       normalized[id] = parsed;
     }
@@ -304,6 +308,24 @@ export function checkConfig(raw, defaults = {}) {
   c.planners_module = checkPluginPath(c.planners_module ?? defaults.plannersModule ?? process.env.DISCORD_ACTIVITY_PLANNERS_MODULE, 'planners_module');
   c.hotel_module = checkPluginPath(c.hotel_module ?? defaults.hotelModule ?? process.env.DISCORD_ACTIVITY_HOTEL_MODULE, 'hotel_module');
   c.hotel_dir = checkPluginPath(c.hotel_dir ?? defaults.hotelDir ?? process.env.DISCORD_ACTIVITY_HOTEL_DIR, 'hotel_dir');
+  c.mtgpocket_module = checkPluginPath(c.mtgpocket_module ?? defaults.mtgpocketModule ?? process.env.DISCORD_ACTIVITY_MTGPOCKET_MODULE, 'mtgpocket_module');
+  if (c.mtgpocket !== null && c.mtgpocket !== false) {
+    if (typeof c.mtgpocket !== 'object' || Array.isArray(c.mtgpocket)) throw new Error('mtgpocket must be an object or null');
+    const m = { enabled: true, sidecar_url: 'http://127.0.0.1:45304', sidecar_token: '', sidecar_token_file: null, cache_dir: null, name: 'MTGPocket Arena', description: 'Magic: The Gathering tabletop inside Civ13 and the browser.', category: 'Card Game', ...c.mtgpocket };
+    if (typeof m.enabled !== 'boolean') throw new Error('mtgpocket.enabled must be true or false');
+    if (typeof m.sidecar_url !== 'string' || !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/.*)?$/i.test(m.sidecar_url)) {
+      throw new Error('mtgpocket.sidecar_url must be a loopback http(s) URL');
+    }
+    if (m.sidecar_token_file !== null && (typeof m.sidecar_token_file !== 'string' || !m.sidecar_token_file || m.sidecar_token_file.includes('\0'))) {
+      throw new Error('mtgpocket.sidecar_token_file must be a file path');
+    }
+    if (m.cache_dir !== null && (typeof m.cache_dir !== 'string' || !m.cache_dir || m.cache_dir.includes('\0'))) {
+      throw new Error('mtgpocket.cache_dir must be a folder path');
+    }
+    c.mtgpocket = m.enabled ? m : null;
+  } else {
+    c.mtgpocket = null;
+  }
   const envPublicDirs = process.env.DISCORD_ACTIVITY_PUBLIC_DIRS ? process.env.DISCORD_ACTIVITY_PUBLIC_DIRS.split(path.delimiter).filter(Boolean) : [];
   const publicDirs = c.public_dirs ?? defaults.publicDirs ?? envPublicDirs;
   if (!Array.isArray(publicDirs) || !publicDirs.every(d => typeof d === 'string' && d && !d.includes('\0'))) {
@@ -400,7 +422,9 @@ const INPUTS = {
   walk: ['dir'], say: ['text'], emote: ['text'], press: ['key'], answer: ['ask', 'value'], close: ['window'], link: ['window', 'href'],
   click: ['id', 'x', 'y', 'button', 'shift', 'ctrl', 'alt', 'ix', 'iy', 'sx', 'sy'], double: ['id', 'x', 'y', 'button', 'ix', 'iy', 'sx', 'sy'],
   drag: ['id', 'x', 'y', 'to', 'tx', 'ty'], verb: ['verb', 'id', 'x', 'y', 'own', 'onto'],
+  voice_talk: ['held'], voice_team: ['held'], voice_radio: ['held'],
 };
+const VOICE_KEY = /^[A-Za-z0-9_-]{32,64}$/;
 /** What a body is cut along when its limbs move (public/limbs.js). */
 const MASKS = 'icons/effects/dance_masks.dmi';
 const WALLS = 'icons/effects/tilt_walls.dmi'; // what raised walls are built of, for the tilted view
@@ -413,6 +437,19 @@ function pick(from, keys) {
   return out;
 }
 
+function voiceUrlFor(joinUrl, land) {
+  const port = Number.isInteger(land?.port) && land.port >= 1 && land.port <= 65535 ? land.port : null;
+  if (typeof joinUrl === 'string' && /^byond:\/\/[^/\s]+:\d+$/i.test(joinUrl)) {
+    try {
+      const u = new URL(joinUrl);
+      const fallbackPort = Number(u.port);
+      const chosenPort = port ?? (Number.isInteger(fallbackPort) && fallbackPort >= 1 && fallbackPort <= 65535 ? fallbackPort : null);
+      if (u.hostname && chosenPort) return `byond://${u.hostname}:${chosenPort}`;
+    } catch { /* fall through */ }
+  }
+  return port ? `byond://127.0.0.1:${port}` : null;
+}
+
 /** The world's arguments for what a player sent, or null when it isn't a play request. */
 export function playRequest(body) {
   const { op, inputs } = body ?? {};
@@ -420,7 +457,11 @@ export function playRequest(body) {
     if (body?.job !== undefined && (typeof body.job !== 'string' || !body.job.trim() || body.job.length > 64)) return null;
     return body?.job ? { op, job: body.job.trim() } : { op };
   }
-  if (['start', 'stop', 'setup', 'commands'].includes(op)) return { op };
+  if (['start', 'stop', 'setup', 'commands', 'voice_detach'].includes(op)) return { op };
+  if (op === 'voice_attach') {
+    if (typeof body?.key !== 'string' || !VOICE_KEY.test(body.key) || body?.age !== 1) return null;
+    return { op, key: body.key, age: 1 };
+  }
   if (op === 'menu') { const at = pick(body, ['id', 'x', 'y']); return at && { op, ...at }; }
   if (op !== 'input' || !Array.isArray(inputs) || !inputs.length || inputs.length > 12) return null;
   const rows = inputs.map(row => {
@@ -658,6 +699,7 @@ export async function createApp(raw, options = {}) {
     ingameRender = null,
     planners: customPlanners = undefined,
     hotel: customHotel = undefined,
+    mtgpocket: customMtgpocket = undefined,
     repoRoot = path.join(HERE, '..', '..'),
     ...configDefaults
   } = options;
@@ -773,6 +815,49 @@ export async function createApp(raw, options = {}) {
           planners: false,
         },
         game: hotelGame,
+        planners: null,
+      });
+    }
+  }
+  const mtgPlugin = !config.mtgpocket || customMtgpocket === false || customMtgpocket === null
+    ? null
+    : typeof customMtgpocket === 'function'
+      ? { MtgGateway: customMtgpocket }
+      : (customMtgpocket ?? await loadOptionalPlugin(config.mtgpocket_module, path.join(pluginBase, 'mtg.mjs')));
+  let mtgGateway = null;
+  if (config.mtgpocket && mtgPlugin?.MtgGateway) {
+    let sidecarToken = config.mtgpocket.sidecar_token || '';
+    if (!sidecarToken && config.mtgpocket.sidecar_token_file) {
+      sidecarToken = (await readFile(config.mtgpocket.sidecar_token_file, 'utf8')).trim();
+    }
+    const cacheDir = config.mtgpocket.cache_dir ?? path.join(config.group_root, 'mtgpocket-card-cache');
+    mtgGateway = new mtgPlugin.MtgGateway({
+      sidecarUrl: config.mtgpocket.sidecar_url,
+      sidecarToken,
+      cacheDir,
+      appName: config.mtgpocket.name,
+      authResolver: req => {
+        const who = signedUser(req.headers, config.application_id, key) ?? browserUser(req.headers);
+        if (!who) return null;
+        if (!config.everyone && !config.servers.includes(who.server) && !config.players.includes(who.user)) return null;
+        return { provider: 'discord', user: who.user, server: who.server };
+      },
+    });
+    if (!modes.has('mtgpocket')) {
+      modes.set('mtgpocket', {
+        id: 'mtgpocket',
+        config: {
+          name: config.mtgpocket.name,
+          description: config.mtgpocket.description,
+          category: config.mtgpocket.category,
+          kind: 'page',
+          href: '/mtg',
+          group_root: config.group_root,
+          join_url: null,
+          slots: [],
+          planners: false,
+        },
+        game: null,
         planners: null,
       });
     }
@@ -1150,7 +1235,12 @@ export async function createApp(raw, options = {}) {
       const viewer = viewerFor(user, body.view);
       if (!viewer) return send(req, res, 410, { error: 'ended', message: 'This view was opened somewhere else or timed out.' });
       try {
-        return send(req, res, 200, await viewer.play(ask));
+        const answer = await viewer.play(ask);
+        if (ask.op === 'voice_attach' && answer && !answer.error) {
+          const voiceUrl = voiceUrlFor(viewer.gameConfig.join_url, viewer.land);
+          return send(req, res, 200, { ...answer, ...(voiceUrl && { voice_url: voiceUrl }) });
+        }
+        return send(req, res, 200, answer);
       } catch (error) {
         if (!(error instanceof GameError)) throw error;
         return send(req, res, 200, { error: error.code, message: SAID.has(error.code) && error.message || MESSAGES[error.code] || MESSAGES.offline });
@@ -1226,13 +1316,33 @@ export async function createApp(raw, options = {}) {
     if (req.method === 'GET' && url.pathname.startsWith('/sprite/')) {
       return spriteFile(url.pathname, url.searchParams).then(file => file ? send(req, res, 200, file.body, file.type, 'public, max-age=86400') : send(req, res, 404, { error: 'not_found' }));
     }
+    if (mtgGateway && (url.pathname === '/mtg' || url.pathname === '/mtg/' || url.pathname.startsWith('/mtg/cards/') || url.pathname.startsWith('/api/v1/matches/'))) {
+      return mtgGateway.handleHttp(req, res, url).then(handled => {
+        if (!handled && !res.headersSent) send(req, res, 404, { error: 'not_found' });
+      }).catch(error => {
+        console.error('MTGPocket request failed:', error?.stack ?? error);
+        if (!res.headersSent) send(req, res, 500, { error: 'failed', message: 'Something went wrong here.' });
+      });
+    }
     if (!url.pathname.startsWith('/api/')) return send(req, res, 404, { error: 'not_found' });
     api(req, res, url).catch(error => {
       console.error('Request failed:', error?.stack ?? error); // never holds a token or who asked
       if (!res.headersSent) send(req, res, 500, { error: 'failed', message: 'Something went wrong here.' });
     });
   });
-  return { server, config, viewers, hotel: Boolean(hotel) };
+  if (mtgGateway && typeof mtgGateway.handleUpgrade === 'function') {
+    server.on('upgrade', (req, socket, head) => {
+      const url = new URL(req.url, 'http://localhost');
+      if (!url.pathname.startsWith('/ws/v1/matches/')) {
+        socket.destroy();
+        return;
+      }
+      mtgGateway.handleUpgrade(req, socket, head).catch(() => {
+        if (!socket.destroyed) socket.destroy();
+      });
+    });
+  }
+  return { server, config, viewers, hotel: Boolean(hotel), mtgpocket: Boolean(mtgGateway) };
 }
 
 /** Parses CLI flags for `server.mjs`. */
@@ -1253,6 +1363,7 @@ export function parseCliArgs(argv) {
   const port = value('--port'); if (port !== null) overrides.port = Number(port);
   const gameId = value('--game-id'); if (gameId) overrides.default_game_id = gameId;
   const gameName = value('--game-name'); if (gameName) overrides.default_game_name = gameName;
+  const gameJoinUrl = value('--game-join-url'); if (gameJoinUrl) overrides.default_game_join_url = gameJoinUrl;
   const appName = value('--app-name'); if (appName) overrides.app_name = appName;
   const tguiDir = value('--tgui-dir'); if (tguiDir) overrides.default_tgui_dir = tguiDir;
   const tguiRegex = value('--tgui-regex'); if (tguiRegex) overrides.default_tgui_regex = tguiRegex;

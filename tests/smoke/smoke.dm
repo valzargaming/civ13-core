@@ -603,12 +603,14 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 	var/list/shown = list()
 	var/list/closed = list()
 	var/list/pushed = list()
+	var/last_html = null
 
 /datum/mfd_frame/smoke/viewer_ok(mob/M)
 	return M && !QDELETED(M)
 
 /datum/mfd_frame/smoke/show_window(mob/M, html, window)
 	shown += window
+	last_html = html
 
 /datum/mfd_frame/smoke/close_window(mob/M, window)
 	closed += window
@@ -954,6 +956,11 @@ var/global/smoke_tracks_watched = FALSE
 	return A && B && (abs(A.a - B.a) + abs(A.b - B.b) + abs(A.c - B.c) + abs(A.d - B.d) + abs(A.e - B.e) + abs(A.f - B.f) < 0.01)
 
 var/global/smoke_failed = FALSE
+
+/// Stands in for a client where a test only needs its list of images.
+/datum/smoke_picture_owner
+	var/list/images = null
+	var/view_squash = 1
 
 /proc/smoke_check(condition, message)
 	if (!condition && !smoke_failed)
@@ -2653,6 +2660,31 @@ var/global/smoke_failed = FALSE
 	smoke_check(cvc.set_mode("[voice_key]a", "whisper") && cvc.mob_speak_range(vc_m1) == DISCORD_VOICE_WHISPER_RANGE && cvc.set_mode("[voice_key]a", "shout") && cvc.mob_speak_range(vc_m1) == DISCORD_VOICE_SHOUT_RANGE && !cvc.set_mode("[voice_key]a", "yell"), "discord_voice mode controls update speak ranges and reject unknown modes")
 	smoke_check(cvc.set_self_mute("[voice_key]a", TRUE) && cvc.is_self_muted("[voice_key]a") && cvc.set_self_deaf("[voice_key]a", TRUE) && cvc.is_self_deafened("[voice_key]a"), "discord_voice tracks self_mute and self_deaf")
 	smoke_check(cvc.set_in_game_volume("[voice_key]a", 250) && cvc.volume_of("[voice_key]a") == 200 && cvc.set_in_game_volume("[voice_key]a", -10) && cvc.volume_of("[voice_key]a") == 0 && cvc.set_in_game_volume("[voice_key]a", 135) && cvc.volume_of("[voice_key]a") == 135, "discord_voice clamps in_game_volume to 0..200")
+	// Virtual (web-client) mob voice attachment, PTT state, speaker_id, roster, and cleanup.
+	var/datum/discord_voice/vvc = new
+	vvc.enable_voice_controls = TRUE
+	vvc.enable_voice_matrix = TRUE
+	var/mob/smoke_traveller/vmob1 = new(locate(2, 2, 1))
+	var/mob/smoke_traveller/vmob2 = new(locate(3, 2, 1))
+	var/vkey1 = "[voice_key]v1"
+	var/vkey2 = "[voice_key]v2"
+	smoke_check(!vvc.attach_mob(vmob1, "bad!ckey", vkey1, TRUE) && !vvc.attach_mob(vmob1, "guest123", vkey1, TRUE) && !vvc.attach_mob(vmob1, "d12345678901234567", "short", TRUE), "attach_mob rejects malformed ckey, guest accounts, and short keys")
+	smoke_check(vvc.attach_mob(vmob1, "d12345678901234567", vkey1, TRUE) && vvc.attach_mob(vmob2, "alice", vkey2, TRUE) && !vvc.attach_mob(vmob2, "bob", vkey1, TRUE), "attach_mob links distinct web mobs and rejects duplicate keys")
+	vvc.take_ids(json_encode(list("ids" = list("d12345678901234567" = "123456789012345678", "alice" = "123456789012345679"))))
+	smoke_check(vvc.speaker_id(vmob1) == "123456789012345678" && vvc.speaker_id(vmob2) == "123456789012345679", "speaker_id resolves virtual web mobs")
+	smoke_check(vvc.set_mob_holding(vmob1, "talk", TRUE) && vvc.set_mob_holding(vmob1, "team_talk", TRUE) && !vvc.set_mob_holding(vmob1, "nope", TRUE), "set_mob_holding updates talk/team_talk flags and rejects unknown actions")
+	var/list/vstate = json_decode(vvc.state(vkey1))
+	smoke_check(vstate["me"] == "123456789012345678" && vstate["talk"] == 1 && vstate["hear"]["123456789012345679"] == 100, "virtual web mob state includes talk and nearby speakers")
+	var/list/vroster = vvc.roster()
+	smoke_check(length(vroster) == 2 && vroster[1]["age"] == 1 && length(vvc.voice_matrix()) == 2, "virtual web mobs appear in voice roster and pairwise routing matrix")
+	vvc.detach_mob(vmob1)
+	vvc.detach_mob(vmob2)
+	smoke_check(!vvc.virtual_by_key && !vvc.virtual_keys_by_mob && !vvc.poll_ids, "detach_mob clears virtual voice tables cleanly")
+	if (vvc.roster_timer)
+		deltimer(vvc.roster_timer)
+		vvc.roster_timer = null
+	qdel(vmob1)
+	qdel(vmob2)
 	var/obj/smoke_item/vc_wall = new(locate(2, 1, 1))
 	vc_wall.opacity = 1
 	cvc.muffle_pct = 65
@@ -3464,6 +3496,7 @@ var/global/smoke_failed = FALSE
 	var/list/fv_sub = free_view_between(list(matrix(), matrix(1, 0, 10, 0, 1, 20)), 2)
 	smoke_check(fv_sub.len == 3 && abs(fv_sub[2].c - 5) < 0.01 && abs(fv_sub[2].f - 10) < 0.01, "free_view_between subdivides consecutive transforms linearly")
 	smoke_check(free_view_step_at(list(1, 2), 3) == 5 && free_view_step_time(list(1, 2), 3) == 2 && free_view_steps(list(3, 1, 1)).len == 2, "order.dm step timing helpers aggregate scalar and list durations")
+	smoke_check(order_rows_left(list(-32, 0), 0.8, 0.6) == order_rows_left(list(-32, 4), 0.8, 0.6) && order_rows_left(list(-32, 0), 0.8, 0.6) > 0.79 && !order_rows_left(list(0, 32), 0.8, 0.6), "order.dm a step round a corner is ordered by the whole tile it leaves")
 	var/list/fv_flat_m = list(0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1, 0.5, 0.25, 0.75, 0)
 	var/list/fv_grad_m = list(0.2,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1, 0.5, 0.25, 0.75, 0)
 	smoke_check(tilt_uniform_rgb(fv_flat_m) == "#7f3fbf" && isnull(tilt_uniform_rgb(fv_grad_m)), "tilt_uniform_rgb collapses flat 20-float matrices and preserves visible gradients")
@@ -3519,6 +3552,53 @@ var/global/smoke_failed = FALSE
 	var/list/fv_dw_gone = list()
 	fv.door_wall_anew(fv_box, fv_dw_gone)
 	smoke_check(!fv.raised[fv_turf] && isnull(fv.raised_from) && fv_dw_gone.len == 1, "door_wall_anew drops existing wall on shut door turf so wall redraws after door blank")
+	var/fv_later = world.time + 600
+	fv.scanned = list()
+	fv.scanned[fv_turf] = fv_later
+	fv.raised_from = fv_turf
+	fv.tile_changed(fv_turf)
+	var/fv_tc_bare = fv.scanned[fv_turf] < fv_later && fv.raised_from == fv_turf
+	fv.scanned[fv_turf] = fv_later
+	fv.sites[fv_turf] = list(list(), list(), list(), 0, null, list())
+	fv.tile_changed(fv_turf)
+	smoke_check(fv_tc_bare && fv.scanned[fv_turf] <= world.time && isnull(fv.raised_from), "tile_changed has a tile with something raised drawn at the next look, and bare ground only read again")
+	fv.sites[fv_turf] = list(list("0" = fv_box), list(), list(), 0, null, null, list())
+	var/fv_hides = 0
+	var/fv_shows = 0
+	for (var/list/fv_face in fv.raised_pieces(fv_turf, 99))
+		var/image/fv_face_image = fv_face[1]
+		if (fv_face_image.loc != fv_box)
+			continue
+		if (fv_face_image.override)
+			fv_hides += fv_face_image.icon || fv_face_image.overlays.len ? 100 : 1
+		else
+			fv_shows++
+	smoke_check(fv_hides == 1 && fv_shows, "raised_pieces hides a built wall, door or window by an empty picture of its own ([fv_hides] hide, [fv_shows] show)")
+	fv.scanned = list()
+	fv.sites = list()
+	var/datum/smoke_picture_owner/fv_far = new
+	var/image/free_view_picture/fv_far_a = new
+	var/image/free_view_picture/fv_far_b = new
+	var/image/fv_far_other = image('core/icons/free_view_tiles.dmi', fv_box)
+	fv_far_a.loc = fv_box
+	fv_far_b.loc = fv_box
+	fv_far.images = list(fv_far_a, fv_far_b, fv_far_other)
+	fv.owner = fv_far
+	fv.fades[fv_far_b] = TRUE
+	fv.tip_time = 0
+	fv.late = list(world.time + 600)
+	var/fv_late_early = !fv.send_late() && fv_far.images[1] == fv_far_a && fv.late.len == 1
+	fv.late = list(world.time)
+	var/fv_late_sent = !fv.send_late() && fv_far.images[1] == fv_far_b && fv_far.images[3] == fv_far_a && !fv.late.len
+	fv.late = list(world.time)
+	fv.turn_start = world.time
+	fv.turn_time = 5
+	var/fv_late_waits = !fv.send_late() && fv.late.len == 1
+	fv.turn_time = 600
+	smoke_check(fv_late_early && fv_late_sent && fv_late_waits && fv.send_late(), "send_late sends the pictures of things once more after a jump, never a fading one, and has them made afresh in a long turn")
+	fv.turn_time = 0
+	fv.fades = list()
+	fv.owner = null
 
 	// Free-view PR 3 opt-in sub-modules: hills, climb, rising, lying, swinging, carried, follow, filming.
 	var/matrix/fv_hm = tilt_hill_matrix(12, 6, 0, 0, 0, 1, 0, TILT_SQUASH, 1)
@@ -3527,6 +3607,8 @@ var/global/smoke_failed = FALSE
 	fv.ground_base = 0
 	var/list/fv_hp = fv.hill_pieces(fv_turf, list(0, 12, 0, 12))
 	smoke_check(fv_hp.len == 1 && istype(fv_hp[1][1], /image/free_view_picture), "hills.dm hill_pieces builds heightmap ramp images")
+	var/image/fv_hpi = fv_hp[1][1]
+	smoke_check(fv_hpi.appearance_flags & NO_CLIENT_COLOR, "hills.dm a tinted screen leaves the ramps' heights alone")
 	fv.ground_base = null
 	var/icon/fv_wdg = tilt_wedge('core/icons/free_view_tiles.dmi')
 	smoke_check(istype(fv_wdg) && isnull(fv_wdg.GetPixel(1, 32)) && !isnull(fv_wdg.GetPixel(32, 1)), "climb.dm tilt_wedge creates lower-right triangular ramp wedge")
@@ -3614,6 +3696,8 @@ var/global/smoke_failed = FALSE
 	qdel(fv_box)
 
 	smoke_run_env_sim()
+	smoke_run_env_ocean_weather()
+	smoke_run_mfd_v2_and_assembly()
 	smoke_run_assets()
 
 /datum/core_hooks/smoke_env
@@ -3981,6 +4065,320 @@ var/global/smoke_failed = FALSE
 	// Restore previous hooks cleanly.
 	eh.rad_prof = null
 	qdel(rprof)
+	core_hooks_instance = prev_hooks
+	qdel(eh)
+
+/datum/core_hooks/smoke_env_ow
+	parent_type = /datum/core_hooks/smoke_env
+	var/ocean_enabled = FALSE
+	var/ocean_wrap_x = FALSE
+	var/list/ocean_water_overrides = null
+	var/default_water_frac = 1.0
+	var/list/base_current_vec = null
+	var/list/ocean_wind_val = null
+	var/weather_enabled = FALSE
+	var/weather_wrap_x = FALSE
+	var/list/weather_target_val = null
+	var/list/weather_cell_targets = null
+
+/datum/core_hooks/smoke_env_ow/New()
+	..()
+	ocean_water_overrides = list()
+	weather_cell_targets = list()
+
+/datum/core_hooks/smoke_env_ow/env_ocean_enabled(z = 0)
+	return ocean_enabled && (!z || z == 2)
+
+/datum/core_hooks/smoke_env_ow/env_ocean_wrap_x(z = 0)
+	return ocean_wrap_x
+
+/datum/core_hooks/smoke_env_ow/env_ocean_cell_water_frac(cx, cy, z, cell_size)
+	var/key = "[cx],[cy]"
+	if (ocean_water_overrides && (key in ocean_water_overrides))
+		return ocean_water_overrides[key]
+	return default_water_frac
+
+/datum/core_hooks/smoke_env_ow/env_ocean_base_current(cx, cy, z, cell_size)
+	return base_current_vec
+
+/datum/core_hooks/smoke_env_ow/env_ocean_wind_at(cx, cy, z, cell_size)
+	return ocean_wind_val
+
+/datum/core_hooks/smoke_env_ow/env_weather_enabled(z = 0)
+	return weather_enabled && (!z || z == 2)
+
+/datum/core_hooks/smoke_env_ow/env_weather_wrap_x(z = 0)
+	return weather_wrap_x
+
+/datum/core_hooks/smoke_env_ow/env_weather_cell_target(cx, cy, z, cell_size)
+	var/key = "[cx],[cy]"
+	if (weather_cell_targets && weather_cell_targets[key])
+		return weather_cell_targets[key]
+	return weather_target_val
+
+/proc/smoke_run_env_ocean_weather()
+	var/datum/core_hooks/prev_hooks = core_hooks_instance
+	var/datum/core_hooks/smoke_env_ow/eh = new
+	core_hooks_instance = eh
+
+	// 1. SSenv_ocean & /datum/env_ocean_grid.
+	var/datum/subsystem/env_ocean/SSo = env_ocean_ss()
+	eh.ocean_enabled = FALSE
+	var/ocean_idle_ticks = SSo.ticks_active
+	smoke_check(isnull(env_ocean_grid_for(2, TRUE)) && SSo.step_once(2) == 0 && SSo.ticks_active == ocean_idle_ticks, "SSenv_ocean idles at O(0) when disabled")
+
+	// Multi-cell 4x4 ocean grid for resumable survey_slice/step_slice, Ekman drift, fetch build-up, lee sheltering, and wrap_x.
+	eh.ocean_enabled = TRUE
+	eh.ocean_wrap_x = FALSE
+	eh.default_water_frac = 1.0
+	eh.ocean_water_overrides["2,2"] = 0
+	eh.base_current_vec = list("x" = 0.12, "y" = 0)
+	eh.ocean_wind_val = list("wind_x" = 12, "wind_y" = 0, "pressure_hpa" = ENV_OCEAN_REF_PRESSURE_HPA)
+
+	var/datum/env_ocean_grid/og = new(2, 1, 4, 4, FALSE)
+	smoke_check(!og.survey_done && og.cols == 4 && og.rows == 4, "env_ocean_grid starts unsurveyed with 4x4 cells")
+	og.survey_slice(4)
+	smoke_check(!og.survey_done && og.survey_cursor > 1, "env_ocean_grid survey_slice resumes incrementally")
+	for (var/si in 1 to 6)
+		if (og.survey_done)
+			break
+		og.survey_slice(4)
+	smoke_check(og.survey_done && og.active_ocean_cells == 15, "env_ocean_grid survey_slice finishes 4x4 grid with 15 ocean cells and 1 land cell")
+
+	// Resumable step_slice, base current + Ekman wind drift, fetch/duration wave build-up, and lee-shore sheltering.
+	og.step_slice(2, 4)
+	smoke_check(og.step_cursor > 1 && og.step_cursor <= og.cols * og.rows, "env_ocean_grid step_slice yields mid-grid with resumable cursor")
+	for (var/st in 1 to 3)
+		og.step_slice(2, 4)
+	var/idx_open = og.index(3, 4)
+	var/idx_lee = og.index(3, 2)
+	var/idx_land = og.index(2, 2)
+	var/wh_early = og.wave_h[idx_open]
+	for (var/pass in 1 to 8)
+		og.step_slice(4, 64)
+	var/wh_later = og.wave_h[idx_open]
+	var/wh_lee = og.wave_h[idx_lee]
+	smoke_check(og.cur_x[idx_open] > 0.12 && abs(og.cur_y[idx_open]) > 0.001, "env_ocean_grid blends geographic base current with Ekman wind drift")
+	smoke_check(wh_early > 0 && wh_later > wh_early && wh_later <= ENV_OCEAN_MAX_WAVE_H, "env_ocean_grid builds wave height over duration and fetch")
+	smoke_check(og.wave_h[idx_land] == 0 && wh_lee < wh_later * 0.85, "env_ocean_grid shelters lee-shore cell behind water_frac=0 land cell")
+
+	// E-W periodic wrap_x swell advection across east/west boundary.
+	eh.ocean_water_overrides = list()
+	eh.base_current_vec = list("x" = 0, "y" = 0)
+	eh.ocean_wind_val = list("wind_x" = 0, "wind_y" = 0, "pressure_hpa" = ENV_OCEAN_REF_PRESSURE_HPA)
+	var/datum/env_ocean_grid/og_wrap = new(2, 1, 4, 4)
+	og_wrap.wrap_x = TRUE
+	og_wrap.survey_slice(64)
+	var/datum/env_ocean_grid/og_nowrap = new(2, 1, 4, 4)
+	og_nowrap.wrap_x = FALSE
+	og_nowrap.survey_slice(64)
+	var/idx_east = og_wrap.index(4, 2)
+	var/idx_west = og_wrap.index(1, 2)
+	og_wrap.wave_h[idx_east] = 4.0
+	og_wrap.swell_x[idx_east] = 4.0
+	og_nowrap.wave_h[idx_east] = 4.0
+	og_nowrap.swell_x[idx_east] = 4.0
+	og_wrap.step_slice(2, 64)
+	og_nowrap.step_slice(2, 64)
+	smoke_check(og_wrap.wave_h[idx_west] > 0.05 && og_wrap.wave_h[idx_west] > og_nowrap.wave_h[idx_west] + 0.05, "env_ocean_grid wrap_x advects swell across E-W periodic boundary")
+
+	// Pure-scalar JSON to_list()/from_list() exact roundtrip.
+	var/list/og_saved = og.to_list()
+	var/og_json = json_encode(og_saved)
+	smoke_check(istext(og_json) && length(og_json) > 20, "env_ocean_grid to_list produces JSON-safe scalar payload")
+	var/datum/env_ocean_grid/og_copy = new
+	smoke_check(og_copy.from_list(json_decode(og_json)), "env_ocean_grid from_list restores serialized state")
+	var/og_rt_ok = (og_copy.cols == og.cols && og_copy.rows == og.rows && og_copy.cell_size == og.cell_size)
+	og_rt_ok = og_rt_ok && (abs(og_copy.wave_h[idx_open] - og.wave_h[idx_open]) < 0.001)
+	og_rt_ok = og_rt_ok && (abs(og_copy.cur_x[idx_open] - og.cur_x[idx_open]) < 0.001)
+	og_rt_ok = og_rt_ok && (abs(og_copy.cur_y[idx_open] - og.cur_y[idx_open]) < 0.001)
+	og_rt_ok = og_rt_ok && (abs(og_copy.surge_m[idx_open] - og.surge_m[idx_open]) < 0.001)
+	smoke_check(og_rt_ok, "env_ocean_grid to_list/from_list preserves exact ocean fields")
+	qdel(og_copy)
+	qdel(og_wrap)
+	qdel(og_nowrap)
+	qdel(og)
+
+	// Storm surge surge_m -> live env_hydrostatic_kpa() increase in env_underwater.dm.
+	var/turf/ext_t = locate(1, 1, 2)
+	eh.default_ambient_id = ENV_AMBIENT_OCEAN_SHELF
+	eh.ocean_enabled = FALSE
+	var/hyd_calm = env_hydrostatic_kpa(ext_t, 0)
+	eh.ocean_enabled = TRUE
+	eh.default_water_frac = 1.0
+	eh.ocean_wind_val = list("wind_x" = 20, "wind_y" = 0, "pressure_hpa" = 940)
+	var/datum/env_ocean_grid/live_og = env_ocean_grid_for(2, TRUE)
+	for (var/si2 in 1 to 6)
+		SSo.step_once(4)
+	var/live_surge = env_ocean_surge_at(ext_t)
+	var/hyd_surge = env_hydrostatic_kpa(ext_t, 0)
+	var/datum/env_ambient_profile/p_shelf = env_ambient_profile(ENV_AMBIENT_OCEAN_SHELF)
+	var/expected_delta_kpa = env_water_column_kpa(live_surge, p_shelf.gravity_g)
+	var/list/live_sample = env_ocean_sample_at(ext_t)
+	var/list/live_cur = env_ocean_current_at(ext_t)
+	var/list/live_wave = env_ocean_wave_at(ext_t)
+	smoke_check(istype(live_og) && islist(live_sample) && islist(live_cur) && islist(live_wave) && live_surge > 0.2 && hyd_surge > hyd_calm && abs((hyd_surge - hyd_calm) - expected_delta_kpa) < 0.05, "SSenv_ocean storm surge increases live env_hydrostatic_kpa in env_underwater.dm")
+	eh.ocean_enabled = FALSE
+	SSo.unregister_grid(2)
+	qdel(live_og)
+
+	// 2. SSenv_weather & /datum/env_field_grid.
+	var/datum/subsystem/env_weather/SSw = env_weather_ss()
+	eh.weather_enabled = FALSE
+	var/weather_idle_ticks = SSw.ticks_active
+	smoke_check(isnull(env_weather_grid_for(2, TRUE)) && SSw.step_once(2) == 0 && SSw.ticks_active == weather_idle_ticks, "SSenv_weather idles at O(0) when disabled")
+
+	// Resumable survey_slice/step_slice, bilinear interpolation, and wrap_x periodic wrap.
+	eh.weather_enabled = TRUE
+	eh.weather_wrap_x = FALSE
+	eh.weather_target_val = list(
+		"temp_c" = 20,
+		"dew_c" = 10,
+		"pressure_hpa" = ENV_WEATHER_SEA_LEVEL_HPA,
+		"cloud" = 0.2,
+		"wind_x" = 4,
+		"wind_y" = 0,
+		"precip_rate" = 0,
+		"precip_kind" = ENV_PRECIP_NONE,
+		"water_frac" = 0,
+		"elevation" = 0,
+	)
+	var/datum/env_field_grid/fg = new(2, 16, 16, 4, FALSE)
+	smoke_check(!fg.survey_done && fg.cols == 4 && fg.rows == 4, "env_field_grid starts unsurveyed with 4x4 cells")
+	fg.survey_slice(4)
+	smoke_check(!fg.survey_done && fg.survey_cursor > 1, "env_field_grid survey_slice resumes incrementally")
+	for (var/wsi in 1 to 6)
+		if (fg.survey_done)
+			break
+		fg.survey_slice(4)
+	smoke_check(fg.survey_done, "env_field_grid survey_slice completes 4x4 grid")
+	fg.step_slice(2, 4)
+	smoke_check(fg.step_cursor > 1 && fg.step_cursor <= fg.cols * fg.rows, "env_field_grid step_slice yields mid-grid with resumable cursor")
+	for (var/wst in 1 to 3)
+		fg.step_slice(2, 4)
+	smoke_check(fg.steps >= 1, "env_field_grid step_slice completes full pass and increments steps")
+
+	// Bilinear interpolation across cell centers (cell_size = 4, cols = 4 -> centers at 2.5, 6.5, 10.5, 14.5).
+	for (var/cy in 1 to 4)
+		for (var/cx in 1 to 4)
+			var/fi = fg.index(cx, cy)
+			fg.temp_c[fi] = (cx == 1) ? 10 : ((cx == 2) ? 30 : ((cx == 4) ? 50 : 20))
+			fg.pressure_hpa[fi] = (cx == 1) ? 1000 : 1020
+			fg.soil_moisture[fi] = (cx == 1) ? 0.2 : 0.8
+			fg.wind_x[fi] = (cx == 1) ? 2 : 10
+			fg.wind_y[fi] = (cy == 1) ? 0 : 4
+	var/bt = fg.temp_at(5, 2)
+	var/bp = fg.pressure_hpa_at(5, 2)
+	var/bs = fg.soil_moisture_at(5, 2)
+	var/list/bw = fg.wind_at(5, 2)
+	smoke_check(bt > 10 && bt < 30 && bp > 1000 && bp < 1020 && bs > 0.2 && bs < 0.8 && islist(bw) && bw["x"] > 2 && bw["x"] < 10, "env_field_grid bilinear readers interpolate smoothly between cells")
+
+	// wrap_x = TRUE periodic boundary wrap vs wrap_x = FALSE clamped edge.
+	fg.wrap_x = FALSE
+	var/t_edge_clamp = fg.temp_at(1, 2)
+	fg.wrap_x = TRUE
+	var/t_edge_wrap = fg.temp_at(1, 2)
+	smoke_check(abs(t_edge_clamp - 10) < 0.5 && t_edge_wrap > t_edge_clamp + 5, "env_field_grid wrap_x periodically wraps across east/west boundary")
+	fg.wrap_x = FALSE
+
+	// Soil moisture rain wetting + warm/sunny drying curve clamped 0..1.
+	var/sm_idx = fg.index(1, 1)
+	fg.soil_moisture[sm_idx] = 0.1
+	eh.weather_target_val = list(
+		"temp_c" = 14,
+		"dew_c" = 13,
+		"pressure_hpa" = 1002,
+		"cloud" = 0.9,
+		"wind_x" = 3,
+		"wind_y" = 0,
+		"precip_rate" = 1.0,
+		"precip_kind" = ENV_PRECIP_RAIN,
+		"water_frac" = 0,
+		"elevation" = 0,
+	)
+	for (var/rw in 1 to 6)
+		fg.step_slice(2, 64)
+	var/sm_wet = fg.soil_moisture[sm_idx]
+	for (var/rw2 in 1 to 20)
+		fg.step_slice(4, 64)
+	var/sm_max = fg.soil_moisture[sm_idx]
+	eh.weather_target_val = list(
+		"temp_c" = 36,
+		"dew_c" = 5,
+		"pressure_hpa" = 1022,
+		"cloud" = 0,
+		"wind_x" = 10,
+		"wind_y" = 0,
+		"precip_rate" = 0,
+		"precip_kind" = ENV_PRECIP_NONE,
+		"water_frac" = 0,
+		"elevation" = 0,
+	)
+	for (var/rd in 1 to 6)
+		fg.step_slice(2, 64)
+	var/sm_drying = fg.soil_moisture[sm_idx]
+	for (var/rd2 in 1 to 80)
+		fg.step_slice(5, 64)
+	var/sm_min = fg.soil_moisture[sm_idx]
+	smoke_check(sm_wet > 0.1 && sm_max <= 1 && sm_drying < sm_max && sm_min >= 0 && sm_min < sm_drying, "env_field_grid soil_moisture wets in rain, dries in warm sun, and clamps 0..1")
+
+	// Pure-scalar JSON to_list()/from_list() exact roundtrip.
+	fg.soil_moisture[sm_idx] = 0.42
+	var/list/fg_saved = fg.to_list()
+	var/fg_json = json_encode(fg_saved)
+	smoke_check(istext(fg_json) && length(fg_json) > 20, "env_field_grid to_list produces JSON-safe scalar payload")
+	var/datum/env_field_grid/fg_copy = new
+	smoke_check(fg_copy.from_list(json_decode(fg_json)), "env_field_grid from_list restores serialized state")
+	var/fg_rt_ok = (fg_copy.cols == fg.cols && fg_copy.rows == fg.rows && fg_copy.cell_size == fg.cell_size)
+	fg_rt_ok = fg_rt_ok && (abs(fg_copy.temp_c[sm_idx] - fg.temp_c[sm_idx]) < 0.001)
+	fg_rt_ok = fg_rt_ok && (abs(fg_copy.pressure_hpa[sm_idx] - fg.pressure_hpa[sm_idx]) < 0.001)
+	fg_rt_ok = fg_rt_ok && (abs(fg_copy.soil_moisture[sm_idx] - fg.soil_moisture[sm_idx]) < 0.001)
+	smoke_check(fg_rt_ok, "env_field_grid to_list/from_list preserves exact weather fields")
+	qdel(fg_copy)
+	qdel(fg)
+
+	// Live exterior env_portal _step_zone_to_ambient() pressure & temperature coupling into SSenv_atmos.
+	for (var/x in 1 to 4)
+		for (var/y in 1 to 4)
+			if (x == 1 || x == 4 || y == 1 || y == 4)
+				eh.sealed_cells["[x],[y],2"] = TRUE
+	eh.sealed_cells -= "1,1,2"
+	eh.exterior_cells["1,1,2"] = TRUE
+	eh.default_ambient_id = ENV_AMBIENT_EARTH
+	eh.weather_enabled = TRUE
+	eh.weather_target_val = list(
+		"temp_c" = -15,
+		"dew_c" = -20,
+		"pressure_hpa" = 920,
+		"cloud" = 0.8,
+		"wind_x" = 15,
+		"wind_y" = 0,
+		"precip_rate" = 0.5,
+		"precip_kind" = ENV_PRECIP_SNOW,
+		"water_frac" = 0,
+		"elevation" = 0,
+	)
+	var/datum/env_field_grid/live_fg = env_weather_grid_for(2, TRUE)
+	for (var/ws_live in 1 to 30)
+		SSw.step_once(4)
+	var/turf/r_sw = locate(2, 2, 2)
+	var/turf/hull_e = locate(4, 3, 2)
+	var/datum/env_zone/Z_live = env_zone_at(r_sw, 0, TRUE)
+	Z_live.remove_water(Z_live.water_tiles)
+	Z_live.remove_gas(Z_live.total_moles())
+	Z_live.add_gas(87.3, 328.4, 0, 0, ENV_T20C)
+	var/p_before = Z_live.pressure_kpa()
+	var/t_before = Z_live.temp_k
+	var/datum/env_portal/ext_portal = new(Z_live, null, env_ambient_profile(ENV_AMBIENT_EARTH), hull_e, 0, ENV_PORTAL_OPEN, 1.0)
+	var/datum/subsystem/env_atmos/SSa = env_atmos_ss()
+	for (var/as_i in 1 to 15)
+		SSa.step_once(1)
+	smoke_check(istype(live_fg) && Z_live.pressure_kpa() < p_before - 4 && Z_live.temp_k < t_before - 5, "SSenv_weather live exterior pressure and temperature couple into SSenv_atmos via env_portal")
+	qdel(ext_portal)
+	eh.weather_enabled = FALSE
+	SSw.unregister_grid(2)
+	qdel(live_fg)
+
 	core_hooks_instance = prev_hooks
 	qdel(eh)
 
@@ -4565,3 +4963,506 @@ var/global/list/smoke_heap_log = null
 	asset_ui_instance = prev_ui
 	asset_streamer_instance = prev_streamer
 	qdel(ah)
+
+// ---------------------------------------------------------------------------
+// MFD v2 and Assembly Core smoke test helpers
+
+/datum/smoke_mfd_source
+	var/title_text = "Pure Datum"
+	var/kind_text = "smoke_datum"
+	var/usable = TRUE
+	var/counter = 0
+	var/srev = 1
+	var/static_calls = 0
+	var/last_value = null
+	var/list/last_payload = null
+
+/datum/smoke_mfd_source/mfd_pages(mob/user)
+	return list("MAIN", "DIAG")
+
+/datum/smoke_mfd_source/mfd_kind()
+	return kind_text
+
+/datum/smoke_mfd_source/mfd_title(mob/user)
+	return title_text
+
+/datum/smoke_mfd_source/mfd_usable(mob/user)
+	return usable
+
+/datum/smoke_mfd_source/mfd_reading(page, mob/user, datum/mfd/view)
+	return list("page" = page, "counter" = counter)
+
+/datum/smoke_mfd_source/mfd_static_revision(page, mob/user, datum/mfd/view)
+	return page == "MAIN" ? srev : null
+
+/datum/smoke_mfd_source/mfd_static(page, mob/user, datum/mfd/view)
+	static_calls++
+	return list("schema" = srev, "layout" = "grid")
+
+/datum/smoke_mfd_source/mfd_order(page, order, value, mob/user, datum/mfd/view)
+	if (order == "set_val")
+		last_value = value
+		counter++
+		return null
+	return "Unknown order."
+
+/datum/smoke_mfd_source/mfd_order_payload(page, order, list/payload, value, mob/user, datum/mfd/view)
+	if (order == "set_struct")
+		last_payload = payload.Copy()
+		counter++
+		return null
+	return ..()
+
+/datum/mfd_page_provider/smoke_prov
+	var/tag_val = "a"
+	var/orders_seen = 0
+
+/datum/mfd_page_provider/smoke_prov/New(pid, prio, list/pgs, tag_v)
+	..()
+	provider_id = pid
+	priority = prio
+	pages = pgs
+	tag_val = tag_v
+
+/datum/mfd_page_provider/smoke_prov/provider_reading(datum/source, page, mob/user, datum/mfd/view)
+	return list("provider" = provider_id, "tag" = tag_val, "page" = page)
+
+/datum/mfd_page_provider/smoke_prov/provider_order(datum/source, page, order, value, mob/user, datum/mfd/view)
+	if (order == "ping")
+		orders_seen++
+		return null
+	return "Provider refused."
+
+/datum/smoke_mfd_composed
+	var/list/provs = null
+
+/datum/smoke_mfd_composed/mfd_title(mob/user)
+	return "Composed Source"
+
+/datum/smoke_mfd_composed/mfd_kind()
+	return "composed"
+
+/datum/smoke_mfd_composed/mfd_usable(mob/user)
+	return TRUE
+
+/datum/smoke_mfd_composed/mfd_providers(mob/user)
+	return provs
+
+/datum/smoke_assembly_ear
+	var/mutated_count = 0
+	var/last_reason = null
+	var/installed_count = 0
+	var/removed_count = 0
+	var/saved_count = 0
+
+/datum/smoke_assembly_ear/proc/on_mutated(datum/source, reason, detail)
+	SIGNAL_HANDLER
+	mutated_count++
+	last_reason = reason
+
+/datum/smoke_assembly_ear/proc/on_installed(datum/source, slot_type, datum/part)
+	SIGNAL_HANDLER
+	installed_count++
+
+/datum/smoke_assembly_ear/proc/on_removed(datum/source, slot_type, datum/part)
+	SIGNAL_HANDLER
+	removed_count++
+
+/datum/smoke_assembly_ear/proc/on_plan_saved(datum/source, datum/design_plan/P, mob/user)
+	SIGNAL_HANDLER
+	saved_count++
+
+/datum/assembly_part/smoke_survivor/Destroy(force = FALSE)
+	if (!force)
+		..()
+		return QDEL_HINT_LETMELIVE
+	return ..()
+
+/proc/smoke_run_mfd_v2_and_assembly()
+	// 1. MFD v2: /datum sources, escaping (<, U+2028, U+2029), MD5 digest, ready handshake,
+	//    revisioned static payloads, TIMER_LOOP, configurable max value & payload, close_all extra slots.
+	var/datum/mfd_frame/smoke/frame = mfd_frame()
+	var/mob/smoke_pilot/pilot = new(locate(1, 1, 1))
+	var/mob/smoke_pilot/other_mob = new(locate(1, 1, 1))
+	var/u2028 = json_decode("\"\\u2028\"")
+	var/u2029 = json_decode("\"\\u2029\"")
+
+	var/datum/smoke_mfd_source/dsrc = new
+	dsrc.title_text = "Deck <script>a[u2028]b[u2029]c"
+	smoke_check(isnull(frame.open_display(pilot, dsrc)), "MFD v2 opens pure /datum sources without needing an /atom")
+	var/datum/mfd/dm = frame.display_of(pilot, 1)
+	smoke_check(dm && dm.source == dsrc && dm.page == "MAIN", "MFD v2 display binds pure /datum source on first page")
+	smoke_check(findtext(frame.last_html, "\\u003cscript>") && !findtext(frame.last_html, "<script>") && findtext(frame.last_html, "\\u2028") && findtext(frame.last_html, "\\u2029") && !findtext(frame.last_html, u2028) && !findtext(frame.last_html, u2029), "MFD v2 escapes <, U+2028 and U+2029 in embedded initial JSON")
+	smoke_check(istext(dm.last_reading_digest) && length(dm.last_reading_digest) == 32 && dsrc.static_calls == 1, "show_display initializes 32-char md5 digest and embeds initial static payload once")
+
+	// First poll tick must NOT duplicate-push when nothing changed, and must keep the same TIMER_LOOP id.
+	var/loop_tid = dm.timer
+	var/pushes_before = frame.pushed.len
+	dm.tick()
+	smoke_check(frame.pushed.len == pushes_before && dm.timer == loop_tid && !isnull(timeleft(loop_tid)), "first tick skips duplicate push via md5 digest and reuses single TIMER_LOOP")
+
+	// Before client_ready, a dynamic tick must NOT re-attach unchanged static payload.
+	dsrc.counter++
+	dm.tick()
+	smoke_check(frame.pushed.len == pushes_before + 1 && dsrc.static_calls == 1 && !findtext(frame.pushed[frame.pushed.len], "\"static\""), "pre-ready dynamic tick pushes without re-attaching unchanged static payload")
+
+	// Before client_ready, exceeding frame.repeat triggers a recovery resend WITH static payload.
+	pushes_before = frame.pushed.len
+	dm.last_reading_sent = world.time - frame.repeat - 10
+	dm.tick()
+	smoke_check(frame.pushed.len == pushes_before + 1 && dsrc.static_calls == 2 && findtext(frame.pushed[frame.pushed.len], "\"static\""), "pre-ready repeat resend recovers dropped initial static payload")
+
+	// Client-ready handshake via mfd_ready stops perpetual repeat rebroadcasts forever on stationary displays.
+	dm.handle(pilot, list("mfd" = "mfd_ready"))
+	smoke_check(dm.client_ready == TRUE, "mfd_ready action completes client-ready handshake")
+	pushes_before = frame.pushed.len
+	dm.last_reading_sent = world.time - frame.repeat - 100
+	dm.tick()
+	smoke_check(frame.pushed.len == pushes_before, "ready stationary display stops perpetual repeat rebroadcasts")
+
+	// Dynamic change pushes immediately WITHOUT re-sending unchanged static payload.
+	dsrc.counter++
+	dm.tick()
+	smoke_check(frame.pushed.len == pushes_before + 1 && dsrc.static_calls == 2 && !findtext(frame.pushed[frame.pushed.len], "\"static\""), "dynamic change pushes immediately without resending unchanged static payload")
+
+	// Static revision bump pushes immediately WITH fresh static payload.
+	dsrc.srev++
+	pushes_before = frame.pushed.len
+	dm.tick()
+	smoke_check(frame.pushed.len == pushes_before + 1 && dsrc.static_calls == 3 && findtext(frame.pushed[frame.pushed.len], "\"static\""), "static revision bump pushes updated static payload")
+
+	// Explicit ready sync forces static resend.
+	pushes_before = frame.pushed.len
+	dm.handle(pilot, list("mfd" = "mfd_ready", "sync" = "1"))
+	smoke_check(frame.pushed.len == pushes_before + 1 && dsrc.static_calls == 4 && findtext(frame.pushed[frame.pushed.len], "\"static\""), "mfd_ready with sync=1 forces a full reading including static payload")
+
+	// Configurable max_value_length (> 60 default) and structured JSON payload support.
+	var/long_val = "destination_sector_north_ridge_harbour_channel_approach_vector_0123456789_abcdef"
+	dm.last_order = -100
+	dm.handle(pilot, list("mfd" = "set_val", "p" = "MAIN", "v" = long_val))
+	smoke_check(length(long_val) > 60 && dsrc.last_value == long_val, "MFD v2 accepts values longer than 60 chars within configurable max_value_length")
+	var/too_long = long_val + long_val + long_val + long_val
+	dm.last_order = -100
+	dm.handle(pilot, list("mfd" = "set_val", "p" = "MAIN", "v" = too_long))
+	smoke_check(dsrc.last_value == long_val, "MFD v2 rejects values exceeding max_value_length")
+	dm.last_order = -100
+	dm.handle(pilot, list("mfd" = "set_struct", "p" = "MAIN", "payload" = json_encode(list("target" = "pad_3", "speed" = 18))))
+	smoke_check(islist(dsrc.last_payload) && dsrc.last_payload["target"] == "pad_3" && dsrc.last_payload["speed"] == 18, "MFD v2 decodes structured JSON payload into mfd_order_payload")
+	dm.last_order = -100
+	var/cnt_before_bad = dsrc.counter
+	dm.handle(pilot, list("mfd" = "set_struct", "p" = "MAIN", "payload" = "{bad-json"))
+	dm.handle(pilot, list("mfd" = list("set_val", "set_val"), "p" = "MAIN", "v" = "dup"))
+	smoke_check(dsrc.counter == cnt_before_bad, "MFD v2 safely drops malformed JSON payload and duplicate non-text mfd order params")
+
+	// show_display() on an occupied extra slot qdels the prior display and cancels its TIMER_LOOP.
+	var/datum/mfd/ctx_old = new
+	SET_WEAK_ON(ctx_old, source, dsrc)
+	frame.show_display(pilot, ctx_old, frame.slots + 1)
+	var/ctx_old_tid = ctx_old.timer
+	var/datum/mfd/ctx_slot = new
+	SET_WEAK_ON(ctx_slot, source, dsrc)
+	frame.show_display(pilot, ctx_slot, frame.slots + 1)
+	var/ctx_tid = ctx_slot.timer
+	smoke_check(QDELETED(ctx_old) && isnull(timeleft(ctx_old_tid)) && frame.display_of(pilot, frame.slots + 1) == ctx_slot, "show_display replaces any existing display in the same slot without leaking its TIMER_LOOP")
+	smoke_check(isnull(frame.open_display(other_mob, dsrc)), "second mob can hold its own display")
+	frame.close_all(pilot, dsrc)
+	smoke_check(QDELETED(dm) && QDELETED(ctx_slot) && isnull(timeleft(loop_tid)) && isnull(timeleft(ctx_tid)) && !frame.display_of(pilot, 1) && !frame.display_of(pilot, frame.slots + 1) && frame.display_of(other_mob, 1), "close_all closes ordinary and extra slots for the target mob, cancels TIMER_LOOP timers, and spares other mobs")
+	frame.close_all(other_mob)
+	smoke_check(!length(frame.open), "closing remaining mob empties frame.open")
+
+	// Composable /datum/mfd_page_provider protocol: priority sorting, dedup, reading and order routing.
+	var/datum/mfd_page_provider/smoke_prov/p_late = new("late", 20, list("GUN", "DUP"), "L")
+	var/datum/mfd_page_provider/smoke_prov/p_early = new("early", 5, list("HELM", "DUP"), "E")
+	var/datum/smoke_mfd_composed/comp = new
+	comp.provs = list(p_late, p_early)
+	var/list/c_pages = comp.mfd_pages(pilot)
+	smoke_check(c_pages.len == 3 && c_pages[1] == "HELM" && c_pages[2] == "DUP" && c_pages[3] == "GUN" && comp.mfd_reading("DUP", pilot, null)["provider"] == "early" && comp.mfd_reading("GUN", pilot, null)["provider"] == "late", "mfd_page_provider composes pages sorted by priority, deduplicating overlapping page ids")
+	smoke_check(isnull(comp.mfd_order("GUN", "ping", null, pilot, null)) && p_late.orders_seen == 1 && p_early.orders_seen == 0, "mfd_page_provider routes orders to the owning provider")
+	qdel(comp)
+	qdel(p_late)
+	qdel(p_early)
+	qdel(dsrc)
+
+	// 2. Assembly Core: slot_host.dm
+	var/datum/smoke_bell/sh_host = new
+	var/datum/smoke_assembly_ear/ear = new
+	ear.RegisterSignal(sh_host, COMSIG_ASSEMBLY_MUTATED, TYPE_PROC_REF(/datum/smoke_assembly_ear, on_mutated))
+	ear.RegisterSignal(sh_host, COMSIG_SLOT_INSTALLED, TYPE_PROC_REF(/datum/smoke_assembly_ear, on_installed))
+	ear.RegisterSignal(sh_host, COMSIG_SLOT_REMOVED, TYPE_PROC_REF(/datum/smoke_assembly_ear, on_removed))
+	var/datum/component/slot_host/sh = sh_host.AddComponent(/datum/component/slot_host, list("powerplant" = 1, "utility" = 2), list("powerplant" = 1))
+	smoke_check(istype(sh) && !sh.is_healthy() && ("missing_slot:powerplant:0/1" in sh.faults()), "slot_host reports missing required slots deterministically")
+	var/datum/assembly_part/eng = new("engine_v6", "powerplant", "steel", "factory_a", 120)
+	eng.capabilities = list("propulsion", "power_w" = 300)
+	var/datum/assembly_part/eng2 = new("engine_i4", "powerplant", "steel", null, 80)
+	var/datum/assembly_part/rad = new("radio_mk1", "utility", "alloy", null, 10)
+	rad.capabilities = list("comms", "power_w" = 25)
+	var/datum/assembly_part/lamp = new("lamp_mk1", "utility", "glass", null, 5)
+	lamp.capabilities = list("lighting", "power_w" = 15)
+	smoke_check(sh.install_part(eng) && !sh.install_part(eng2) && sh.can_install(eng2) == "No free powerplant slot.", "slot_host enforces typed slot capacity")
+	smoke_check(sh.install_part(rad) && sh.install_part(lamp) && sh.is_healthy(), "slot_host installs multiple parts up to capacity and clears required fault")
+	smoke_check(sh.has_capability("propulsion") && sh.has_capability("comms") && sh.capability_total("power_w") == 340 && sh.total_mass() == 135, "slot_host aggregates flag and numeric capabilities and total mass")
+	smoke_check(ear.installed_count == 3 && ear.mutated_count == 3, "slot_host emits COMSIG_SLOT_INSTALLED and COMSIG_ASSEMBLY_MUTATED")
+	rad.hp = 40
+	smoke_check("damaged:radio_mk1" in sh.faults(), "slot_host reports deterministic part faults")
+	qdel(lamp)
+	smoke_check(sh.count_in("utility") == 1 && sh.capability_total("power_w") == 325 && ear.removed_count == 1, "slot_host auto-removes qdel'd parts via COMSIG_QDELETED")
+	var/datum/assembly_part/smoke_survivor/surv = new("surv_mod", "utility", "alloy", null, 8)
+	smoke_check(sh.install_part(surv) && sh.count_in("utility") == 2, "slot_host installs QDEL_HINT_LETMELIVE part")
+	qdel(surv)
+	smoke_check(!QDELETED(surv) && sh.slot_of(surv) == "utility" && sh.count_in("utility") == 2, "slot_host keeps surviving QDEL_HINT_LETMELIVE part installed")
+	qdel(surv, TRUE)
+	smoke_check(QDELETED(surv) && isnull(sh.slot_of(surv)) && sh.count_in("utility") == 1, "slot_host detaches part once truly QDELETED")
+	qdel(eng)
+	qdel(eng2)
+	qdel(rad)
+	qdel(sh_host)
+
+	// 3. Assembly Core: bus_graph.dm
+	var/datum/assembly_bus_graph/bg = new
+	bg.add_node(ASSEMBLY_BUS_POWER, "gen", 100, 0, "0,0,0")
+	bg.add_node(ASSEMBLY_BUS_POWER, "relay", 0, 0, "0,1,0")
+	bg.add_node(ASSEMBLY_BUS_POWER, "turret", 0, 50, "0,2,0")
+	bg.add_edge(ASSEMBLY_BUS_POWER, "gen", "relay", FALSE, 30, 0, list("0,1,0"), "pwr_main_a")
+	bg.add_edge(ASSEMBLY_BUS_POWER, "relay", "turret", FALSE, 30, 0, list("0,2,0"), "pwr_main_b")
+	bg.add_edge(ASSEMBLY_BUS_POWER, "gen", "turret", FALSE, 25, 0, list("1,1,0"), "pwr_bypass")
+	bg.add_node(ASSEMBLY_BUS_TORQUE, "motor", 400, 0, "0,0,0")
+	bg.add_node(ASSEMBLY_BUS_TORQUE, "axle", 0, 200, "0,2,0")
+	bg.add_edge(ASSEMBLY_BUS_TORQUE, "motor", "axle", TRUE, 350, 0, list("0,1,0"))
+	bg.add_node(ASSEMBLY_BUS_FUEL, "tank", 50, 0, "0,0,0")
+	bg.add_node(ASSEMBLY_BUS_FUEL, "burn", 0, 20, "0,0,0")
+	bg.add_edge(ASSEMBLY_BUS_FUEL, "tank", "burn", TRUE, 40)
+	bg.add_node(ASSEMBLY_BUS_FLUID, "pump", 30, 0, "0,0,0")
+	bg.add_node(ASSEMBLY_BUS_FLUID, "cool", 0, 15, "0,1,0")
+	bg.add_edge(ASSEMBLY_BUS_FLUID, "pump", "cool", FALSE, 30)
+	bg.add_node(ASSEMBLY_BUS_SIGNAL, "helm", 1, 0, "0,0,0")
+	bg.add_node(ASSEMBLY_BUS_SIGNAL, "rudder", 0, 1, "0,2,0")
+	bg.add_edge(ASSEMBLY_BUS_SIGNAL, "helm", "rudder", TRUE, 1)
+	bg.add_node(ASSEMBLY_BUS_LOAD, "pillar", 200, 0, "0,0,0")
+	bg.add_node(ASSEMBLY_BUS_LOAD, "deck", 0, 120, "0,0,1")
+	bg.add_edge(ASSEMBLY_BUS_LOAD, "pillar", "deck", TRUE, 200)
+
+	var/list/sp = bg.shortest_path(ASSEMBLY_BUS_POWER, "gen", "turret")
+	smoke_check(bg.can_reach(ASSEMBLY_BUS_POWER, "gen", "turret") && sp.len == 2 && bg.max_flow(ASSEMBLY_BUS_POWER, "gen", "turret") == 55, "bus_graph computes reachability, shortest path, and parallel max_flow")
+	smoke_check(bg.can_reach(ASSEMBLY_BUS_TORQUE, "motor", "axle") && !bg.can_reach(ASSEMBLY_BUS_TORQUE, "axle", "motor"), "bus_graph respects directed edges")
+	var/list/pbal = bg.bus_balance(ASSEMBLY_BUS_POWER)
+	smoke_check(!pbal["overloaded"] && pbal["served_demand"] == 50 && bg.bus_types().len == 6 && !length(bg.faults()), "bus_graph balances all 6 typed buses with zero faults when intact")
+	smoke_check(bg.sever_cell("0,1,0") >= 3, "sever_cell severs nodes and via_cells conduits crossing the damaged cell")
+	smoke_check(!bg.can_reach(ASSEMBLY_BUS_TORQUE, "motor", "axle") && bg.max_flow(ASSEMBLY_BUS_POWER, "gen", "turret") == 25, "cell severing cuts routed torque shaft and drops parallel power capacity to bypass branch")
+	var/list/pbal_dmg = bg.bus_balance(ASSEMBLY_BUS_POWER)
+	var/list/tbal_dmg = bg.bus_balance(ASSEMBLY_BUS_TORQUE)
+	smoke_check(pbal_dmg["overloaded"] && pbal_dmg["served_demand"] == 25 && tbal_dmg["overloaded"] && ("axle" in tbal_dmg["unserved_nodes"]), "bus_balance detects overloaded and unserved consumers after damage")
+	bg.repair_cell("0,1,0")
+	smoke_check(bg.can_reach(ASSEMBLY_BUS_TORQUE, "motor", "axle") && bg.max_flow(ASSEMBLY_BUS_POWER, "gen", "turret") == 55 && !length(bg.faults()), "repair_cell restores severed buses cleanly")
+	var/datum/assembly_bus_graph/bg_copy = new
+	bg_copy.from_list(bg.to_list())
+	smoke_check(bg_copy.max_flow(ASSEMBLY_BUS_POWER, "gen", "turret") == 55 && bg_copy.bus_types().len == 6, "bus_graph to_list/from_list roundtrips cleanly")
+	qdel(bg_copy)
+	qdel(bg)
+
+	// Shared-trunk bottleneck test: two 25-demand consumers behind one 30-cap trunk must serve 30 (overloaded), not 50.
+	var/datum/assembly_bus_graph/bg_trunk = new
+	bg_trunk.add_node(ASSEMBLY_BUS_POWER, "gen", 100, 0)
+	bg_trunk.add_node(ASSEMBLY_BUS_POWER, "hub", 0, 0)
+	bg_trunk.add_node(ASSEMBLY_BUS_POWER, "c1", 0, 25)
+	bg_trunk.add_node(ASSEMBLY_BUS_POWER, "c2", 0, 25)
+	bg_trunk.add_edge(ASSEMBLY_BUS_POWER, "gen", "hub", FALSE, 30)
+	bg_trunk.add_edge(ASSEMBLY_BUS_POWER, "hub", "c1", FALSE, 30)
+	bg_trunk.add_edge(ASSEMBLY_BUS_POWER, "hub", "c2", FALSE, 30)
+	var/list/tbal = bg_trunk.bus_balance(ASSEMBLY_BUS_POWER)
+	smoke_check(tbal["served_demand"] == 30 && tbal["overloaded"] && length(tbal["unserved_nodes"]) == 1 && abs(tbal["ratio"] - 0.6) < 0.001, "bus_balance enforces shared trunk bottleneck capacity via multi-source/multi-sink max-flow")
+	qdel(bg_trunk)
+
+	// 4. Assembly Core: blueprint.dm (3D multi-storey, skinned edges, BOM, stages, C13ASM/2, diff)
+	var/datum/assembly_blueprint/bp = new
+	bp.name = "Modular Utility Rig"
+	bp.domain = "vehicle"
+	bp.body_kind = ASSEMBLY_BODY_MOBILE_GRID
+	bp.skin = "industrial_olive"
+
+	var/datum/assembly_cell_spec/c_hold = bp.set_cell(0, 0, -1, "hull", "steel", "industrial_olive", 60)
+	c_hold.set_undercarriage("skid", "steel", null, FALSE, 20)
+	var/datum/assembly_cell_spec/c_front = bp.set_cell(0, 0, 0, "frame", "steel", "industrial_olive", 50)
+	c_front.set_edge("N", "windshield", "glass", "industrial_olive", 5, 35, 10)
+	c_front.set_edge("W", "door_glazed", "steel", "industrial_olive", 10, 40, 15)
+	c_front.set_roof("roof_plate", "steel", "industrial_olive", 2, 20)
+	c_front.set_undercarriage("wheel_heavy", "rubber", null, TRUE, 25)
+	c_front.set_slot_capacity("powerplant", 1)
+	c_front.set_slot_capacity("seat", 1)
+	c_front.add_slot_part("powerplant", "engine_diesel", "steel", "industrial_olive", 100, list("propulsion", "power_w" = 250))
+	c_front.add_slot_part("seat", "driver_seat", "cloth", null, 20, list("seats" = 1))
+	var/datum/assembly_cell_spec/c_wing = bp.set_cell(1, 0, 0, "frame", "steel", "industrial_olive", 40)
+	c_wing.set_edge("E", "panel_armour", "steel", "industrial_olive", 25, 80, 30)
+	var/datum/assembly_cell_spec/c_top = bp.set_cell(0, 0, 1, "deck", "aluminium", "industrial_olive", 30)
+	c_top.add_slot_part("turret", "mount_light", "steel", null, 40, list("turret" = 1))
+	bp.add_bus_node(ASSEMBLY_BUS_POWER, "alt", 250, 0, "0,0,0")
+	bp.add_bus_node(ASSEMBLY_BUS_POWER, "turret_drive", 0, 100, "0,0,1")
+	bp.add_bus_edge(ASSEMBLY_BUS_POWER, "alt", "turret_drive", TRUE, 200, 0, list("0,0,0", "0,0,1"))
+
+	var/list/bnds = bp.cell_bounds()
+	smoke_check(bnds["count"] == 4 && bnds["min_storey"] == -1 && bnds["max_storey"] == 1 && bnds["max_x"] == 1, "blueprint tracks 3D non-rectangular bounds across negative and positive storeys")
+	var/list/bom = bp.compile_bom()
+	smoke_check(bom["total_parts"] == 14 && bom["materials"]["steel"] >= 8, "blueprint compiles deterministic BOM totals")
+	var/list/stages = bp.compile_stages()
+	smoke_check(stages.len == 6 && stages[1]["stage"] == "base" && stages[1]["steps"][1]["storey"] == -1 && stages[1]["steps"][stages[1]["steps"].len]["storey"] == 1 && stages[6]["stage"] == "buses", "blueprint compiles topological build stages with lower storeys before upper storeys")
+	var/code_a = bp.encode()
+	smoke_check(findtext(code_a, "C13ASM/2:") == 1, "blueprint encodes with C13ASM/2 canonical prefix")
+	var/list/dec_errs = list()
+	var/datum/assembly_blueprint/bp_dec = assembly_blueprint_decode(code_a, dec_errs)
+	smoke_check(istype(bp_dec) && !dec_errs.len && bp_dec.encode() == code_a && bp.diff_against(bp_dec)["identical"], "C13ASM/2 decode roundtrips byte-for-byte identically")
+	// Tampering check: altering payload triggers checksum failure.
+	var/tampered = replacetext(code_a, "Modular Utility Rig", "Tampered Utility Rig")
+	var/list/bad_errs = list()
+	smoke_check(isnull(assembly_blueprint_decode(tampered, bad_errs)) && bad_errs.len >= 1, "C13ASM/2 decoder rejects tampered payload checksums")
+
+	// Insertion-order invariance: reverse cell/edge/slot insertion yields identical canonical encoding.
+	var/datum/assembly_blueprint/bp_rev = new
+	bp_rev.name = bp.name
+	bp_rev.domain = bp.domain
+	bp_rev.body_kind = bp.body_kind
+	bp_rev.skin = bp.skin
+	var/datum/assembly_cell_spec/r_top = bp_rev.set_cell(0, 0, 1, "deck", "aluminium", "industrial_olive", 30)
+	r_top.add_slot_part("turret", "mount_light", "steel", null, 40, list("turret" = 1))
+	var/datum/assembly_cell_spec/r_wing = bp_rev.set_cell(1, 0, 0, "frame", "steel", "industrial_olive", 40)
+	r_wing.set_edge("E", "panel_armour", "steel", "industrial_olive", 25, 80, 30)
+	var/datum/assembly_cell_spec/r_front = bp_rev.set_cell(0, 0, 0, "frame", "steel", "industrial_olive", 50)
+	r_front.set_edge("W", "door_glazed", "steel", "industrial_olive", 10, 40, 15)
+	r_front.set_edge("N", "windshield", "glass", "industrial_olive", 5, 35, 10)
+	r_front.set_roof("roof_plate", "steel", "industrial_olive", 2, 20)
+	r_front.set_undercarriage("wheel_heavy", "rubber", null, TRUE, 25)
+	r_front.set_slot_capacity("seat", 1)
+	r_front.set_slot_capacity("powerplant", 1)
+	r_front.add_slot_part("seat", "driver_seat", "cloth", null, 20, list("seats" = 1))
+	r_front.add_slot_part("powerplant", "engine_diesel", "steel", "industrial_olive", 100, list("propulsion", "power_w" = 250))
+	var/datum/assembly_cell_spec/r_hold = bp_rev.set_cell(0, 0, -1, "hull", "steel", "industrial_olive", 60)
+	r_hold.set_undercarriage("skid", "steel", null, FALSE, 20)
+	bp_rev.add_bus_node(ASSEMBLY_BUS_POWER, "turret_drive", 0, 100, "0,0,1")
+	bp_rev.add_bus_node(ASSEMBLY_BUS_POWER, "alt", 250, 0, "0,0,0")
+	bp_rev.add_bus_edge(ASSEMBLY_BUS_POWER, "alt", "turret_drive", TRUE, 200, 0, list("0,0,0", "0,0,1"))
+	smoke_check(bp_rev.encode() == code_a, "C13ASM/2 canonical encoding is independent of cell, edge, slot, and bus insertion order")
+	qdel(bp_rev)
+	qdel(bp_dec)
+
+	// Undirected bus edge endpoint canonicalization: (b, a) encodes identically to (a, b).
+	var/datum/assembly_blueprint/bp_u1 = new
+	bp_u1.set_cell(0, 0, 0, "frame", "steel")
+	bp_u1.add_bus_edge(ASSEMBLY_BUS_POWER, "alpha", "beta", FALSE, 50, 0, list("0,0,0", "1,0,0"))
+	var/datum/assembly_blueprint/bp_u2 = new
+	bp_u2.set_cell(0, 0, 0, "frame", "steel")
+	bp_u2.add_bus_edge(ASSEMBLY_BUS_POWER, "beta", "alpha", FALSE, 50, 0, list("1,0,0", "0,0,0"))
+	smoke_check(bp_u1.encode() == bp_u2.encode(), "C13ASM/2 canonicalizes reversed undirected bus endpoints and via_cells identically")
+	qdel(bp_u1)
+	qdel(bp_u2)
+
+	// 5. Assembly Core: assembly.dm (5 body kinds, instantiate/survey parity, dirty cache, MFD + virtual preview)
+	for (var/bk in list(ASSEMBLY_BODY_STATIC, ASSEMBLY_BODY_MOBILE_GRID, ASSEMBLY_BODY_RAIL_CONSIST, ASSEMBLY_BODY_TURF_HULL, ASSEMBLY_BODY_SINGLE_ATOM))
+		var/datum/assembly_body/btest = assembly_body_for_kind(bk)
+		smoke_check(istype(btest) && btest.body_kind == bk, "assembly_body_for_kind builds [bk] body")
+		qdel(btest)
+
+	var/datum/assembly/asm = assembly_instantiate(bp)
+	smoke_check(istype(asm) && asm.body.body_kind == ASSEMBLY_BODY_MOBILE_GRID && asm.body.mobile, "assembly_instantiate builds runtime assembly matching blueprint body kind")
+	var/datum/assembly_blueprint/surveyed = asm.survey_blueprint()
+	smoke_check(surveyed.encode() == code_a && asm.diff_against_blueprint()["identical"], "assembly instantiate -> survey roundtrips losslessly with zero diff")
+	qdel(surveyed)
+
+	// Dirty-cached mass, 3D CoM, and capabilities via COMSIG_ASSEMBLY_MUTATED.
+	var/m0 = asm.total_mass()
+	var/list/com0 = asm.center_of_mass()
+	var/recomp1 = asm.stats_recomputes
+	var/m0_again = asm.total_mass()
+	var/list/caps0 = asm.capabilities()
+	smoke_check(m0 == 460 && m0_again == 460 && asm.stats_recomputes == recomp1 && caps0["power_w"] == 250 && caps0["seats"] == 1 && com0["lx"] > 0, "assembly caches mass, 3D CoM, and capabilities without recomputing on steady reads")
+	asm.set_extra_mass("cargo", 140, 2, 0, 1)
+	var/m1 = asm.total_mass()
+	var/list/com1 = asm.center_of_mass()
+	smoke_check(m1 == 600 && asm.stats_recomputes == recomp1 + 1 && com1["lx"] > com0["lx"] && com1["storey"] > com0["storey"], "assembly invalidates and recomputes mass and 3D CoM on COMSIG_ASSEMBLY_MUTATED")
+	asm.clear_extra_mass("cargo")
+
+	// Component-contributed MFD page provider on live assembly.
+	var/datum/mfd_page_provider/smoke_prov/turret_prov = new("turret_ctrl", 30, list("TURRET"), "T")
+	var/datum/assembly_cell/live_top = asm.get_cell(0, 0, 1)
+	var/datum/assembly_part/live_mount = live_top.slot_host.first_in("turret")
+	live_mount.mfd_providers = list(turret_prov)
+	smoke_check(isnull(frame.open_display(pilot, asm)), "live /datum/assembly opens directly in MFD v2")
+	var/datum/mfd/asm_mfd = frame.display_of(pilot, 1)
+	var/list/asm_pages = asm_mfd.pages()
+	var/list/asm_read = asm_mfd.reading()
+	smoke_check(("STATUS" in asm_pages) && ("BUSES" in asm_pages) && ("TURRET" in asm_pages) && asm_read["d"]["mass"] == 460 && asm_read["d"]["healthy"] && !isnull(asm_read["static_rev"]), "assembly automatically composes default overview and installed component MFD page providers")
+	frame.close_all(pilot)
+
+	// Mutating live assembly (removing an edge and severing a bus cell) shows exact lossless diff.
+	var/datum/assembly_cell/live_front = asm.get_cell(0, 0, 0)
+	live_front.clear_edge("W")
+	asm.bus_graph.sever_cell("0,0,1")
+	var/list/diff = asm.diff_against_blueprint()
+	smoke_check(!diff["identical"] && diff["missing_edges"].len == 1 && diff["missing_edges"][1]["side"] == "W" && diff["damaged_buses"].len >= 1, "diff_against_blueprint reports exact missing edges and damaged bus links against live state")
+
+	// Virtual blueprint MFD preview adapter.
+	var/datum/assembly_blueprint_preview/prev = new(bp)
+	smoke_check(isnull(frame.open_display(pilot, prev)), "virtual blueprint preview adapter opens directly in MFD v2")
+	var/datum/mfd/prev_mfd = frame.display_of(pilot, 1)
+	var/list/prev_read = prev_mfd.reading()
+	var/datum/mfd_page_provider/prev_prov = prev.mfd_provider_for_page("STATUS", pilot)
+	var/list/prev_sorted = prev.mfd_sorted_providers(pilot)
+	smoke_check(istype(prev_prov, /datum/mfd_page_provider/assembly_overview) && islist(prev_sorted) && prev_sorted.len >= 1, "virtual blueprint preview delegates mfd_provider_for_page and mfd_sorted_providers to virtual assembly")
+	smoke_check(findtext(prev_read["title"], "(Preview)") && prev_read["d"]["preview"] == TRUE && prev_read["d"]["mass"] == 460 && prev.mfd_order("STATUS", "anything", null, pilot, prev_mfd) == "Blueprint preview is read-only.", "virtual blueprint MFD preview renders live provider schema in read-only preview mode")
+	frame.close_all(pilot)
+	qdel(prev)
+
+	// Removing an owned_part from a cell's slot_host relinquishes ownership so qdel(asm) spares it.
+	smoke_check(live_top.slot_host.remove_part(live_mount), "removing a blueprint-instantiated part from slot_host succeeds")
+	qdel(asm)
+	smoke_check(!QDELETED(live_mount), "removed blueprint-instantiated part survives assembly_cell/Destroy()")
+	qdel(live_mount)
+	qdel(turret_prov)
+
+	// 6. Assembly Core: design_plan.dm (piece_plan, design_plan, design_session)
+	var/datum/piece_plan/pp = bp.to_piece_plan()
+	var/pp_int_costs = TRUE
+	for (var/list/st in pp.stages)
+		var/list/sc = st["cost"]
+		for (var/mk in sc)
+			if (!isnum(sc[mk]) || sc[mk] != round(sc[mk]))
+				pp_int_costs = FALSE
+	smoke_check(istype(pp) && pp.total_pieces() == bom["total_parts"] && pp_int_costs && json_encode(pp.total_cost()) == json_encode(bom["materials"]) && !pp.is_complete(0) && pp.is_complete(pp.total_pieces()), "blueprint compiles cleanly to /datum/piece_plan with exact integer per-piece costs matching BOM")
+	var/datum/piece_plan/pp_custom = new
+	pp_custom.name = "Workshop Jig"
+	pp_custom.add_stage("Chassis", 2, list("steel" = 3), "frame", "frame")
+	pp_custom.add_stage("Finish", 1, list("glass" = 2), "glass", "pane")
+	var/list/paid = list()
+	var/list/pay1 = pp_custom.apply_payment(0, paid, "steel", 2)
+	var/list/pay2 = pp_custom.apply_payment(0, paid, "steel", 5)
+	smoke_check(pp_custom.total_pieces() == 3 && pp_custom.total_cost()["steel"] == 6 && pay1["taken"] == 2 && !pay1["complete"] && pay2["taken"] == 1 && pay2["complete"] && pp_custom.index_of(pp_custom.next_piece(2)) == 2 && pp_custom.stage_progress(2)["1"] == 2 && findtext(pp_custom.progress_text(2, list()), "Stage 2 of 2"), "piece_plan handles payments, stage progress, and readable progress text")
+	var/datum/piece_plan/pp_restored = new
+	pp_restored.from_list(pp_custom.to_list())
+	smoke_check(pp_restored.name == "Workshop Jig" && pp_restored.total_pieces() == 3, "piece_plan to_list/from_list roundtrips cleanly")
+	qdel(pp_restored)
+	qdel(pp_custom)
+	qdel(pp)
+
+	var/datum/design_plan/dplan = new
+	dplan.kind = "vehicle"
+	ear.RegisterSignal(dplan, COMSIG_DESIGN_PLAN_SAVED, TYPE_PROC_REF(/datum/smoke_assembly_ear, on_plan_saved))
+	dplan.set_blueprint(bp, FALSE)
+	dplan.set_site_binding(list("x" = 2, "y" = 2, "z" = 1, "dir" = NORTH))
+	var/list/figs = dplan.figures()
+	smoke_check(dplan.is_valid() && dplan.has_site_binding() && figs["mass"] == 460 && figs["stages"] == 6, "design_plan exposes validation, structured figures, and unified site bindings")
+
+	var/datum/design_session/sess = design_sessions().open_session(pilot, dplan, "vehicle", null, "planner_win")
+	smoke_check(istype(sess) && design_sessions().get_session(pilot, "vehicle") == sess && !sess.is_dirty(), "design_sessions registry opens and tracks session cleanly")
+	smoke_check(sess.snapshot_undo(), "design_session snapshots undo state")
+	bp.set_cell(2, 0, 0, "frame", "steel", null, 30)
+	smoke_check(sess.is_dirty(), "design_session detects unsaved plan edits")
+	smoke_check(sess.undo(pilot) && !sess.is_dirty() && isnull(dplan.blueprint.get_cell(2, 0, 0)), "design_session undo restores prior blueprint state")
+	smoke_check(sess.redo(pilot) && sess.is_dirty() && istype(dplan.blueprint.get_cell(2, 0, 0), /datum/assembly_cell_spec), "design_session redo reapplies undone blueprint state")
+	smoke_check(sess.save(pilot) && !sess.is_dirty() && ear.saved_count == 1, "design_session save emits COMSIG_DESIGN_PLAN_SAVED and clears dirty state")
+	var/datum/assembly_blueprint_preview/plan_prev = dplan.create_mfd_preview()
+	smoke_check(istype(plan_prev) && plan_prev.mfd_usable(pilot), "design_plan creates a virtual MFD preview directly")
+	qdel(plan_prev)
+	smoke_check(design_sessions().close_all_for(pilot) == 1 && !length(design_sessions().sessions_of(pilot)), "design_sessions close_all_for cleans up all sessions for viewer")
+
+	qdel(dplan)
+	qdel(bp)
+	qdel(ear)
+	qdel(pilot)
+	qdel(other_mob)

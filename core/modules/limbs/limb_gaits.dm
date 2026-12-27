@@ -6,6 +6,8 @@
 
 /// Tenths of a second after the last move before the legs stop.
 #define LIMB_GAIT_STOP 1.5
+/// Most gait tracks kept before forgetting the older half.
+#define LIMB_GAIT_TRACKS_MOST 1000
 
 /// Gait = list(degrees a leg swings, pixels of ground one round covers, shortest round in tenths of a second).
 var/global/list/limb_gait_sizes = null
@@ -74,12 +76,13 @@ var/global/list/limb_gait_tracks = null
 /obj/effect/limb_rig/proc/gait_loop(phase, length, busy)
 	loop_all(gait_track(gait), phase, length / LIMB_KEYS, busy ? "lower" : null)
 	if (shadow_shown)
-		animate(shadow, alpha = 0, time = 1)
+		animate(shadow)
+		shadow.alpha = 0
 		sync_shadow(FALSE)
 	if (pixel_w || pixel_z)
 		animate(src, pixel_w = 0, pixel_z = 0, time = 1)
 	var/list/arms = pose
-	pose = gait_pose(gait, 0)
+	pose = gait_pose(gait, phase * 360 / LIMB_KEYS)
 	if (busy)
 		pose = half_pose(arms, "upper")
 	pose_key = null
@@ -87,7 +90,9 @@ var/global/list/limb_gait_tracks = null
 
 /// Returns the key of its round the gait is at.
 /obj/effect/limb_rig/proc/gait_phase()
-	return round(((world.time - gait_start) / gait_round) * LIMB_KEYS) % LIMB_KEYS
+	if (gait_round <= 0)
+		return 0
+	return ((round(((world.time - gait_start) / gait_round) * LIMB_KEYS) % LIMB_KEYS) + LIMB_KEYS) % LIMB_KEYS
 
 /// Runs every piece round LIMB_KEYS keys, each from pose_matrices(), for as long as it lasts from the key phase, or only the "upper" or "lower" half of the body. time is that between two keys.
 /obj/effect/limb_rig/proc/loop_all(list/tracks, phase, time, only = null)
@@ -155,20 +160,21 @@ var/global/list/limb_gait_tracks = null
 
 /// Runs a piece round the transforms of its joint for as long as it lasts, from the key phase. Returns FALSE when the joint is constant across every key and only needed a snap.
 /proc/limb_loop(atom/movable/P, list/tracks, joint, phase, time)
+	var/tlen = tracks.len
 	var/list/at = tracks[phase + 1]
 	var/matrix/M0 = at[joint]
 	var/same = TRUE
-	for (var/i = 1 to tracks.len)
-		var/matrix/Mi = tracks[i][joint]
-		if (!limb_same_matrix(M0, Mi))
+	for (var/i = 1 to tlen)
+		var/list/frame = tracks[i]
+		if (!limb_same_matrix(M0, frame[joint]))
 			same = FALSE
 			break
 	animate(P)
 	P.transform = M0
 	if (same)
 		return FALSE
-	for (var/i = 1 to tracks.len)
-		at = tracks[(phase + i) % tracks.len + 1]
+	for (var/i = 1 to tlen)
+		at = tracks[(phase + i) % tlen + 1]
 		if (i == 1)
 			animate(P, transform = at[joint], time = time, loop = -1)
 		else
@@ -190,14 +196,18 @@ var/global/list/limb_gait_tracks = null
 /// Returns the keys of a gait for the way this rig faces, worked out once for everybody who looks the same.
 /obj/effect/limb_rig/proc/gait_track(which)
 	var/holder = pose_holder_key(null)
-	var/key = "[which] [holder]"
-	LAZYINITLIST(limb_gait_tracks)
-	if (holder && limb_gait_tracks[key])
-		return limb_gait_tracks[key]
+	var/key = null
+	if (holder)
+		key = "[which] [holder]"
+		LAZYINITLIST(limb_gait_tracks)
+		if (limb_gait_tracks[key])
+			return limb_gait_tracks[key]
 	. = list()
 	for (var/i = 0 to LIMB_KEYS - 1)
 		. += list(work_out_pose(gait_pose(which, i * 360 / LIMB_KEYS)))
 	if (holder)
+		if (limb_gait_tracks.len > LIMB_GAIT_TRACKS_MOST)
+			limb_gait_tracks.Cut(1, LIMB_GAIT_TRACKS_MOST / 2)
 		limb_gait_tracks[key] = .
 
 /// Returns the pose of a gait at an angle of its round. The right leg is forward at 90 and lifted at 0.
@@ -256,3 +266,4 @@ var/global/list/limb_gait_tracks = null
 	return P
 
 #undef LIMB_GAIT_STOP
+#undef LIMB_GAIT_TRACKS_MOST

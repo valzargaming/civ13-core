@@ -98,6 +98,8 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/tmp/token_url = null
 	var/tmp/list/clients_by_key = null // voice key -> client
 	var/tmp/list/keys_by_client = null // REF(client) -> voice key
+	var/tmp/list/virtual_by_key = null // voice key -> list("mob", "ckey", "talk", "team_talk", "radio_talk")
+	var/tmp/list/virtual_keys_by_mob = null // REF(mob) -> voice key
 	var/tmp/list/of_age = null // voice key -> TRUE when its join link confirmed Discord's minimum age
 	var/tmp/list/poll_ids = null // poll id -> voice key
 	var/tmp/list/answers = null // voice key -> list("at", "gen", "hear", ...)
@@ -182,15 +184,19 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/static/regex/web = regex(@"^https?:/{2}[^\s/?#@]+(/[^\s?#]*)?$", "i")
 	return web.Find(url) ? url : null
 
+/// TRUE when key is a well-formed 32-64 char URL-safe voice secret.
+/datum/discord_voice/proc/valid_key(key)
+	if (!istext(key) || length(key) < DISCORD_VOICE_KEY_MIN || length(key) > DISCORD_VOICE_KEY_MAX)
+		return FALSE
+	var/static/regex/urlsafe = regex(@"^[A-Za-z0-9_-]+$")
+	return urlsafe.Find(key) ? TRUE : FALSE
+
 /// The voice key in a join link's topic text, or null. Anything malformed is ignored.
 /datum/discord_voice/proc/key_from_topic(topic)
 	if (!istext(topic) || !length(topic) || length(topic) > 2048)
 		return null
 	var/key = params2list(topic)["civ13_voice"]
-	if (!istext(key) || length(key) < DISCORD_VOICE_KEY_MIN || length(key) > DISCORD_VOICE_KEY_MAX)
-		return null
-	var/static/regex/urlsafe = regex(@"^[A-Za-z0-9_-]+$")
-	return urlsafe.Find(key) ? key : null
+	return valid_key(key) ? key : null
 
 /// TRUE when a join link's topic text confirms Discord's minimum age. Only the exact value "1" counts.
 /datum/discord_voice/proc/age_from_topic(topic)
@@ -245,12 +251,14 @@ var/global/datum/discord_voice/discord_voice_instance = null
 // ---------------------------------------------------------------------------
 // Clients
 
-/// Links voice key to C unless another client already holds it. age_confirmed is age_from_topic() of the
-/// same join link. TRUE when linked.
+/// Links voice key to C unless another client or virtual player already holds it. age_confirmed is
+/// age_from_topic() of the same join link. TRUE when linked.
 /datum/discord_voice/proc/attach(client/C, key, age_confirmed = FALSE)
-	if (!C || !key)
+	if (!C || !valid_key(key))
 		return FALSE
 	if (clients_by_key && clients_by_key[key] && clients_by_key[key] != C)
+		return FALSE
+	if (virtual_by_key && virtual_by_key[key])
 		return FALSE
 	empty_ack_at = null
 	sent_empty = FALSE
@@ -264,13 +272,45 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		LAZYSET(of_age, key, TRUE)
 	else
 		LAZYREMOVE(of_age, key)
+	ensure_roster_timer()
+	return TRUE
+
+/// Links voice key to a non-client mob M (for example a web-client play session) under account_ckey.
+/// account_ckey must normalize to 1-30 lowercase alphanumerics matching the bot roster contract.
+/datum/discord_voice/proc/attach_mob(mob/M, account_ckey, key, age_confirmed = FALSE)
+	if (!ismob(M) || QDELETED(M) || M.client || !valid_key(key) || !istext(account_ckey))
+		return FALSE
+	var/clean = lowertext(account_ckey)
+	var/static/regex/valid_ckey = regex(@"^[a-z0-9]{1,30}$")
+	if (!valid_ckey.Find(clean) || is_guest_account(clean))
+		return FALSE
+	if (clients_by_key && clients_by_key[key])
+		return FALSE
+	var/list/existing = virtual_by_key ? virtual_by_key[key] : null
+	if (islist(existing) && existing["mob"] != M)
+		return FALSE
+	empty_ack_at = null
+	sent_empty = FALSE
+	var/old = virtual_keys_by_mob ? virtual_keys_by_mob[REF(M)] : null
+	if (old && old != key)
+		forget(old)
+	LAZYSET(virtual_by_key, key, list("mob" = M, "ckey" = clean, "talk" = FALSE, "team_talk" = FALSE, "radio_talk" = FALSE))
+	LAZYSET(virtual_keys_by_mob, REF(M), key)
+	LAZYSET(poll_ids, poll_id(key), key)
+	if (age_confirmed)
+		LAZYSET(of_age, key, TRUE)
+	else
+		LAZYREMOVE(of_age, key)
+	ensure_roster_timer()
+	return TRUE
+
+/datum/discord_voice/proc/ensure_roster_timer()
 	if (!roster_timer)
 #ifdef TIMER_STOPPABLE
 		roster_timer = addtimer(CALLBACK(src, PROC_REF(roster_tick)), roster_interval, TIMER_LOOP | TIMER_STOPPABLE)
 #else
 		roster_timer = addtimer(CALLBACK(src, PROC_REF(roster_tick)), roster_interval, TIMER_LOOP)
 #endif
-	return TRUE
 
 /// Unlinks C and forgets its voice state.
 /datum/discord_voice/proc/detach(client/C)
@@ -279,13 +319,38 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		return
 	forget(key)
 
-/// Drops everything kept for voice key, also when its client is already gone. A client that has joined
-/// with another key since keeps that one.
+/// Unlinks a virtual (non-client) mob M and forgets its voice state.
+/datum/discord_voice/proc/detach_mob(mob/M)
+	if (!M || !virtual_keys_by_mob)
+		return
+	var/key = virtual_keys_by_mob[REF(M)]
+	if (!key)
+		return
+	forget(key)
+
+/// Updates held talk state ("talk", "team_talk", or "radio_talk") for a virtual mob voice participant.
+/datum/discord_voice/proc/set_mob_holding(mob/M, action, held)
+	if (!M || !virtual_keys_by_mob || !(action in list("talk", "team_talk", "radio_talk")))
+		return FALSE
+	var/key = virtual_keys_by_mob[REF(M)]
+	var/list/entry = key && virtual_by_key ? virtual_by_key[key] : null
+	if (!islist(entry) || entry["mob"] != M)
+		return FALSE
+	entry[action] = held ? TRUE : FALSE
+	return TRUE
+
+/// Drops everything kept for voice key, also when its client or mob is already gone. A client or mob
+/// that has attached another key since keeps that one.
 /datum/discord_voice/proc/forget(key)
 	LAZYREMOVE(clients_by_key, key)
 	for (var/ref in keys_by_client)
 		if (keys_by_client[ref] == key)
 			LAZYREMOVE(keys_by_client, ref)
+			break
+	LAZYREMOVE(virtual_by_key, key)
+	for (var/mref in virtual_keys_by_mob)
+		if (virtual_keys_by_mob[mref] == key)
+			LAZYREMOVE(virtual_keys_by_mob, mref)
 			break
 	LAZYREMOVE(poll_ids, poll_id(key))
 	LAZYREMOVE(of_age, key)
@@ -357,10 +422,17 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	LAZYREMOVE(answers, key)
 	return TRUE
 
-/// Returns the speak range in tiles for mob M based on its client's chosen mode.
+/// Returns the active voice key for mob M (client or virtual session), or null.
+/datum/discord_voice/proc/mob_key_of(mob/M)
+	if (!M)
+		return null
+	if (M.client)
+		return key_of(M.client)
+	return virtual_keys_by_mob ? virtual_keys_by_mob[REF(M)] : null
+
+/// Returns the speak range in tiles for mob M based on its chosen mode.
 /datum/discord_voice/proc/mob_speak_range(mob/M)
-	var/key = M && M.client ? key_of(M.client) : null
-	return speak_range_tiles(mode_of(key))
+	return speak_range_tiles(mode_of(mob_key_of(M)))
 
 /// The voice key C joined with, or null.
 /datum/discord_voice/proc/key_of(client/C)
@@ -371,6 +443,14 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/key = key_of(C)
 	return key && clients_by_key && clients_by_key[key] == C && !is_guest_account(C.ckey) ? TRUE : FALSE
 
+/// TRUE when virtual voice key still refers to a live, un-cliented mob.
+/datum/discord_voice/proc/virtual_eligible(key)
+	var/list/entry = key && virtual_by_key ? virtual_by_key[key] : null
+	if (!islist(entry))
+		return FALSE
+	var/mob/M = entry["mob"]
+	return M && !QDELETED(M) && !M.client && virtual_keys_by_mob && virtual_keys_by_mob[REF(M)] == key && istext(entry["ckey"]) && length(entry["ckey"]) ? TRUE : FALSE
+
 /// The Discord user id C is heard as, or null until the bot has answered with one.
 /datum/discord_voice/proc/voice_id(client/C)
 	if (!eligible(C) || !ids)
@@ -378,9 +458,22 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/id = ids[C.ckey]
 	return is_discord_id(id) ? id : null
 
+/// The Discord user id a virtual voice key is heard as, or null until the bot has answered.
+/datum/discord_voice/proc/virtual_voice_id(key)
+	if (!virtual_eligible(key) || !ids)
+		return null
+	var/list/entry = virtual_by_key[key]
+	var/id = ids[entry["ckey"]]
+	return is_discord_id(id) ? id : null
+
 /// The Discord user id M's player is heard as, or null when nobody using voice plays it.
 /datum/discord_voice/proc/speaker_id(mob/M)
-	return M && M.client ? voice_id(M.client) : null
+	if (!M)
+		return null
+	if (M.client)
+		return voice_id(M.client)
+	var/key = virtual_keys_by_mob ? virtual_keys_by_mob[REF(M)] : null
+	return key ? virtual_voice_id(key) : null
 
 /// Reads the bot's roster answer: {"ids": {ckey: Discord user id}}. TRUE when it was valid.
 /datum/discord_voice/proc/take_ids(body)
@@ -403,11 +496,9 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	answers = null
 	return TRUE
 
-/// C's generation, which grows when their body changes or dies, so the launcher drops old volumes at once.
-/datum/discord_voice/proc/generation(client/C)
-	var/key = key_of(C)
+/// Generation for a voice key + mob, growing when their body changes or dies.
+/datum/discord_voice/proc/generation_for(key, mob/M)
 	var/list/entry = generations ? generations[key] : null
-	var/mob/M = C.mob
 	var/alive = can_hear(M) ? TRUE : FALSE
 	if (!entry)
 		entry = list("gen" = 1, "mob" = M, "alive" = alive)
@@ -417,6 +508,10 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		entry["mob"] = M
 		entry["alive"] = alive
 	return entry["gen"]
+
+/// C's generation, which grows when their body changes or dies, so the launcher drops old volumes at once.
+/datum/discord_voice/proc/generation(client/C)
+	return generation_for(key_of(C), C.mob)
 
 /// Direct LOS hearing ("hear") and short-range muffled wall occlusion ("muffle") for listener.
 /datum/discord_voice/proc/audible_detailed(mob/listener)
@@ -466,7 +561,7 @@ var/global/datum/discord_voice/discord_voice_instance = null
 /// listener_id -> speaker_id -> list("gain" = 0..100, "muffle" = 0..100, "channel" = "p"|"r"|"t").
 /datum/discord_voice/proc/voice_matrix()
 	var/list/matrix = list()
-	if (!clients_by_key)
+	if (!clients_by_key && !virtual_by_key)
 		return matrix
 	var/list/members = list()
 	for (var/key in clients_by_key)
@@ -476,9 +571,21 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		var/id = voice_id(C)
 		if (!id)
 			continue
-		members += list(list("key" = key, "client" = C, "id" = id, "mob" = C.mob, "team" = can_hear(C.mob) ? team_of(C.mob) : null))
+		members += list(list("key" = key, "client" = C, "virtual" = null, "id" = id, "mob" = C.mob, "team" = can_hear(C.mob) ? team_of(C.mob) : null))
 		if (members.len >= DISCORD_VOICE_MATRIX_MAX)
 			break
+	if (members.len < DISCORD_VOICE_MATRIX_MAX)
+		for (var/vkey in virtual_by_key)
+			if (!virtual_eligible(vkey))
+				continue
+			var/vid = virtual_voice_id(vkey)
+			if (!vid)
+				continue
+			var/list/ventry = virtual_by_key[vkey]
+			var/mob/vmob = ventry["mob"]
+			members += list(list("key" = vkey, "client" = null, "virtual" = ventry, "id" = vid, "mob" = vmob, "team" = can_hear(vmob) ? team_of(vmob) : null))
+			if (members.len >= DISCORD_VOICE_MATRIX_MAX)
+				break
 	for (var/list/L in members)
 		var/mob/lmob = L["mob"]
 		var/lid = L["id"]
@@ -494,9 +601,10 @@ var/global/datum/discord_voice/discord_voice_instance = null
 			var/sid = S["id"]
 			if (sid == lid || !can_speak(S["mob"]))
 				continue
+			var/team_held = S["client"] ? holding(S["client"], "team_talk") : (islist(S["virtual"]) && S["virtual"]["team_talk"])
 			if (radio_map && radio_map[sid])
 				row[sid] = list("gain" = 100, "muffle" = 0, "channel" = "r")
-			else if (lteam && S["team"] == lteam && holding(S["client"], "team_talk"))
+			else if (lteam && S["team"] == lteam && team_held)
 				row[sid] = list("gain" = 100, "muffle" = 0, "channel" = "t")
 			else if (hear_map && hear_map[sid])
 				row[sid] = list("gain" = hear_map[sid], "muffle" = muffle_map && muffle_map[sid] ? muffle_map[sid] : 0, "channel" = "p")
@@ -507,22 +615,28 @@ var/global/datum/discord_voice/discord_voice_instance = null
 /// The launcher's answer for voice key, as JSON text.
 /datum/discord_voice/proc/state(key)
 	var/client/C = clients_by_key ? clients_by_key[key] : null
-	var/id = voice_id(C)
+	var/list/ventry = !C && virtual_by_key ? virtual_by_key[key] : null
+	var/is_ready = C ? eligible(C) : virtual_eligible(key)
+	var/id = C ? voice_id(C) : virtual_voice_id(key)
 	if (!id)
-		var/list/waiting = list("v" = 1, "gen" = 0, "ready" = eligible(C) ? 0 : -1)
-		if (eligible(C) && token_url)
+		var/list/waiting = list("v" = 1, "gen" = 0, "ready" = is_ready ? 0 : -1)
+		if (is_ready && token_url)
 			waiting["token_url"] = token_url
 		return json_encode(waiting)
+	var/mob/M = C ? C.mob : ventry["mob"]
 	var/list/cached = answers ? answers[key] : null
 	if (!cached || world.time < cached["at"] || world.time >= cached["at"] + state_cache)
 		if (enable_voice_controls)
-			var/list/detail = audible_detailed(C.mob)
-			var/list/radio_hear = radio_audible(C.mob)
-			cached = list("at" = world.time, "gen" = generation(C), "hear" = detail["hear"], "muffle" = detail["muffle"], "radio_hear" = islist(radio_hear) ? radio_hear : list())
+			var/list/detail = audible_detailed(M)
+			var/list/radio_hear = radio_audible(M)
+			cached = list("at" = world.time, "gen" = generation_for(key, M), "hear" = detail["hear"], "muffle" = detail["muffle"], "radio_hear" = islist(radio_hear) ? radio_hear : list())
 		else
-			cached = list("at" = world.time, "gen" = generation(C), "hear" = audible(C.mob))
+			cached = list("at" = world.time, "gen" = generation_for(key, M), "hear" = audible(M))
 		LAZYSET(answers, key, cached)
-	var/speak = can_speak(C.mob)
+	var/speak = can_speak(M)
+	var/talk_held = C ? holding(C, "talk") : (ventry["talk"] ? TRUE : FALSE)
+	var/radio_held = C ? holding(C, "radio_talk") : (ventry["radio_talk"] ? TRUE : FALSE)
+	var/team_held = C ? holding(C, "team_talk") : (ventry["team_talk"] ? TRUE : FALSE)
 	var/list/answer = list("v" = 1, "gen" = cached["gen"], "me" = id, "hear" = cached["hear"])
 	if (enable_voice_controls)
 		answer["muffle"] = cached["muffle"]
@@ -530,20 +644,20 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	answer["speak"] = speak ? 1 : 0
 	if (enable_voice_controls)
 		answer["mode"] = mode_of(key)
-		answer["talk"] = speak && holding(C, "talk") ? 1 : 0
-		answer["radio_talk"] = speak && holding(C, "radio_talk") ? 1 : 0
-		radio_state(C.mob, answer)
+		answer["talk"] = speak && talk_held ? 1 : 0
+		answer["radio_talk"] = speak && radio_held ? 1 : 0
+		radio_state(M, answer)
 		answer["self_mute"] = is_self_muted(key) ? 1 : 0
 		answer["self_deaf"] = is_self_deafened(key) ? 1 : 0
 		answer["in_game_volume"] = volume_of(key)
 	else
-		answer["talk"] = speak && holding(C, "talk") ? 1 : 0
+		answer["talk"] = speak && talk_held ? 1 : 0
 	if (token_url)
 		answer["token_url"] = token_url
-	var/team = team_of(C.mob)
-	if (team && can_hear(C.mob))
+	var/team = team_of(M)
+	if (team && can_hear(M))
 		answer["team"] = team
-		answer["team_talk"] = speak && holding(C, "team_talk") ? 1 : 0
+		answer["team_talk"] = speak && team_held ? 1 : 0
 	return json_encode(answer)
 
 /// Answers a launcher's civ13_voice_state poll. Faster polls for one key get nothing back, never a ban.
@@ -568,12 +682,22 @@ var/global/datum/discord_voice/discord_voice_instance = null
 /// "age" = 1 only when their join link confirmed it.
 /datum/discord_voice/proc/roster()
 	. = list()
+	var/list/entries = list()
 	for (var/key in clients_by_key)
 		var/client/C = clients_by_key[key]
 		if (!eligible(C))
 			continue
-		var/team = can_hear(C.mob) ? team_of(C.mob) : null
-		var/list/member = list("ckey" = C.ckey, "key" = key, "team" = team ? team : "")
+		entries += list(list("key" = key, "ckey" = C.ckey, "mob" = C.mob))
+	for (var/vkey in virtual_by_key)
+		if (!virtual_eligible(vkey))
+			continue
+		var/list/ventry = virtual_by_key[vkey]
+		entries += list(list("key" = vkey, "ckey" = ventry["ckey"], "mob" = ventry["mob"]))
+	for (var/list/entry in entries)
+		var/key = entry["key"]
+		var/mob/M = entry["mob"]
+		var/team = can_hear(M) ? team_of(M) : null
+		var/list/member = list("ckey" = entry["ckey"], "key" = key, "team" = team ? team : "")
 		if (of_age && of_age[key])
 			member["age"] = 1
 		. += list(member)
@@ -599,8 +723,8 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		return FALSE
 	return sent_at >= empty_ack_at + empty_linger
 
-/// Drops stale clients and sends the roster when it is due. Stops once nobody is left and the bot has
-/// emptied its lobbies.
+/// Drops stale clients and virtual sessions, and sends the roster when it is due. Stops once nobody
+/// is left and the bot has emptied its lobbies.
 /datum/discord_voice/proc/roster_tick()
 	set waitfor = FALSE
 	if (clients_by_key)
@@ -608,6 +732,10 @@ var/global/datum/discord_voice/discord_voice_instance = null
 			var/client/C = clients_by_key[key]
 			if (!C || key_of(C) != key)
 				forget(key)
+	if (virtual_by_key)
+		for (var/vkey in virtual_by_key.Copy())
+			if (!virtual_eligible(vkey))
+				forget(vkey)
 	if (roster_busy || !roster_url || !roster_key)
 		return
 	var/body = roster_body()
@@ -617,7 +745,7 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	last_roster = body
 	var/sent_at = world.time
 	last_roster_at = sent_at
-	sent_empty = !length(clients_by_key)
+	sent_empty = !length(clients_by_key) && !length(virtual_by_key)
 	var/reply = null
 	// A failing HTTP client is an unanswered roster: it must not hold every later one back.
 	try
@@ -628,7 +756,7 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	if (!take_ids(reply))
 		last_roster = null // retry on the next tick
 		return
-	if (sent_empty && !length(clients_by_key) && empty_delivery_done(sent_at, world.time) && roster_timer)
+	if (sent_empty && !length(clients_by_key) && !length(virtual_by_key) && empty_delivery_done(sent_at, world.time) && roster_timer)
 		deltimer(roster_timer)
 		roster_timer = null
 		empty_ack_at = null

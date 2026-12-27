@@ -258,6 +258,7 @@ var/global/list/tilt_wall_direct_overlays = null // lazy: 1-pass BLEND_DEFAULT w
 			var/lit_f = tilt_lit(I.floor_info[2], flat_f)
 			if (I.faced)
 				I.faced = FALSE
+				I.appearance_flags &= ~KEEP_TOGETHER
 				I.overlays = null
 				I.icon = I.floor_info[1]
 				I.icon_state = ""
@@ -287,6 +288,7 @@ var/global/list/tilt_wall_direct_overlays = null // lazy: 1-pass BLEND_DEFAULT w
 			if (is_roof)
 				if (I.faced)
 					I.faced = FALSE
+					I.appearance_flags &= ~KEEP_TOGETHER
 					I.overlays = null
 					I.icon = tilt_wall_cut(I.tex_info[1], 1, 32, walls_ic)
 					I.icon_state = ""
@@ -298,6 +300,7 @@ var/global/list/tilt_wall_direct_overlays = null // lazy: 1-pass BLEND_DEFAULT w
 				if (I.overlays.len >= 3)
 					ov += I.overlays[3]
 				I.faced = FALSE
+				I.appearance_flags &= ~KEEP_TOGETHER
 				I.icon = null
 				I.icon_state = ""
 				I.overlays = ov
@@ -483,6 +486,10 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	return null
 
 /datum/free_view/proc/fv_wall_texture(atom/A)
+	return null
+
+/// Returns list(material, colour) for the top of wall on T, or null for the plain dark one a building's walls have.
+/datum/free_view/proc/fv_wall_top(turf/T, atom/wall)
 	return null
 
 /datum/free_view/proc/fv_roof_texture(atom/A)
@@ -784,14 +791,16 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			I.color = tilt_lit(piece[7], light)
 			continue
 		tilt_shade(I, piece_shade(piece), tic, wic)
-		var/list/laid = tilt_laid(I)
-		if (piece[2] != "laid" && laid.len)
-			var/list/over = I.overlays.Copy()
-			var/mutable_appearance/M = new(over[over.len])
-			if (M.blend_mode != BLEND_MULTIPLY && !M.icon)
-				M.color = light
-				over[over.len] = M
-				I.overlays = over
+		if (piece[2] != "laid")
+			var/list/laid = tilt_laid(I)
+			var/image/free_view_picture/FP = istype(I, /image/free_view_picture) ? I : null
+			if (laid.len && !(FP && FP.tex_info && laid.len <= 1))
+				var/list/over = I.overlays.Copy()
+				var/mutable_appearance/M = new(over[over.len])
+				if (M.blend_mode != BLEND_MULTIPLY && !M.icon && (M.appearance_flags & RESET_COLOR))
+					M.color = light
+					over[over.len] = M
+					I.overlays = over
 
 // ---------------------------------------------------------------------------
 // Raised piece drawing (including Wave 2 hoisted draw_raised_fast())
@@ -945,7 +954,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		var/l1 = S1 ? (tdx * S1[1] + tdy * S1[2]) : 0
 		var/l2 = S2 ? (tdx * S2[1] + tdy * S2[2]) : 0
 		var/l3 = S3 ? (tdx * S3[1] + tdy * S3[2]) : 0
-		var/layer_moves = steps && (abs(l2 - l1) > 0.00001 || (n >= 3 && abs(l3 - l2) > 0.00001))
+		var/layer_moves = steps && (abs(l2 - l1) > 0.00001 || (n >= 3 && abs(l3 - l2) > 0.00001) || (n >= 4 && (tdx || tdy)))
 		for (var/list/piece as anything in pieces)
 			if (!piece[8])
 				continue
@@ -1088,7 +1097,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		var/l1 = S1 ? (tdx * S1[1] + tdy * S1[2]) : 0
 		var/l2 = S2 ? (tdx * S2[1] + tdy * S2[2]) : 0
 		var/l3 = S3 ? (tdx * S3[1] + tdy * S3[2]) : 0
-		var/slayer_moves = steps && (abs(l2 - l1) > 0.00001 || (n >= 3 && abs(l3 - l2) > 0.00001))
+		var/slayer_moves = steps && (abs(l2 - l1) > 0.00001 || (n >= 3 && abs(l3 - l2) > 0.00001) || (n >= 4 && (tdx || tdy)))
 		var/afx
 		var/afy
 		switch (q)
@@ -1299,12 +1308,12 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	var/list/loft_blanked = fv_loft_blanked()
 	var/seen_sides = sides_seen()
 	for (var/turf/T in raised)
-		if (get_dist(T, centre) > reach)
+		if (T.z != centre.z || get_dist(T, centre) > reach)
 			for (var/list/piece as anything in raised[T][TILT_REC_PIECES])
 				gone += piece[1]
 			raised -= T
 	for (var/turf/T in raised_blanks)
-		if (get_dist(T, centre) > reach)
+		if (T.z != centre.z || get_dist(T, centre) > reach)
 			var/list/blist = raised_blanks[T]
 			if (islist(blist))
 				for (var/atom/A as anything in blist)
@@ -1313,11 +1322,16 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			raised_blanks_inv -= T
 			raised_blanks_los -= T
 	for (var/turf/T in scanned)
-		if (get_dist(T, centre) > reach)
+		if (T.z != centre.z || get_dist(T, centre) > reach)
 			scanned -= T
 			stamps -= T
 			marks -= T
 			sites -= T
+	if (lights.len > tiles.len + 64)
+		var/light_reach = reach + 4
+		for (var/turf/T as anything in lights)
+			if (T.z != centre.z || get_dist(T, centre) > light_reach)
+				lights -= T
 	for (var/turf/T as anything in tiles)
 		var/stale = world.time >= scanned[T]
 		if (stale)
@@ -1662,6 +1676,25 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		if (N && scanned[N])
 			scanned[N] = 1
 	raised_from = null
+
+/// Draws T afresh at the next look when a wall, window or the like was set up or taken away there, not when its scan runs out seconds later.
+/datum/free_view/proc/tile_changed(turf/T)
+	if (!T || !scanned[T])
+		return
+	var/stood = sites[T]
+	read_site(T)
+	if (stood || sites[T])
+		door_moved(T)
+	else
+		scanned[T] = 1
+
+/// Notifies every tilted viewer that something was built or taken down on T. Games call it wherever a wall, window or floor changes.
+/proc/free_views_tile_changed(turf/T)
+	if (!T)
+		return
+	for (var/client/C in core_hooks().free_view_clients())
+		if (C.view_squash != 1 && C.free_view)
+			C.free_view.tile_changed(T)
 
 /// Notifies every tilted viewer that door A opened or shut so it and its wall redraw immediately.
 /proc/free_views_door_moved(atom/A)
@@ -2102,6 +2135,10 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		var/atom/hung = s || lintel ? base : (opening || wall)
 		var/buried_top = !stub && !lintel && ((s < max_s && walls["[s + 1]"]) || (s == top && has_roof))
 		var/need_over = !s && !lintel
+		// A door, window or built wall is hidden by a picture of its own: the game may hide it too, from a storey over it, and of the pictures that hide one thing a client draws only the newest.
+		if (need_over && !isturf(hung))
+			. += list(blank_piece(hung))
+			need_over = FALSE
 		var/emitted_over = FALSE
 		for (var/side in next)
 			if (cull_back && !opening && ((side == "left" && !(seen_sides & left_dir)) || (side == "right" && !(seen_sides & right_dir))))
@@ -2117,7 +2154,8 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 				emitted_over = TRUE
 			. += list(raised_piece(hung, stub ? null : opening, tilt_darken(inside ? style[4] : colour, side == "front" ? 0.1 : 0.3), side, up, tall, TILT_FACE, s, use_over, faced, inside ? style[3] : texture))
 		if (!buried_top)
-			. += list(raised_piece(hung, null, tilt_darken(colour, 0.4), "top", up + tall, 0, TILT_TOP, s, need_over, opening || lintel ? map_turn_atom_turf(wall) : null))
+			var/list/lid = opening || lintel ? null : fv_wall_top(T, wall)
+			. += list(raised_piece(hung, null, lid ? lid[2] : tilt_darken(colour, 0.4), "top", up + tall, 0, TILT_TOP, s, need_over, opening || lintel ? map_turn_atom_turf(wall) : null, lid ? lid[1] : null))
 		else if (need_over && !emitted_over)
 			. += list(blank_piece(hung))
 	var/atom/car = T == centre ? fv_ride_floor() : null
@@ -2254,9 +2292,10 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	I.icon_dx = 0
 	I.icon_dy = 0
 	I.plain_pos = TRUE
+	var/high = 0
 	if (!isnull(ground_base))
 		var/turf/ht = isturf(hung) ? hung : map_turn_atom_turf(hung)
-		var/high = fv_ground_of(ht)
+		high = fv_ground_of(ht)
 		if (side != "top" && !storey && ground_corners && ground_corners[ht])
 			var/list/C = ground_corners[ht]
 			var/low = min(C[1], C[2], C[3], C[4])
@@ -2274,7 +2313,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	I.layer = tilt_layer(hung, storey, part)
 	I.override = over
 	if (texture)
-		var/w_up = storey ? up - storey * TILT_STOREY : (side == "top" ? 0 : max(0, up))
+		var/w_up = side == "top" ? 0 : max(0, up - high - storey * TILT_STOREY) // from the foot of its storey, however high the ground is
 		var/w_tall = side == "top" ? 0 : tall
 		I.tex_info = list(texture, w_up, w_tall)
 		var/flat_t = tilt_uniform_rgb(shade)

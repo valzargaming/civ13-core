@@ -947,7 +947,16 @@ var/global/datum/discord_activity/discord_activity_instance = null
 
 /// Called when discord_play op="stop" ends play for W.
 /datum/discord_activity/proc/on_play_stop(datum/A, datum/discord_watch/W, mob/M, list/req)
+#ifdef CORE_HAS_DISCORD_VOICE
+	discord_voice().detach_mob(M)
+#endif
 	close_all_windows(W)
+
+/// Returns the voice roster ckey (1-30 lowercase alnum) for a web-client participant.
+/// Games may override this to return the player's verified BYOND ckey so Dream Seeker and web
+/// play share the same voice identity; defaults to "d<discord_id>".
+/datum/discord_activity/proc/voice_account_ckey(datum/discord_watch/W, mob/M)
+	return W && W.discord_id ? "d[W.discord_id]" : null
 
 /// Handles game-specific discord_play ops (such as "setup", "join", etc.).
 /// Return a response list if handled, or null to fail with invalid_args.
@@ -1748,6 +1757,28 @@ var/global/datum/discord_activity/discord_activity_instance = null
 			W.busy = TRUE
 			on_play_stop(A, W, M, req)
 			return list("ok" = TRUE, "playing" = 0)
+		if ("voice_attach")
+#ifdef CORE_HAS_DISCORD_VOICE
+			if (!W.playing)
+				fail("not_playing", "Press Play before attaching voice chat.")
+			var/vkey = req["key"]
+			var/vage = text2num("[req["age"]]") == 1 ? TRUE : FALSE
+			if (!discord_voice().valid_key(vkey))
+				fail("invalid_args", "Malformed voice key.")
+			if (!vage)
+				fail("refused", "Discord minimum age confirmation is required for voice chat.")
+			var/vckey = voice_account_ckey(W, M)
+			if (!discord_voice().attach_mob(M, vckey, vkey, TRUE))
+				fail("refused", "Could not attach voice chat for this character.")
+			return list("ok" = TRUE, "voice" = 1)
+#else
+			fail("unconfigured", "Voice chat is not enabled on this world.")
+#endif
+		if ("voice_detach")
+#ifdef CORE_HAS_DISCORD_VOICE
+			discord_voice().detach_mob(M)
+#endif
+			return list("ok" = TRUE, "voice" = 0)
 		if ("commands")
 			return build_commands(W, M)
 		if ("menu")
@@ -1762,6 +1793,14 @@ var/global/datum/discord_activity/discord_activity_instance = null
 			for (var/list/row in inputs)
 				if (!islist(row))
 					continue
+#ifdef CORE_HAS_DISCORD_VOICE
+				var/vdo = row["do"]
+				if (vdo == "voice_talk" || vdo == "voice_team" || vdo == "voice_radio")
+					var/vaction = vdo == "voice_talk" ? "talk" : (vdo == "voice_team" ? "team_talk" : "radio_talk")
+					if (discord_voice().set_mob_holding(M, vaction, text2num("[row["held"]]") ? TRUE : FALSE))
+						applied++
+					continue
+#endif
 				if (apply_play_input(W, M, row))
 					applied++
 			W.busy = TRUE

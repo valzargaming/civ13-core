@@ -4,6 +4,7 @@
 
 /// Icon, state, facing and kind = list(degrees clockwise from straight up that a held picture points, side its edge is on).
 var/global/list/limb_axis_cache = null
+#define LIMB_AXIS_CACHE_MOST 2000
 
 // The farthest pixel tells the way a sword or a spear points, but the muzzle of a
 // pistol lies level with the hand while the barrel slants, and the far corner of an
@@ -13,23 +14,28 @@ var/global/list/limb_axis_cache = null
 /proc/limb_held_axis(image/I, facing, list/hold, kind)
 	if (!I || !I.icon)
 		return list(0, 0)
-	var/key = "\ref[I.icon]-[I.icon_state]-[facing]-[hold[1]]-[hold[2]]-[kind]"
+	var/key = "\ref[I.icon]-[I.icon_state]-[facing]-[hold[1]]-[hold[2]]-[I.pixel_x]-[I.pixel_y]-[kind]"
 	LAZYINITLIST(limb_axis_cache)
 	if (!limb_axis_cache[key])
 		var/icon/held = icon(I.icon, I.icon_state, facing, 1)
+		var/w = held.Width() || 32
+		var/h = held.Height() || 32
+		var/cx = (w + 1) / 2 - I.pixel_x + hold[1]
+		var/cy = (h + 1) / 2 - I.pixel_y + hold[2]
 		var/ahead = facing == EAST ? 1 : (facing == WEST ? -1 : 0)
 		var/best = 0
 		var/axis = 0
-		/// "x,y" = list(x, y) from the hold.
-		var/list/spots = list()
+		var/list/spot_x = list()
+		var/list/spot_y = list()
 		var/list/muzzle = null
-		for (var/px = 1 to held.Width())
-			for (var/py = 1 to held.Height())
+		for (var/px = 1 to w)
+			var/dx = px - cx
+			for (var/py = 1 to h)
 				if (!held.GetPixel(px, py))
 					continue
-				var/dx = px - (held.Width() + 1) / 2 + I.pixel_x - hold[1]
-				var/dy = py - (held.Height() + 1) / 2 + I.pixel_y - hold[2]
-				spots["[px],[py]"] = list(dx, dy)
+				var/dy = py - cy
+				spot_x += dx
+				spot_y += dy
 				var/far = sqrt(dx * dx + dy * dy)
 				// The muzzle is ahead of the hand and the stock behind it; a blade is above the hand and its pommel below.
 				if (kind == "gun" ? dx * ahead < 0 : dy < 0)
@@ -40,24 +46,32 @@ var/global/list/limb_axis_cache = null
 					axis = dx || dy ? 90 - limb_atan(dx, dy) : 0
 		var/off = 0
 		if (kind)
-			var/list/found = limb_long_line(spots, axis, best, kind == "gun" ? muzzle : null)
+			var/list/found = limb_long_line(spot_x, spot_y, axis, best, kind == "gun" ? muzzle : null)
 			axis = found[1]
 			off = found[2]
 		var/across = 0
 		var/many = 0
-		for (var/k in spots)
-			var/list/at = spots[k]
-			if (at[1] * sin(axis) + at[2] * cos(axis) > best * 0.4)
-				across += at[1] * cos(axis) - at[2] * sin(axis) - off
+		var/axis_s = sin(axis)
+		var/axis_c = cos(axis)
+		var/limit = best * 0.4
+		for (var/i = 1 to spot_x.len)
+			var/sx = spot_x[i]
+			var/sy = spot_y[i]
+			if (sx * axis_s + sy * axis_c > limit)
+				across += sx * axis_c - sy * axis_s - off
 				many++
 		var/edge = many ? across / many : 0
+		if (limb_axis_cache.len > LIMB_AXIS_CACHE_MOST)
+			limb_axis_cache.Cut(1, LIMB_AXIS_CACHE_MOST / 2)
 		limb_axis_cache[key] = list(axis, kind == "gun" || abs(edge) < 0.5 ? 0 : (edge > 0 ? 1 : -1))
 	return limb_axis_cache[key]
 
 /// Returns list(way, pixels beside the hold) of the line within some degrees of axis that meets most of a picture: back from the muzzle, or out along a handle when there is none.
-/proc/limb_long_line(list/spots, axis, length, list/muzzle)
+/proc/limb_long_line(list/spot_x, list/spot_y, axis, length, list/muzzle)
 	var/widest = muzzle ? 60 : 45
 	var/beside = muzzle ? 1 : 2
+	var/n = spot_x.len
+	var/max_along = length * 0.7
 	/// Each line tried, a list(way, pixels beside), and how much of the picture it meets.
 	var/list/lines = list()
 	var/list/scores = list()
@@ -65,17 +79,27 @@ var/global/list/limb_axis_cache = null
 	for (var/way = axis - widest to axis + widest step 5)
 		var/x = sin(way)
 		var/y = cos(way)
+		var/mx = muzzle ? muzzle[1] * x + muzzle[2] * y : 0
+		var/my = muzzle ? muzzle[1] * y - muzzle[2] * x : 0
 		for (var/off = -beside to beside)
 			var/list/met = list()
-			for (var/k in spots)
-				var/list/at = spots[k]
-				var/along = at[1] * x + at[2] * y
-				var/across = at[1] * y - at[2] * x - off
-				if (muzzle)
-					along = muzzle[1] * x + muzzle[2] * y - along
-					across -= muzzle[1] * y - muzzle[2] * x
-				if (abs(across) <= 0.6 && (muzzle ? along > -0.5 && along < length : along > 0 && along <= length * 0.7))
-					met["[round(along, 1)]"] = TRUE
+			if (muzzle)
+				var/bias = my + off
+				for (var/i = 1 to n)
+					var/sx = spot_x[i]
+					var/sy = spot_y[i]
+					var/along = mx - (sx * x + sy * y)
+					var/across = sx * y - sy * x - bias
+					if (abs(across) <= 0.6 && along > -0.5 && along < length)
+						met["[round(along, 1)]"] = TRUE
+			else
+				for (var/i = 1 to n)
+					var/sx = spot_x[i]
+					var/sy = spot_y[i]
+					var/along = sx * x + sy * y
+					var/across = sx * y - sy * x - off
+					if (abs(across) <= 0.6 && along > 0 && along <= max_along)
+						met["[round(along, 1)]"] = TRUE
 			// A line through the muzzle or the hand is likelier than one beside it.
 			var/score = met.len - abs(off) * 0.25
 			lines += list(list(way, off))
@@ -106,5 +130,7 @@ var/global/list/limb_axis_cache = null
 /proc/limb_atan(x, y)
 	if (!x && !y)
 		return 0
-	var/a = arccos(x / sqrt(x * x + y * y))
+	var/a = arccos(max(-1, min(1, x / sqrt(x * x + y * y))))
 	return y >= 0 ? a : -a
+
+#undef LIMB_AXIS_CACHE_MOST
