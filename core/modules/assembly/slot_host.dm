@@ -167,8 +167,8 @@
 /datum/component/slot_host/Destroy(force = FALSE)
 	if (part_to_slot)
 		for (var/datum/part in part_to_slot.Copy())
-			if (!QDELETED(part))
-				UnregisterSignal(part, COMSIG_QDELETING)
+			if (part)
+				UnregisterSignal(part, COMSIG_QDELETED)
 		part_to_slot = null
 	installed = null
 	slot_caps = null
@@ -298,7 +298,7 @@
 		installed[resolved] = bucket
 	bucket += part
 	LAZYSET(part_to_slot, part, resolved)
-	RegisterSignal(part, COMSIG_QDELETING, PROC_REF(on_part_qdeleting), TRUE)
+	RegisterSignal(part, COMSIG_QDELETED, PROC_REF(on_part_qdeleted), TRUE)
 	capabilities_dirty = TRUE
 	part.on_slot_installed(parent, resolved)
 	on_installed(part, resolved, user)
@@ -318,8 +318,7 @@
 		bucket -= part
 		if (!bucket.len)
 			LAZYREMOVE(installed, slot_type)
-	if (!QDELETED(part))
-		UnregisterSignal(part, COMSIG_QDELETING)
+	UnregisterSignal(part, COMSIG_QDELETED)
 	capabilities_dirty = TRUE
 	if (!QDELETED(part))
 		part.on_slot_removed(parent, slot_type)
@@ -329,7 +328,7 @@
 		SEND_SIGNAL(parent, COMSIG_ASSEMBLY_MUTATED, "slot_removed", list("slot" = slot_type, "part" = part))
 	return TRUE
 
-/datum/component/slot_host/proc/on_part_qdeleting(datum/source, force)
+/datum/component/slot_host/proc/on_part_qdeleted(datum/source, force)
 	SIGNAL_HANDLER
 	remove_part(source, null, FALSE)
 

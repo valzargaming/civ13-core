@@ -316,6 +316,9 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 /// Shows D, a new display that has its source, to M in slot and starts its readings. A game's own kind of
 /// display may use a slot past `slots`, clear of the ordinary ones.
 /datum/mfd_frame/proc/show_display(mob/M, datum/mfd/D, slot)
+	var/datum/mfd/existing = display_of(M, slot)
+	if (existing && existing != D && !QDELETED(existing))
+		qdel(existing)
 	SET_WEAK_ON(D, viewer, M)
 	D.slot = slot
 	D.open_key = "\ref[M]#[slot]"
@@ -474,11 +477,12 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 	var/list/R = reading()
 	var/base_json = json_encode(R)
 	var/digest = md5(base_json)
-	if (!force && digest == last_reading_digest && (client_ready || world.time - last_reading_sent < F.repeat))
+	var/is_repeat = (!force && digest == last_reading_digest)
+	if (is_repeat && (client_ready || world.time - last_reading_sent < F.repeat))
 		return FALSE
 	last_reading_digest = digest
 	last_reading_sent = world.time
-	var/json = attach_static(R, force_static || !client_ready) ? json_encode(R) : base_json
+	var/json = attach_static(R, force_static || is_repeat) ? json_encode(R) : base_json
 	F.push(viewer, window(), "mfdData", json)
 	return TRUE
 
@@ -513,13 +517,14 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 		qdel(src)
 		return
 	var/order = href_list["mfd"]
-	if (!order || !usable())
+	if (!istext(order) || !length(order) || !usable())
 		return
 	// Client-ready handshake: never throttled and independent of active page.
 	if (order == "mfd_ready")
 		mark_ready(href_list["sync"] == "1")
 		return
-	var/max_len = source.mfd_max_value_length(href_list["p"], order, M)
+	var/page_arg = istext(href_list["p"]) ? href_list["p"] : null
+	var/max_len = source.mfd_max_value_length(page_arg, order, M)
 	if (!isnum(max_len) || max_len < 1)
 		max_len = F.max_value_length
 	var/value = href_list["v"]

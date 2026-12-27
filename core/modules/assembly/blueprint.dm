@@ -516,6 +516,10 @@
 		return FALSE
 	if (from_id == to_id)
 		return FALSE
+	if (!directed && sorttextEx(from_id, to_id) < 0)
+		var/tmp_id = from_id
+		from_id = to_id
+		to_id = tmp_id
 	var/eid = (istext(edge_id) && length(edge_id)) ? edge_id : assembly_bus_edge_id(bus_type, from_id, to_id, directed)
 	var/list/row = list("bus" = bus_type, "from" = from_id, "to" = to_id)
 	if (directed)
@@ -525,7 +529,7 @@
 	if (isnum(loss) && loss > 0)
 		row["loss"] = clamp(loss, 0, 1)
 	if (islist(via_cells) && via_cells.len)
-		row["via"] = via_cells.Copy()
+		row["via"] = directed ? via_cells.Copy() : assembly_sort_cell_keys(via_cells)
 	if (eid != assembly_bus_edge_id(bus_type, from_id, to_id, directed))
 		row["id"] = eid
 	if (!enabled)
@@ -730,6 +734,8 @@
 	return stages
 
 /// Compiles this blueprint into a /datum/piece_plan for staged piece-by-piece construction.
+/// Steps within each topological stage are grouped by identical cost profile so every piece has
+/// exact integer material costs and total_cost() matches `compile_bom()["materials"]` exactly.
 /datum/assembly_blueprint/proc/to_piece_plan(list/cost_catalog = null)
 #ifdef SPACEMAN_DMM
 	set SpacemanDMM_return_type = /datum/piece_plan // checked by DreamChecker; nothing at compile time
@@ -738,15 +744,26 @@
 	P.name = name
 	P.blurb = "Assembly blueprint ([domain])"
 	for (var/list/st in compile_stages(cost_catalog))
-		var/count = st["count"]
-		var/list/per_piece = list()
-		var/list/st_cost = st["cost"]
-		if (islist(st_cost) && count > 0)
-			for (var/mk in st_cost)
-				// Average rounded up to at least 1 if total >= count, else store exact per-piece share.
-				var/share = st_cost[mk] / count
-				per_piece[mk] = share
-		P.add_stage(st["name"], count, per_piece, st["stage"], "piece", list("stage_id" = st["stage"], "depends_on" = st["depends_on"]))
+		var/list/steps = st["steps"]
+		if (!islist(steps) || !steps.len)
+			continue
+		var/list/group_order = list()
+		var/list/group_counts = list()
+		var/list/group_costs = list()
+		for (var/list/step in steps)
+			var/list/sc = islist(step["cost"]) ? _assembly_sorted_assoc(step["cost"]) : list()
+			var/sig = json_encode(sc)
+			if (isnull(group_counts[sig]))
+				group_order += sig
+				group_counts[sig] = 0
+				group_costs[sig] = sc
+			group_counts[sig]++
+		var/multi = group_order.len > 1
+		for (var/sig in group_order)
+			var/list/gcost = group_costs[sig]
+			var/gcount = group_counts[sig]
+			var/label = multi ? "[st["name"]] ([P.cost_summary_text(gcost)])" : st["name"]
+			P.add_stage(label, gcount, gcost, st["stage"], "piece", list("stage_id" = st["stage"], "depends_on" = st["depends_on"]))
 	return P
 
 /// Canonical pure-scalar serialization for C13ASM/2 encoding.
@@ -791,8 +808,16 @@
 		for (var/list/row in bus_edges)
 			if (!islist(row) || !row["bus"] || !row["from"] || !row["to"])
 				continue
-			var/eid = row["id"] || assembly_bus_edge_id(row["bus"], row["from"], row["to"], row["directed"] ? TRUE : FALSE)
-			e_by_key[eid] = _assembly_sorted_assoc(row)
+			var/list/norm_row = row.Copy()
+			var/is_dir = norm_row["directed"] ? TRUE : FALSE
+			if (!is_dir && sorttextEx(norm_row["from"], norm_row["to"]) < 0)
+				var/tmp_from = norm_row["from"]
+				norm_row["from"] = norm_row["to"]
+				norm_row["to"] = tmp_from
+			if (!is_dir && islist(norm_row["via"]) && length(norm_row["via"]))
+				norm_row["via"] = assembly_sort_cell_keys(norm_row["via"])
+			var/eid = norm_row["id"] || assembly_bus_edge_id(norm_row["bus"], norm_row["from"], norm_row["to"], is_dir)
+			e_by_key[eid] = _assembly_sorted_assoc(norm_row)
 			e_keys += eid
 		var/list/sorted_edges = list()
 		for (var/eid in assembly_sort_texts(e_keys))

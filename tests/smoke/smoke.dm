@@ -4741,6 +4741,12 @@ var/global/list/smoke_heap_log = null
 	SIGNAL_HANDLER
 	saved_count++
 
+/datum/assembly_part/smoke_survivor/Destroy(force = FALSE)
+	if (!force)
+		..()
+		return QDEL_HINT_LETMELIVE
+	return ..()
+
 /proc/smoke_run_mfd_v2_and_assembly()
 	// 1. MFD v2: /datum sources, escaping (<, U+2028, U+2029), MD5 digest, ready handshake,
 	//    revisioned static payloads, TIMER_LOOP, configurable max value & payload, close_all extra slots.
@@ -4764,7 +4770,13 @@ var/global/list/smoke_heap_log = null
 	dm.tick()
 	smoke_check(frame.pushed.len == pushes_before && dm.timer == loop_tid && !isnull(timeleft(loop_tid)), "first tick skips duplicate push via md5 digest and reuses single TIMER_LOOP")
 
+	// Before client_ready, a dynamic tick must NOT re-attach unchanged static payload.
+	dsrc.counter++
+	dm.tick()
+	smoke_check(frame.pushed.len == pushes_before + 1 && dsrc.static_calls == 1 && !findtext(frame.pushed[frame.pushed.len], "\"static\""), "pre-ready dynamic tick pushes without re-attaching unchanged static payload")
+
 	// Before client_ready, exceeding frame.repeat triggers a recovery resend WITH static payload.
+	pushes_before = frame.pushed.len
 	dm.last_reading_sent = world.time - frame.repeat - 10
 	dm.tick()
 	smoke_check(frame.pushed.len == pushes_before + 1 && dsrc.static_calls == 2 && findtext(frame.pushed[frame.pushed.len], "\"static\""), "pre-ready repeat resend recovers dropped initial static payload")
@@ -4808,13 +4820,19 @@ var/global/list/smoke_heap_log = null
 	dm.last_order = -100
 	var/cnt_before_bad = dsrc.counter
 	dm.handle(pilot, list("mfd" = "set_struct", "p" = "MAIN", "payload" = "{bad-json"))
-	smoke_check(dsrc.counter == cnt_before_bad, "MFD v2 safely drops malformed JSON payload")
+	dm.handle(pilot, list("mfd" = list("set_val", "set_val"), "p" = "MAIN", "v" = "dup"))
+	smoke_check(dsrc.counter == cnt_before_bad, "MFD v2 safely drops malformed JSON payload and duplicate non-text mfd order params")
 
-	// close_all() closes extra slots (e.g. context slot 3) alongside ordinary slots, without closing other mobs.
+	// show_display() on an occupied extra slot qdels the prior display and cancels its TIMER_LOOP.
+	var/datum/mfd/ctx_old = new
+	SET_WEAK_ON(ctx_old, source, dsrc)
+	frame.show_display(pilot, ctx_old, frame.slots + 1)
+	var/ctx_old_tid = ctx_old.timer
 	var/datum/mfd/ctx_slot = new
 	SET_WEAK_ON(ctx_slot, source, dsrc)
 	frame.show_display(pilot, ctx_slot, frame.slots + 1)
 	var/ctx_tid = ctx_slot.timer
+	smoke_check(QDELETED(ctx_old) && isnull(timeleft(ctx_old_tid)) && frame.display_of(pilot, frame.slots + 1) == ctx_slot, "show_display replaces any existing display in the same slot without leaking its TIMER_LOOP")
 	smoke_check(isnull(frame.open_display(other_mob, dsrc)), "second mob can hold its own display")
 	frame.close_all(pilot, dsrc)
 	smoke_check(QDELETED(dm) && QDELETED(ctx_slot) && isnull(timeleft(loop_tid)) && isnull(timeleft(ctx_tid)) && !frame.display_of(pilot, 1) && !frame.display_of(pilot, frame.slots + 1) && frame.display_of(other_mob, 1), "close_all closes ordinary and extra slots for the target mob, cancels TIMER_LOOP timers, and spares other mobs")
@@ -4856,7 +4874,13 @@ var/global/list/smoke_heap_log = null
 	rad.hp = 40
 	smoke_check("damaged:radio_mk1" in sh.faults(), "slot_host reports deterministic part faults")
 	qdel(lamp)
-	smoke_check(sh.count_in("utility") == 1 && sh.capability_total("power_w") == 325 && ear.removed_count == 1, "slot_host auto-removes qdel'd parts via COMSIG_QDELETING")
+	smoke_check(sh.count_in("utility") == 1 && sh.capability_total("power_w") == 325 && ear.removed_count == 1, "slot_host auto-removes qdel'd parts via COMSIG_QDELETED")
+	var/datum/assembly_part/smoke_survivor/surv = new("surv_mod", "utility", "alloy", null, 8)
+	smoke_check(sh.install_part(surv) && sh.count_in("utility") == 2, "slot_host installs QDEL_HINT_LETMELIVE part")
+	qdel(surv)
+	smoke_check(!QDELETED(surv) && sh.slot_of(surv) == "utility" && sh.count_in("utility") == 2, "slot_host keeps surviving QDEL_HINT_LETMELIVE part installed")
+	qdel(surv, TRUE)
+	smoke_check(QDELETED(surv) && isnull(sh.slot_of(surv)) && sh.count_in("utility") == 1, "slot_host detaches part once truly QDELETED")
 	qdel(eng)
 	qdel(eng2)
 	qdel(rad)
@@ -4903,6 +4927,19 @@ var/global/list/smoke_heap_log = null
 	smoke_check(bg_copy.max_flow(ASSEMBLY_BUS_POWER, "gen", "turret") == 55 && bg_copy.bus_types().len == 6, "bus_graph to_list/from_list roundtrips cleanly")
 	qdel(bg_copy)
 	qdel(bg)
+
+	// Shared-trunk bottleneck test: two 25-demand consumers behind one 30-cap trunk must serve 30 (overloaded), not 50.
+	var/datum/assembly_bus_graph/bg_trunk = new
+	bg_trunk.add_node(ASSEMBLY_BUS_POWER, "gen", 100, 0)
+	bg_trunk.add_node(ASSEMBLY_BUS_POWER, "hub", 0, 0)
+	bg_trunk.add_node(ASSEMBLY_BUS_POWER, "c1", 0, 25)
+	bg_trunk.add_node(ASSEMBLY_BUS_POWER, "c2", 0, 25)
+	bg_trunk.add_edge(ASSEMBLY_BUS_POWER, "gen", "hub", FALSE, 30)
+	bg_trunk.add_edge(ASSEMBLY_BUS_POWER, "hub", "c1", FALSE, 30)
+	bg_trunk.add_edge(ASSEMBLY_BUS_POWER, "hub", "c2", FALSE, 30)
+	var/list/tbal = bg_trunk.bus_balance(ASSEMBLY_BUS_POWER)
+	smoke_check(tbal["served_demand"] == 30 && tbal["overloaded"] && length(tbal["unserved_nodes"]) == 1 && abs(tbal["ratio"] - 0.6) < 0.001, "bus_balance enforces shared trunk bottleneck capacity via multi-source/multi-sink max-flow")
+	qdel(bg_trunk)
 
 	// 4. Assembly Core: blueprint.dm (3D multi-storey, skinned edges, BOM, stages, C13ASM/2, diff)
 	var/datum/assembly_blueprint/bp = new
@@ -4974,6 +5011,17 @@ var/global/list/smoke_heap_log = null
 	qdel(bp_rev)
 	qdel(bp_dec)
 
+	// Undirected bus edge endpoint canonicalization: (b, a) encodes identically to (a, b).
+	var/datum/assembly_blueprint/bp_u1 = new
+	bp_u1.set_cell(0, 0, 0, "frame", "steel")
+	bp_u1.add_bus_edge(ASSEMBLY_BUS_POWER, "alpha", "beta", FALSE, 50, 0, list("0,0,0", "1,0,0"))
+	var/datum/assembly_blueprint/bp_u2 = new
+	bp_u2.set_cell(0, 0, 0, "frame", "steel")
+	bp_u2.add_bus_edge(ASSEMBLY_BUS_POWER, "beta", "alpha", FALSE, 50, 0, list("1,0,0", "0,0,0"))
+	smoke_check(bp_u1.encode() == bp_u2.encode(), "C13ASM/2 canonicalizes reversed undirected bus endpoints and via_cells identically")
+	qdel(bp_u1)
+	qdel(bp_u2)
+
 	// 5. Assembly Core: assembly.dm (5 body kinds, instantiate/survey parity, dirty cache, MFD + virtual preview)
 	for (var/bk in list(ASSEMBLY_BODY_STATIC, ASSEMBLY_BODY_MOBILE_GRID, ASSEMBLY_BODY_RAIL_CONSIST, ASSEMBLY_BODY_TURF_HULL, ASSEMBLY_BODY_SINGLE_ATOM))
 		var/datum/assembly_body/btest = assembly_body_for_kind(bk)
@@ -5023,15 +5071,29 @@ var/global/list/smoke_heap_log = null
 	smoke_check(isnull(frame.open_display(pilot, prev)), "virtual blueprint preview adapter opens directly in MFD v2")
 	var/datum/mfd/prev_mfd = frame.display_of(pilot, 1)
 	var/list/prev_read = prev_mfd.reading()
+	var/datum/mfd_page_provider/prev_prov = prev.mfd_provider_for_page("STATUS", pilot)
+	var/list/prev_sorted = prev.mfd_sorted_providers(pilot)
+	smoke_check(istype(prev_prov, /datum/mfd_page_provider/assembly_overview) && islist(prev_sorted) && prev_sorted.len >= 1, "virtual blueprint preview delegates mfd_provider_for_page and mfd_sorted_providers to virtual assembly")
 	smoke_check(findtext(prev_read["title"], "(Preview)") && prev_read["d"]["preview"] == TRUE && prev_read["d"]["mass"] == 460 && prev.mfd_order("STATUS", "anything", null, pilot, prev_mfd) == "Blueprint preview is read-only.", "virtual blueprint MFD preview renders live provider schema in read-only preview mode")
 	frame.close_all(pilot)
 	qdel(prev)
+
+	// Removing an owned_part from a cell's slot_host relinquishes ownership so qdel(asm) spares it.
+	smoke_check(live_top.slot_host.remove_part(live_mount), "removing a blueprint-instantiated part from slot_host succeeds")
 	qdel(asm)
+	smoke_check(!QDELETED(live_mount), "removed blueprint-instantiated part survives assembly_cell/Destroy()")
+	qdel(live_mount)
 	qdel(turret_prov)
 
 	// 6. Assembly Core: design_plan.dm (piece_plan, design_plan, design_session)
 	var/datum/piece_plan/pp = bp.to_piece_plan()
-	smoke_check(istype(pp) && pp.total_pieces() == 14 && pp.stages.len == 6 && !pp.is_complete(0) && pp.is_complete(14), "blueprint compiles cleanly to /datum/piece_plan")
+	var/pp_int_costs = TRUE
+	for (var/list/st in pp.stages)
+		var/list/sc = st["cost"]
+		for (var/mk in sc)
+			if (!isnum(sc[mk]) || sc[mk] != round(sc[mk]))
+				pp_int_costs = FALSE
+	smoke_check(istype(pp) && pp.total_pieces() == bom["total_parts"] && pp_int_costs && json_encode(pp.total_cost()) == json_encode(bom["materials"]) && !pp.is_complete(0) && pp.is_complete(pp.total_pieces()), "blueprint compiles cleanly to /datum/piece_plan with exact integer per-piece costs matching BOM")
 	var/datum/piece_plan/pp_custom = new
 	pp_custom.name = "Workshop Jig"
 	pp_custom.add_stage("Chassis", 2, list("steel" = 3), "frame", "frame")

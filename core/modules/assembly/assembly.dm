@@ -157,6 +157,12 @@
 	src.lx = round(isnum(lx) ? lx : 0)
 	src.ly = round(isnum(ly) ? ly : 0)
 	src.storey = round(isnum(storey) ? storey : 0)
+	RegisterSignal(src, COMSIG_SLOT_REMOVED, PROC_REF(_on_cell_slot_removed))
+
+/datum/assembly_cell/proc/_on_cell_slot_removed(datum/source, slot_type, datum/part)
+	SIGNAL_HANDLER
+	if (owned_parts && part)
+		LAZYREMOVE(owned_parts, part)
 
 /datum/assembly_cell/Destroy(force = FALSE)
 	if (owned_parts)
@@ -896,6 +902,17 @@
 	var/datum/assembly/A = sync_virtual()
 	return A ? A.mfd_providers(user) : null
 
+/datum/assembly_blueprint_preview/mfd_sorted_providers(mob/user)
+	var/datum/assembly/A = sync_virtual()
+	return A ? A.mfd_sorted_providers(user) : null
+
+/datum/assembly_blueprint_preview/mfd_provider_for_page(page, mob/user)
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/mfd_page_provider // checked by DreamChecker; nothing at compile time
+#endif
+	var/datum/assembly/A = sync_virtual()
+	return A ? A.mfd_provider_for_page(page, user) : null
+
 /datum/assembly_blueprint_preview/mfd_pages(mob/user)
 	var/datum/assembly/A = sync_virtual()
 	return A ? A.mfd_pages(user) : null
@@ -912,9 +929,8 @@
 	var/datum/assembly/A = sync_virtual()
 	if (!A)
 		return list()
-	var/list/R = A.mfd_reading(page, user, view)
-	if (!islist(R))
-		R = list()
+	var/list/raw = A.mfd_reading(page, user, view)
+	var/list/R = islist(raw) ? raw.Copy() : list()
 	R["preview"] = TRUE
 	return R
 

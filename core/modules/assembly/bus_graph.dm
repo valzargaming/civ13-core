@@ -290,6 +290,10 @@
 		return null
 	if (from_id == to_id)
 		return null
+	if (!directed && sorttextEx(from_id, to_id) < 0)
+		var/tmp_id = from_id
+		from_id = to_id
+		to_id = tmp_id
 	if (!get_node(bus_type, from_id))
 		add_node(bus_type, from_id)
 	if (!get_node(bus_type, to_id))
@@ -623,43 +627,115 @@
 			edge_count++
 			if (E.severed)
 				severed_edges++
-	// Determine which demand nodes are reachable from active suppliers and track supply budgets.
-	var/list/reachable_consumers = list()
-	var/list/supplier_remaining = list()
-	for (var/sid in suppliers)
-		var/datum/assembly_bus_node/SN = get_node(bus_type, sid)
-		supplier_remaining[sid] = SN.supply
-		var/list/reached = reachable_from(bus_type, sid)
-		for (var/rid in reached)
-			LAZYINITLIST(reachable_consumers[rid])
-			reachable_consumers[rid] += sid
+	// Solve multi-source / multi-sink maximum flow in one pass so shared trunk bottlenecks
+	// are never double-counted across consumers. Internal keys use "n:<id>" so no user node id
+	// can collide with "__SRC__" or "__SNK__".
 	var/served_demand = 0
 	var/list/unserved_nodes = list()
 	var/overloaded = FALSE
-	for (var/cid in consumers)
-		var/datum/assembly_bus_node/CN = get_node(bus_type, cid)
-		var/need = CN.demand
-		var/list/srcs = reachable_consumers[cid]
-		if (!islist(srcs) || !srcs.len)
-			unserved_nodes += cid
-			overloaded = TRUE
-			continue
-		var/got = 0
-		for (var/sid in srcs)
-			if (got >= need)
+	if (consumers.len && !suppliers.len)
+		unserved_nodes = consumers.Copy()
+		overloaded = TRUE
+	else if (consumers.len && suppliers.len)
+		var/super_src = "__SRC__"
+		var/super_snk = "__SNK__"
+		var/list/res = list()
+		var/list/neighbors = list()
+		for (var/sid in suppliers)
+			var/datum/assembly_bus_node/SN = get_node(bus_type, sid)
+			var/ks = "n:[sid]"
+			res["[super_src]->[ks]"] = SN.supply
+			res["[ks]->[super_src]"] = 0
+			LAZYINITLIST(neighbors[super_src])
+			neighbors[super_src] += ks
+			LAZYINITLIST(neighbors[ks])
+			neighbors[ks] += super_src
+		for (var/cid in consumers)
+			var/datum/assembly_bus_node/CN = get_node(bus_type, cid)
+			var/kc = "n:[cid]"
+			res["[kc]->[super_snk]"] = CN.demand
+			res["[super_snk]->[kc]"] = 0
+			LAZYINITLIST(neighbors[kc])
+			neighbors[kc] += super_snk
+			LAZYINITLIST(neighbors[super_snk])
+			neighbors[super_snk] += kc
+		if (edges)
+			var/list/ekeys = list()
+			for (var/eid in edges)
+				var/datum/assembly_bus_edge/E = edges[eid]
+				if (E && E.bus_type == bus_type && E.is_active())
+					ekeys += eid
+			for (var/eid in assembly_sort_texts(ekeys))
+				var/datum/assembly_bus_edge/E = edges[eid]
+				var/datum/assembly_bus_node/u = get_node(bus_type, E.from_id)
+				var/datum/assembly_bus_node/v = get_node(bus_type, E.to_id)
+				if (!u || !v || !u.is_active() || !v.is_active())
+					continue
+				var/cap = E.effective_capacity()
+				if (cap <= 0)
+					continue
+				var/ku = "n:[E.from_id]"
+				var/kv = "n:[E.to_id]"
+				var/fwd = "[ku]->[kv]"
+				var/rev = "[kv]->[ku]"
+				res[fwd] = min(ASSEMBLY_BUS_INF_CAP, (res[fwd] || 0) + cap)
+				if (!E.directed)
+					res[rev] = min(ASSEMBLY_BUS_INF_CAP, (res[rev] || 0) + cap)
+				else if (isnull(res[rev]))
+					res[rev] = 0
+				LAZYINITLIST(neighbors[ku])
+				if (!(kv in neighbors[ku]))
+					neighbors[ku] += kv
+				LAZYINITLIST(neighbors[kv])
+				if (!(ku in neighbors[kv]))
+					neighbors[kv] += ku
+		// Edmonds-Karp augmenting-path loop from super_src to super_snk.
+		while (TRUE)
+			var/list/queue = list(super_src)
+			var/list/parent_of = list()
+			parent_of[super_src] = ""
+			var/head = 1
+			var/found = FALSE
+			while (head <= queue.len && !found)
+				var/cur = queue[head++]
+				var/list/nbs = neighbors[cur]
+				if (!islist(nbs))
+					continue
+				for (var/nxt in nbs)
+					if (!isnull(parent_of[nxt]))
+						continue
+					if ((res["[cur]->[nxt]"] || 0) <= 0)
+						continue
+					parent_of[nxt] = cur
+					if (nxt == super_snk)
+						found = TRUE
+						break
+					queue += nxt
+			if (!found)
 				break
-			var/rem = supplier_remaining[sid] || 0
-			if (rem <= 0)
-				continue
-			var/flow_cap = (sid == cid) ? rem : max_flow(bus_type, sid, cid, FALSE)
-			var/take = min(need - got, rem, flow_cap)
-			if (take > 0)
-				supplier_remaining[sid] = rem - take
-				got += take
-		served_demand += got
-		if (got + 0.0001 < need)
-			unserved_nodes += cid
-			overloaded = TRUE
+			var/bottle = ASSEMBLY_BUS_INF_CAP
+			var/walk = super_snk
+			while (walk != super_src)
+				var/p = parent_of[walk]
+				var/avail = res["[p]->[walk]"] || 0
+				if (avail < bottle)
+					bottle = avail
+				walk = p
+			if (bottle <= 0)
+				break
+			walk = super_snk
+			while (walk != super_src)
+				var/p = parent_of[walk]
+				res["[p]->[walk]"] = max(0, (res["[p]->[walk]"] || 0) - bottle)
+				res["[walk]->[p]"] = min(ASSEMBLY_BUS_INF_CAP, (res["[walk]->[p]"] || 0) + bottle)
+				walk = p
+		for (var/cid in consumers)
+			var/datum/assembly_bus_node/CN = get_node(bus_type, cid)
+			var/got = res["[super_snk]->n:[cid]"] || 0
+			served_demand += got
+			if (got + 0.0001 < CN.demand)
+				unserved_nodes += cid
+				overloaded = TRUE
 	return list(
 		"bus_type" = bus_type,
 		"nodes" = active_nodes,
