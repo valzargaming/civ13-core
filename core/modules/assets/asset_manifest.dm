@@ -39,7 +39,7 @@ var/global/datum/asset_manifest/asset_manifest_instance = null
 	return TRUE
 
 /// TRUE for a safe relative POSIX asset path (no leading slash, no backslashes, no "." or "..",
-/// and only [A-Za-z0-9._-] within each path segment).
+/// and only ASCII letters, digits, '.', '_' and '-' within each path segment).
 /proc/asset_rel_path_valid(path)
 	if (!istext(path) || !length(path) || length(path) > 256)
 		return FALSE
