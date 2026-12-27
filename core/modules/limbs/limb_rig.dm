@@ -672,9 +672,11 @@
 	wide = new_wide
 	var/datum/limb_outfit/O = outfit_of(state, over_hands)
 	var/obj/effect/limb_piece/P
-	if (!O || !O.is_ready())
+	// A new look can't wait for the pieces to stand still: until then it shows through the masks.
+	var/by_cuts = O && O.is_ready() && (O == outfit || !cuts_wait())
+	if (!by_cuts)
 		draw_source(state, over_hands)
-	if (!O || !O.is_ready() || !O.headgear)
+	if (!by_cuts || !O.headgear)
 		P = pieces["gear"]
 		P.overlays = state.head
 	P = pieces["r_held"]
