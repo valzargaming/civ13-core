@@ -1,17 +1,24 @@
 // Multi-function displays: optional pop-out windows of pages for whoever works something (a
-// vehicle, a machine, their own status), with soft keys round the screen. Each display is a window
-// of its own, so it can be dragged onto a second monitor; a player may have `slots` open at once,
-// each on its own page.
+// vehicle, a machine, an assembly, their own status), with soft keys round the screen. Each
+// display is a window of its own, so it can be dragged onto a second monitor; a player may have
+// `slots` open at once, each on its own page.
 //
-// Any atom offers displays by answering the mfd_* procs below. The frame owns the windows, the
-// timed readings, page changes and the pace of orders; the source decides who may watch, what
-// each page reads and what an order does, so its own checks, costs and refusals stand.
+// Any /datum (including /atom) offers displays by answering the mfd_* procs below, or by
+// returning composable /datum/mfd_page_provider instances from mfd_providers(user). The frame
+// owns the windows, the timed readings (via TIMER_LOOP), page changes, client-ready handshake,
+// md5 change diffing, revisioned static payloads, and the pace of orders; the source decides who
+// may watch, what each page reads and what an order does, so its own checks, costs and refusals
+// stand.
 //
 // The window's page is the game's (mfd_frame().page_html(): its look is game UI). It holds
 // @@DATA@@ where the frame puts {"REF", "FIRST": reading}, sends ?src=REF;mfd=<order>;p=<page>;v=<value>
-// (or close=1), and the frame answers through mfdData(json of reading()) and mfdSay(text).
+// (or close=1, or mfd=mfd_ready to complete the client-ready handshake, or payload=<json>),
+// and the frame answers through mfdData(json of reading()) and mfdSay(text).
 // Nothing here is saved.
 // Ported from Civ13's MFD frame (code/modules/mfd/mfd.dm).
+
+#define CORE_HAS_MFD 1
+#define CORE_HAS_MFD_V2 1
 
 var/global/mfd_frame_type = /datum/mfd_frame
 var/global/datum/mfd_frame/mfd_frame_instance = null
@@ -25,36 +32,183 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 		mfd_frame_instance = new mfd_frame_type
 	return mfd_frame_instance
 
-// ---------------------------------------------------------------------------
-// What a source answers
+/// Escapes JSON text for safe embedding inside an HTML script tag: escapes `<`, U+2028 and U+2029.
+/proc/mfd_escape_embedded_json(json)
+	if (!istext(json))
+		return ""
+	var/static/u2028 = null
+	var/static/u2029 = null
+	if (isnull(u2028))
+		u2028 = json_decode("\"\\u2028\"")
+		u2029 = json_decode("\"\\u2029\"")
+	json = replacetext(json, "<", "\\u003c")
+	if (istext(u2028) && length(u2028))
+		json = replacetext(json, u2028, "\\u2028")
+	if (istext(u2029) && length(u2029))
+		json = replacetext(json, u2029, "\\u2029")
+	return json
 
-/// The pages this object offers user, in the order of the soft keys, or null when it offers none.
-/// Page ids are short upper-case words ("DRIVE").
-/atom/proc/mfd_pages(mob/user)
+// ---------------------------------------------------------------------------
+// Composable page provider protocol
+
+/// Composable MFD page contributor. A /datum source returns providers from mfd_providers(user)
+/// so multi-component objects and assemblies automatically compose pages from their parts.
+/datum/mfd_page_provider
+	var/provider_id = null
+	var/priority = 100 // lower sorts earlier in soft-key order
+	var/list/pages = null // optional default page ids (e.g. list("STATUS"))
+
+/// TRUE while this provider should contribute pages on source for user.
+/datum/mfd_page_provider/proc/provider_usable(datum/source, mob/user)
+	return !QDELETED(src)
+
+/// Returns the page ids this provider contributes on source for user.
+/datum/mfd_page_provider/proc/provider_pages(datum/source, mob/user)
+	return islist(pages) ? pages.Copy() : list()
+
+/// TRUE when this provider owns page on source for user.
+/datum/mfd_page_provider/proc/provider_handles(datum/source, page, mob/user)
+	if (!page || !provider_usable(source, user))
+		return FALSE
+	var/list/P = provider_pages(source, user)
+	return islist(P) && (page in P)
+
+/// Returns the dynamic reading associative list for page on source.
+/datum/mfd_page_provider/proc/provider_reading(datum/source, page, mob/user, datum/mfd/view)
+	return list()
+
+/// Optional static revision token (number or text) for page on source, or null when unused.
+/datum/mfd_page_provider/proc/provider_static_revision(datum/source, page, mob/user, datum/mfd/view)
 	return null
+
+/// Optional static payload for page on source, sent only on open, revision change, or re-sync.
+/datum/mfd_page_provider/proc/provider_static(datum/source, page, mob/user, datum/mfd/view)
+	return null
+
+/// Handles one string-valued order pressed on page. Returns refusal text, or null on success.
+/datum/mfd_page_provider/proc/provider_order(datum/source, page, order, value, mob/user, datum/mfd/view)
+	return "Nothing answers."
+
+/// Handles one structured payload order pressed on page. Defaults to provider_order().
+/datum/mfd_page_provider/proc/provider_order_payload(datum/source, page, order, list/payload, value, mob/user, datum/mfd/view)
+	return provider_order(source, page, order, value, user, view)
+
+// ---------------------------------------------------------------------------
+// What a source answers (/datum base, inherited by /atom)
+
+/// Optional composable /datum/mfd_page_provider list contributed by this source for user.
+/datum/proc/mfd_providers(mob/user)
+	return null
+
+/// Returns active providers from mfd_providers(user) stably sorted by ascending priority.
+/datum/proc/mfd_sorted_providers(mob/user)
+	var/list/raw = mfd_providers(user)
+	if (!islist(raw) || !raw.len)
+		return null
+	var/list/sorted = list()
+	for (var/datum/mfd_page_provider/P in raw)
+		if (!istype(P) || QDELETED(P) || !P.provider_usable(src, user))
+			continue
+		if (P in sorted)
+			continue
+		var/pos = sorted.len + 1
+		for (var/i in 1 to sorted.len)
+			var/datum/mfd_page_provider/other = sorted[i]
+			if (P.priority < other.priority)
+				pos = i
+				break
+		sorted.Insert(pos, P)
+	return sorted.len ? sorted : null
+
+/// Returns the highest-priority provider that handles page for user, or null.
+/datum/proc/mfd_provider_for_page(page, mob/user)
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/mfd_page_provider // checked by DreamChecker; nothing at compile time
+#endif
+	if (!page)
+		return null
+	var/list/providers = mfd_sorted_providers(user)
+	if (!providers)
+		return null
+	for (var/datum/mfd_page_provider/P in providers)
+		if (P.provider_handles(src, page, user))
+			return P
+	return null
+
+/// The pages this datum offers user, in the order of the soft keys, or null when it offers none.
+/// Page ids are short upper-case words ("DRIVE"). Aggregates mfd_providers(user) by default.
+/datum/proc/mfd_pages(mob/user)
+	var/list/providers = mfd_sorted_providers(user)
+	if (!providers)
+		return null
+	var/list/out = list()
+	for (var/datum/mfd_page_provider/P in providers)
+		var/list/pp = P.provider_pages(src, user)
+		if (!islist(pp))
+			continue
+		for (var/page_id in pp)
+			if (istext(page_id) && length(page_id) && !(page_id in out))
+				out += page_id
+	return out.len ? out : null
 
 /// Which family of page layouts draws its pages ("train", "hull"): two sources may both have a
 /// page called DRIVE that look nothing alike.
-/atom/proc/mfd_kind()
+/datum/proc/mfd_kind()
 	return ""
 
-/// The name shown at the top of this object's displays.
-/atom/proc/mfd_title(mob/user)
+/// The name shown at the top of this datum's displays.
+/datum/proc/mfd_title(mob/user)
+	return ""
+
+/atom/mfd_title(mob/user)
 	return "[name]"
 
 /// TRUE while user may keep a display of it open (where they stand, whether they are awake).
 /// Checked before every reading and every order.
-/atom/proc/mfd_usable(mob/user)
+/datum/proc/mfd_usable(mob/user)
 	return FALSE
 
 /// What page shows now: an associative list the window draws. view keeps the page's own
-/// settings (view.setting()).
-/atom/proc/mfd_reading(page, mob/user, datum/mfd/view)
+/// settings (view.setting()). Delegates to mfd_providers(user) when present.
+/datum/proc/mfd_reading(page, mob/user, datum/mfd/view)
+	var/datum/mfd_page_provider/P = mfd_provider_for_page(page, user)
+	if (P)
+		return P.provider_reading(src, page, user, view)
 	return list()
 
+/// Optional revision token (number or text) for page's static payload, or null when unused.
+/// When non-null, mfd_static() is embedded on open and resent only when the revision or page changes.
+/datum/proc/mfd_static_revision(page, mob/user, datum/mfd/view)
+	var/datum/mfd_page_provider/P = mfd_provider_for_page(page, user)
+	if (P)
+		return P.provider_static_revision(src, page, user, view)
+	return null
+
+/// Optional static payload for page (sent only when mfd_static_revision() is non-null and changes).
+/datum/proc/mfd_static(page, mob/user, datum/mfd/view)
+	var/datum/mfd_page_provider/P = mfd_provider_for_page(page, user)
+	if (P)
+		return P.provider_static(src, page, user, view)
+	return null
+
+/// Optional per-source or per-order cap on string value length, or null to use the frame default.
+/datum/proc/mfd_max_value_length(page, order, mob/user)
+	return null
+
 /// Carries out order with value, pressed on page. Returns a refusal text, or null.
-/atom/proc/mfd_order(page, order, value, mob/user, datum/mfd/view)
+/datum/proc/mfd_order(page, order, value, mob/user, datum/mfd/view)
+	var/datum/mfd_page_provider/P = mfd_provider_for_page(page, user)
+	if (P)
+		return P.provider_order(src, page, order, value, user, view)
 	return "Nothing answers."
+
+/// Carries out order with a structured JSON-decoded payload list (and optional value string).
+/// Falls back to provider_order_payload() or mfd_order() when not overridden.
+/datum/proc/mfd_order_payload(page, order, list/payload, value, mob/user, datum/mfd/view)
+	var/datum/mfd_page_provider/P = mfd_provider_for_page(page, user)
+	if (P)
+		return P.provider_order_payload(src, page, order, payload, value, user, view)
+	return mfd_order(page, order, value, user, view)
 
 // ---------------------------------------------------------------------------
 // The frame
@@ -63,8 +217,10 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 	var/window_prefix = "mfd"
 	var/slots = 2 // displays one player may have open at once
 	var/step = 5 // deciseconds between readings
-	var/repeat = 50 // resend a steady reading after this long
+	var/repeat = 50 // resend a steady reading after this long while client_ready is FALSE
 	var/order_gap = 2 // deciseconds between orders from one display: a held key repeats no faster
+	var/max_value_length = 256 // default safe cap on href_list["v"] length (configurable per frame/source)
+	var/max_payload_length = 4096 // default safe cap on structured JSON href_list["payload"] length
 	var/size = "900x640"
 	var/tmp/list/open = null // "\ref[mob]#slot" -> /datum/mfd
 
@@ -95,11 +251,30 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 
 /// M's open display in slot, or null.
 /datum/mfd_frame/proc/display_of(mob/M, slot)
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/mfd // checked by DreamChecker; nothing at compile time
+#endif
 	return open ? open["\ref[M]#[slot]"] : null
 
-/// Opens a display of source for M. slot 0 takes the first free one; a page not given is the first
-/// one no other display of M already shows. Returns null when it opened, or a refusal text.
-/datum/mfd_frame/proc/open_display(mob/M, atom/source, slot = 0, page = null)
+/// Returns every open display belonging to M across all slots (including extra slots past `slots`).
+/datum/mfd_frame/proc/displays_of(mob/M)
+	var/list/found = list()
+	if (!M || !open)
+		return found
+	var/prefix = "\ref[M]#"
+	var/prefix_len = length(prefix)
+	for (var/key in open)
+		var/datum/mfd/D = open[key]
+		if (!D || QDELETED(D))
+			continue
+		if (D.viewer == M || copytext(key, 1, prefix_len + 1) == prefix)
+			found += D
+	return found
+
+/// Opens a display of source (any /datum or /atom) for M. slot 0 takes the first free one; a page
+/// not given is the first one no other display of M already shows. Returns null when it opened, or
+/// a refusal text.
+/datum/mfd_frame/proc/open_display(mob/M, datum/source, slot = 0, page = null)
 	if (!viewer_ok(M) || !source || QDELETED(source))
 		return "There is nothing to show."
 	if (!source.mfd_usable(M))
@@ -144,19 +319,29 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 	SET_WEAK_ON(D, viewer, M)
 	D.slot = slot
 	D.open_key = "\ref[M]#[slot]"
+	D.client_ready = FALSE
+	D.last_static_key = null
 	LAZYSET(open, D.open_key, D)
-	var/list/data = list("REF" = "\ref[D]", "FIRST" = D.reading())
-	// Names are players' words: no "<" may close the page's script block.
-	var/json = replacetext(json_encode(data), "<", "\\u003c")
+	var/list/first = D.reading()
+	var/first_json = json_encode(first)
+	// Initialize digest from the initial reading so the first timer tick does not duplicate-push.
+	D.last_reading_digest = md5(first_json)
+	D.last_reading_sent = world.time
+	D.attach_static(first, TRUE)
+	var/list/data = list("REF" = "\ref[D]", "FIRST" = first)
+	// Names are players' words: escape "<", U+2028, and U+2029 inside embedded script JSON.
+	var/json = mfd_escape_embedded_json(json_encode(data))
 	show_window(M, replacetext(page_html(), "@@DATA@@", json), D.window())
 	opened(M, D)
-	D.timer = addtimer(CALLBACK(D, TYPE_PROC_REF(/datum/mfd, tick)), step, TIMER_STOPPABLE)
+	D.start_timer()
 
 /// Closes every display M has open of source, or of anything when source is null.
-/datum/mfd_frame/proc/close_all(mob/M, atom/source = null)
-	for (var/i in 1 to slots)
-		var/datum/mfd/D = display_of(M, i)
-		if (D && (!source || D.source == source))
+/// Covers all open slots for M, including extra slots past `slots`.
+/datum/mfd_frame/proc/close_all(mob/M, datum/source = null)
+	if (!M || !open)
+		return
+	for (var/datum/mfd/D in displays_of(M))
+		if (!QDELETED(D) && (!source || D.source == source))
 			D.close()
 
 // ---------------------------------------------------------------------------
@@ -165,7 +350,7 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 /datum/mfd
 	// A display is never saved. Both let go of a viewer or source that is destroyed.
 	var/tmp/mob/viewer = null
-	var/tmp/atom/source = null
+	var/tmp/datum/source = null
 	// Its entry in the frame's open list, kept because the viewer may be gone before it closes.
 	var/tmp/open_key = null
 	var/slot = 1
@@ -174,8 +359,10 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 	var/list/settings = null
 	var/tmp/timer = null
 	var/tmp/last_order = -100
-	var/tmp/last_reading_json = null
+	var/tmp/last_reading_digest = null
 	var/tmp/last_reading_sent = 0
+	var/tmp/client_ready = FALSE
+	var/tmp/last_static_key = null
 
 /datum/mfd/Destroy()
 	if (timer)
@@ -187,7 +374,16 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 	SET_WEAK(viewer, null)
 	SET_WEAK(source, null)
 	settings = null
+	last_reading_digest = null
+	last_static_key = null
 	return ..()
+
+/// Starts (or restarts) this display's TIMER_LOOP polling timer.
+/datum/mfd/proc/start_timer()
+	if (timer)
+		deltimer(timer)
+		timer = null
+	timer = addtimer(CALLBACK(src, PROC_REF(tick)), mfd_frame().step, TIMER_LOOP | TIMER_STOPPABLE)
 
 /// This display's window id.
 /datum/mfd/proc/window()
@@ -203,6 +399,13 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 /datum/mfd/proc/set_setting(key, value)
 	LAZYSET(settings, key, value)
 
+/// Marks the client window ready so stationary displays stop periodic full-state rebroadcasts.
+/// Pass sync = TRUE to immediately push a full reading (including any static payload).
+/datum/mfd/proc/mark_ready(sync = FALSE)
+	client_ready = TRUE
+	if (sync && usable())
+		send(TRUE, TRUE)
+
 /// TRUE while the viewer may keep this display open.
 /datum/mfd/proc/usable()
 	if (!mfd_frame().viewer_ok(viewer))
@@ -211,11 +414,15 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 
 /// The pages the source offers the viewer now.
 /datum/mfd/proc/pages()
+	if (!source || QDELETED(source))
+		return list()
 	var/list/P = source.mfd_pages(viewer)
 	return islist(P) ? P : list()
 
-/// What the window shows now.
+/// What the window shows now (base reading without heavy static payloads).
 /datum/mfd/proc/reading()
+	if (!source || QDELETED(source))
+		return list()
 	var/datum/mfd_frame/F = mfd_frame()
 	var/list/P = pages()
 	if (!(page in P))
@@ -234,18 +441,46 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 		"other" = other,
 	)
 	R["d"] = page ? source.mfd_reading(page, viewer, src) : list()
+	if (page)
+		var/srev = source.mfd_static_revision(page, viewer, src)
+		if (!isnull(srev))
+			R["static_rev"] = srev
 	return R
 
-/// Sends a reading to the window. Only timed identical readings are skipped: the page can still be
-/// loading when one goes out, so a steady reading is resent every `repeat`.
-/datum/mfd/proc/send(force = TRUE)
+/// Attaches the revisioned static payload to R when required (initial open, revision/page change,
+/// pre-ready retry, or forced sync). Returns TRUE when R was augmented with a static payload.
+/datum/mfd/proc/attach_static(list/R, force_static = FALSE)
+	if (!islist(R) || !page || !source || QDELETED(source))
+		return FALSE
+	var/srev = R["static_rev"]
+	if (isnull(srev))
+		last_static_key = null
+		return FALSE
+	var/skey = "[REF(source)]|[page]|[srev]"
+	if (!force_static && skey == last_static_key)
+		return FALSE
+	var/sdata = source.mfd_static(page, viewer, src)
+	last_static_key = skey
+	if (!isnull(sdata))
+		R["static"] = sdata
+		return TRUE
+	return FALSE
+
+/// Sends a reading to the window when forced, when its md5 digest changed, or (before client_ready)
+/// after `repeat` deciseconds. Once mark_ready() is called, identical readings are never resent.
+/// Returns TRUE if a reading was pushed, FALSE when skipped.
+/datum/mfd/proc/send(force = TRUE, force_static = FALSE)
 	var/datum/mfd_frame/F = mfd_frame()
-	var/json = json_encode(reading())
-	if (!force && json == last_reading_json && world.time - last_reading_sent < F.repeat)
-		return
-	last_reading_json = json
+	var/list/R = reading()
+	var/base_json = json_encode(R)
+	var/digest = md5(base_json)
+	if (!force && digest == last_reading_digest && (client_ready || world.time - last_reading_sent < F.repeat))
+		return FALSE
+	last_reading_digest = digest
 	last_reading_sent = world.time
+	var/json = attach_static(R, force_static || !client_ready) ? json_encode(R) : base_json
 	F.push(viewer, window(), "mfdData", json)
+	return TRUE
 
 /// Shows a line of text in the window.
 /datum/mfd/proc/say(text)
@@ -257,14 +492,14 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 		mfd_frame().close_window(viewer, window())
 	qdel(src)
 
-/// Polls for a changed reading, or shuts the display.
+/// Polls for a changed reading, or shuts the display. Invoked repeatedly by TIMER_LOOP.
 /datum/mfd/proc/tick()
-	timer = null
+	if (QDELETED(src))
+		return
 	if (!usable())
 		close()
 		return
 	send(FALSE)
-	timer = addtimer(CALLBACK(src, PROC_REF(tick)), mfd_frame().step, TIMER_STOPPABLE)
 
 /datum/mfd/Topic(href, list/href_list)
 	handle(usr, href_list)
@@ -280,8 +515,15 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 	var/order = href_list["mfd"]
 	if (!order || !usable())
 		return
+	// Client-ready handshake: never throttled and independent of active page.
+	if (order == "mfd_ready")
+		mark_ready(href_list["sync"] == "1")
+		return
+	var/max_len = source.mfd_max_value_length(href_list["p"], order, M)
+	if (!isnum(max_len) || max_len < 1)
+		max_len = F.max_value_length
 	var/value = href_list["v"]
-	if (!isnull(value) && (!istext(value) || length(value) > 60))
+	if (!isnull(value) && (!istext(value) || length(value) > max_len))
 		return
 	switch (order)
 		// Turning pages and opening another display cost nothing and are never held back.
@@ -306,8 +548,20 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 		return
 	if (world.time < last_order + F.order_gap)
 		return
+	var/raw_payload = href_list["payload"]
+	var/list/payload = null
+	var/has_payload = !isnull(raw_payload)
+	if (has_payload)
+		if (!istext(raw_payload) || length(raw_payload) > F.max_payload_length)
+			return
+		try
+			payload = json_decode(raw_payload)
+		catch
+			return
+		if (!islist(payload))
+			return
 	last_order = world.time
-	var/why = source.mfd_order(page, order, value, M, src)
+	var/why = has_payload ? source.mfd_order_payload(page, order, payload, value, M, src) : source.mfd_order(page, order, value, M, src)
 	if (QDELETED(src))
 		return
 	say(why ? "[why]" : "")
