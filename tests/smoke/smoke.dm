@@ -131,8 +131,10 @@
 /datum/region_directory/smoke
 	var/wakes = FALSE // the next poll finds the peer up
 	var/list/told = list()
+	var/list/polled_ids = list()
 
 /datum/region_directory/smoke/poll_peer(id)
+	polled_ids += id
 	return wakes && record(id, list("group" = group, "region" = id), world.time)
 
 /datum/region_directory/smoke/wake_told(mob/notify, id, phase, line, waited = 0)
@@ -548,6 +550,9 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 /datum/discord_bridge/smoke
 	var/list/delivered = null
 	var/list/records_seen = null
+	var/list/varlen_seen = null
+	var/fail_deliver = FALSE
+	var/lock_record_delete = FALSE
 
 /datum/discord_bridge/smoke/context(list/data)
 	data["region"] = "smoke"
@@ -556,11 +561,21 @@ var/global/smoke_lifecycle_token = "0123456789abcdef0123456789abcdef"
 /datum/discord_bridge/smoke/deliver(query)
 	if (findtext(query, "method=broken"))
 		throw "no HTTP library"
+	if (fail_deliver)
+		return FALSE
 	LAZYADD(delivered, query)
 	return TRUE
 
+/datum/discord_bridge/smoke/delete_record_file(path)
+	if (lock_record_delete)
+		return FALSE
+	return ..()
+
 /datum/discord_bridge/smoke/proc/took_record(closer, ckey, how)
 	LAZYADD(records_seen, list(list(closer, ckey, how)))
+
+/datum/discord_bridge/smoke/proc/took_varlen(a, b, c, d = null)
+	LAZYADD(varlen_seen, list(list(a, b, c, d)))
 
 /datum/discord_tickets/smoke
 	var/list/told = null
@@ -1348,6 +1363,14 @@ var/global/smoke_failed = FALSE
 	D.peers["moon"]["checked"] = 11
 	D.poll_once()
 	smoke_check(D.peers["moon"]["state"] == "COLD" && D.peers["moon"]["checked"] == 11, "poll_once does not apply local doorman state to a remote peer")
+	D.record_sleeping("south", list("state" = "asleep", "cold" = FALSE), 12)
+	D.polled_ids.Cut()
+	region_hooks.get_answer = null
+	D.poll_once()
+	smoke_check(!D.doorman_answering && D.peers["south"]["state"] == "ASLEEP" && !("south" in D.polled_ids) && ("moon" in D.polled_ids), "poll_once never direct-polls local peers when configured doorman does not answer, while still polling remote peers")
+	D.polled_ids.Cut()
+	smoke_check(!D.refresh_peer("south") && D.peers["south"]["state"] == "ASLEEP" && !("south" in D.polled_ids), "refresh_peer fails closed without direct-polling local sleeping peer when doorman is down")
+	D.peers["south"]["state"] = "UNKNOWN"
 	region_hooks.gets.Cut()
 	smoke_check(!D.peer_wakeable("south"), "an unknown peer is not wakeable")
 	D.record_sleeping("south", list("state" = "asleep", "cold" = TRUE, "startable" = TRUE), 13)
@@ -2530,6 +2553,32 @@ var/global/smoke_failed = FALSE
 	text2file("Mod:::alice:::resolved\nbroken line\nAdmin:::bob:::closed:::extra[ascii2text(13)]\n", "bridge_records/discord2smoke.txt")
 	smoke_check(br.poll() == 1 && br.records_seen.len == 1 && br.records_seen[1][2] == "alice" && !fexists("bridge_records/discord2smoke.txt"), "only records with the right field count reach their handler and the file is removed")
 	smoke_check(br.poll() == 0, "a missing record file is nothing to do")
+	// Backoff on repeated bot failures and reset on recovery.
+	var/datum/discord_bridge/smoke/br_bo = new
+	br_bo.configure("http://127.0.0.1:55555/webhook/test", "k&y")
+	br_bo.backoff_base_ds = 2
+	br_bo.backoff_max_ds = 8
+	br_bo.backoff_threshold = 2
+	br_bo.fail_deliver = TRUE
+	br_bo.send("oocmessage", list("n" = 1))
+	br_bo.send("oocmessage", list("n" = 2))
+	br_bo.send("oocmessage", list("n" = 3))
+	sleep(1)
+	smoke_check(br_bo.consecutive_failures >= 2 && br_bo.backoff_delay() >= 2 && findtext(br_bo.summary(), "backoff"), "discord_bridge enters backoff after repeated consecutive failures")
+	br_bo.fail_deliver = FALSE
+	sleep(6)
+	smoke_check(br_bo.consecutive_failures == 0 && br_bo.backoff_delay() == 0 && !findtext(br_bo.summary(), "backoff") && br_bo.sent >= 1, "discord_bridge clears backoff once delivery succeeds")
+	// Variable-field record registration and locked-file replay protection.
+	br.on_record("varlen", br, TYPE_PROC_REF(/datum/discord_bridge/smoke, took_varlen), 3, 4)
+	br.lock_record_delete = TRUE
+	text2file("a:::b:::c\nonly:::two\nx:::y:::z:::notice[ascii2text(13)]\n1:::2:::3:::4:::5\n", "bridge_records/discord2varlen.txt")
+	smoke_check(br.poll() == 2 && length(br.varlen_seen) == 2 && br.varlen_seen[2][4] == "notice", "variable-field on_record accepts min..max fields and strips CR")
+	smoke_check(br.poll() == 0 && length(br.varlen_seen) == 2, "locked record file does not replay already-delivered lines")
+	text2file("p:::q:::r\n", "bridge_records/discord2varlen.txt")
+	smoke_check(br.poll() == 1 && length(br.varlen_seen) == 3 && br.varlen_seen[3][1] == "p", "appended lines on a locked record file deliver once without duplicating prior lines")
+	br.lock_record_delete = FALSE
+	smoke_check(br.poll() == 0 && !fexists("bridge_records/discord2varlen.txt"), "unlocking deletes the consumed record file cleanly")
+	br.forget_record("varlen")
 	// Wave 2: discord_bans and player_notice payload helpers.
 	smoke_check(discord_ban_minutes("30 mins") == 30 && discord_ban_minutes("2 hours") == 120 && discord_ban_minutes("1 day") == 1440 && discord_ban_minutes("1 week") == 10080 && discord_ban_minutes("1 month") == 43200 && discord_ban_minutes("1 year") == 525600 && discord_ban_minutes("999 years") == 0 && discord_ban_minutes("permanent") == 0 && isnull(discord_ban_minutes("bogus")) && isnull(discord_ban_minutes(null)), "discord_ban_minutes parses units, permanent bans, and rejects invalid text")
 	var/datum/discord_ban_store/smoke/bs = new
