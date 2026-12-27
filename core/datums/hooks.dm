@@ -138,6 +138,13 @@ var/global/datum/core_hooks/core_hooks_instance = null
 			candidates += "[home]/.byond/bin/librust_g.so"
 			candidates += "[home]/.byond/bin/rust_g"
 #endif
+		// BYOND's own bin folder is in the loader's list (byondsetup), and hosts keep the library there.
+		var/loader_path = world.GetConfig("env", "LD_LIBRARY_PATH")
+		if (istext(loader_path))
+			for (var/folder in splittext(loader_path, ":"))
+				if (length(folder))
+					candidates += "[folder]/librust_g[arch_suffix].so"
+					candidates += "[folder]/rust_g[arch_suffix]"
 		for (var/path in candidates)
 			if (fexists(path))
 				return path
