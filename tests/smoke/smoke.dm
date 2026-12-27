@@ -3572,6 +3572,29 @@ var/global/smoke_failed = FALSE
 		else
 			fv_shows++
 	smoke_check(fv_hides == 1 && fv_shows, "raised_pieces hides a built wall, door or window by an empty picture of its own ([fv_hides] hide, [fv_shows] show)")
+	var/list/fv_cuts_were = fv.cuts
+	var/list/fv_look_tiles = list(fv_turf, get_step(fv_turf, EAST))
+	fv.cuts = list()
+	fv.cuts[fv_turf] = 0
+	fv.cuts[fv_look_tiles[2]] = 99
+	fv.cuts_kept(fv_look_tiles)
+	fv.cuts = list()
+	fv.cuts[fv_look_tiles[2]] = 0
+	var/list/fv_cuts_kept = fv.cuts_kept(fv_look_tiles)
+	smoke_check(fv_cuts_kept[fv_turf] == 0 && !isnull(fv_cuts_kept[fv_turf]) && fv_cuts_kept[fv_look_tiles[2]] == 0, "cuts_kept still knows where a tile was cut after a look that did not ask about it")
+	fv.cuts = fv_cuts_were
+	fv.cuts_known = null
+	smoke_check(fv.drawn_for_quarter(list("F,0", list(), null, 0, 0, 0, fv.quarter + 90, 0), TRUE) && !fv.drawn_for_quarter(list("0,0", list(), null, 0, 0, 0, fv.quarter + 90, 0), FALSE), "drawn_for_quarter takes a floor made in another quarter, and no wall")
+	var/list/fv_fade_was = list(fv.raised_piece(fv_turf, null, "#808080", "top", 8, 0, TILT_TOP, 0, TRUE))
+	var/list/fv_fade_now = list(fv.raised_piece(fv_turf, null, "#808080", "top", TILT_STOREY, 0, TILT_TOP, 0, TRUE))
+	var/image/fv_fade_out = fv_fade_was[1][1]
+	var/image/fv_fade_in = fv_fade_now[1][1]
+	fv.run_later = TRUE
+	fv.swap_pieces(fv_fade_was, fv_fade_now, null, 0, 99, list())
+	fv.run_later = FALSE
+	smoke_check(fv.leaving[fv_fade_out] && !fv_fade_out.override && fv_fade_in.override, "swap_pieces leaves the hiding of a wall to the picture that fades in")
+	fv.leaving = list()
+	fv.fades = list()
 	fv.scanned = list()
 	fv.sites = list()
 	var/datum/smoke_picture_owner/fv_far = new

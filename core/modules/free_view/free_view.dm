@@ -669,6 +669,7 @@ var/global/list/free_view_avg_colours = null
 	raised_from = null
 	cuts = null
 	cuts_were = null
+	cuts_known = null
 	cut_whole = null
 	cut_own = null
 	hall_rows = null

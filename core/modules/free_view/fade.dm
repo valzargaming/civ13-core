@@ -15,7 +15,8 @@
 #define FADE_BARED 6 // TRUE when override was cleared while another blank hides the atom
 
 /datum/free_view
-	var/list/cuts_were = null // cuts map from the previous look
+	var/list/cuts_were = null // where tiles were cut before this look
+	var/list/cuts_known = null // where each tile was cut when it was last asked about
 	var/list/fades = null // image = list(FADE_...)
 	var/list/leaving = null // image = raised piece record no longer held by its tile
 
@@ -152,7 +153,11 @@
 /// Diffs raised pieces on a tile when its cut level changes, fading storeys that enter or leave.
 /datum/free_view/proc/swap_pieces(list/had, list/pieces, list/same, was, cut, list/gone)
 	var/list/slots = list()
+	var/list/hidden = list()
 	for (var/list/piece as anything in pieces)
+		var/image/P = piece[1]
+		if (P.override)
+			hidden[P.loc] = TRUE
 		if (!piece[8] || (same && same[piece[1]]))
 			continue
 		slots[jointext(piece.Copy(2, 7), ",")] = TRUE
@@ -165,6 +170,9 @@
 		if (!piece[8] || slots[jointext(piece.Copy(2, 7), ",")])
 			gone += I
 			continue
+		// Of the pictures that hide one thing a client draws only the newest: one that fades out leaves the hiding to it.
+		if (I.override && hidden[I.loc])
+			I.override = FALSE
 		leaving[I] = piece
 		fade_to(I, piece_fades(piece, was, cut) ? 0 : 255, TRUE)
 
