@@ -3292,6 +3292,36 @@ var/global/smoke_failed = FALSE
 	var/list/w2 = act.handle_watch(null, list("discord" = act_did, "watch" = wid))
 	var/list/f2 = istext(w2["text"]) ? json_decode(w2["text"]) : null
 	smoke_check(islist(f2) && f2["reset"] == 0 && f2["names"]["[act_watch.register_thing(act_prop)]"] == "open crate", "discord_activity handle_watch emits incremental delta frame")
+	// What plays once, and what gives off particles.
+	var/prop_id = act_watch.register_thing(act_prop)
+	discord_activity_instance = act
+	show_flick("opening", act_prop)
+	var/list/w_flick = act.handle_watch(null, list("discord" = act_did, "watch" = wid))
+	var/list/f_flick = istext(w_flick["text"]) ? json_decode(w_flick["text"]) : null
+	var/list/act_played = f_flick && f_flick["flicks"]
+	smoke_check(length(act_played) == 1 && act_played[1][1] == prop_id && act_played[1][3] <= 2, "discord_activity tells the page of a show_flick() (got [json_encode(act_played)])")
+	var/list/flick_looks = f_flick && f_flick["appearances"]
+	smoke_check(length(flick_looks) == 1 && flick_looks[1]["icon_state"] == "opening", "discord_activity sends how a thing looks while it plays a state once")
+	var/obj/smoke_item/act_far = new(locate(world.maxx, world.maxy, world.maxz))
+	show_flick("opening", act_far)
+	smoke_check(world.maxz > 1 && !length(act_watch.flicks), "discord_activity keeps what plays out of sight to itself")
+	del(act_far)
+	discord_activity_instance = null
+	act_prop.particles = new /particles/smoke_test
+	sleep(2)
+	var/list/w_smoke = act.handle_watch(null, list("discord" = act_did, "watch" = wid))
+	var/list/f_smoke = istext(w_smoke["text"]) ? json_decode(w_smoke["text"]) : null
+	var/list/smoke_rows = f_smoke && f_smoke["particles"]
+	var/list/smoke_row = length(smoke_rows) ? smoke_rows[1] : null
+	smoke_check(f_smoke && f_smoke["giving_off"]["[prop_id]"] == 1 && length(smoke_rows) == 1 && smoke_row["spawning"] == 0.5 && smoke_row["states"][2][1] == "thin" && smoke_row["states"][2][2] == 3, "discord_activity tells what gives off particles (got [json_encode(smoke_rows)])")
+	var/list/drifts = smoke_row && smoke_row["velocity"]?["of"]
+	smoke_check(length(drifts) > 8 && length(drifts[1]) >= 2 && drifts[1][2] >= 1 && drifts[1][2] <= 2 && json_encode(smoke_row["gravity"]) == "\[0,1]", "discord_activity sends some of what a generator gives (got [json_encode(drifts)])")
+	act_prop.particles.spawning = 0
+	sleep(2)
+	var/list/w_out = act.handle_watch(null, list("discord" = act_did, "watch" = wid))
+	var/list/f_out = istext(w_out["text"]) ? json_decode(w_out["text"]) : null
+	smoke_check(f_out && ("giving_off" in f_out) && !length(f_out["giving_off"]) && !("particles" in f_out), "discord_activity tells when a thing stops giving off particles")
+	act_prop.particles = null
 	var/part_buf = ""
 	for (var/pi in 1 to 260)
 		part_buf += "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -4808,6 +4838,17 @@ var/global/smoke_failed = FALSE
 
 /datum/launcher_presence/smoke/peer_where(poll_id)
 	return mock_peer
+
+/particles/smoke_test
+	icon = 'tests/smoke/smoke_tile.dmi'
+	icon_state = list("thick" = 1, "thin" = 3)
+	width = 100
+	height = 100
+	count = 10
+	spawning = 0.5
+	lifespan = 10
+	gravity = list(0, 1)
+	velocity = generator("box", list(-1, 1), list(1, 2))
 
 /datum/discord_activity/smoke
 	var/mob/smoke_traveller/watch_target = null

@@ -220,7 +220,7 @@ export class Painter {
     gl.enable(gl.BLEND);
     // On whole device pixels, or the seams between tiles would show.
     const fine = size / VIEW, snap = v => Math.round(v * fine) / fine, corner = scene.corner(now).map(snap);
-    const list = scene.list(now), runs = [];
+    const list = scene.clouds.size ? scene.list(now).flatMap(item => item.cloud ? scene.puffs(item, now) : item) : scene.list(now), runs = [];
     for (const sprite of scene.cuts.splice(0)) this.add(sprite);
     let n = 0, run = null;
     for (const item of list) {

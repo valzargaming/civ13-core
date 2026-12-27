@@ -43,6 +43,10 @@ Discord client -> Discord's proxy -> HTTPS tunnel -> server.mjs (127.0.0.1) -> e
   are the game's own pages in a sandboxed frame (`game-page.js`).
 - **Moving limbs** (`limbs.js`) and **Tilted view** (`tilt.js`) render animated limbs and
   angled walls/objects when the world supplies `limbs`/`walls` frame metadata.
+- **Movements that play once** (a gate that opens, a lever thrown) show when the game plays them
+  with the core's `show_flick(state, thing)` in place of `flick(state, thing)`. **Smoke and
+  sparks** (`particles.js`) rise from whatever has `particles`, without their gradients and
+  depth. What `animate()` moves isn't seen, and a device without WebGL 2 shows neither.
 - **Sound** (`sound.js`) fetches audio files from `/sound/` and plays them by distance and
   panning.
 

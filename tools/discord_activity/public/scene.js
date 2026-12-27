@@ -3,6 +3,7 @@
 // (paint.js) and no page, so tests can run it.
 import { colorMatrix, composeMatrix, maptextLines, parseScreenLoc, viewSize } from './ingame-render.js';
 import { chain, cut, flat, Limbs } from './limbs.js';
+import { Cloud } from './particles.js';
 import { DOOR, faces, FOOT, RAISED, SQUASH, TOP, way, WINDOW } from './tilt.js';
 
 export const TILES = 15, TILE = 32, VIEW = TILES * TILE;
@@ -51,6 +52,10 @@ export class Scene {
     this.fovSprite = null;
     this.knows = false; // the land takes every button of the page
     this.limbs = new Map(); // thing number -> Limbs, for those whose limbs move
+    this.flicks = new Map(); // thing number -> { app, since }: a state it plays once, over what it looks like
+    this.until = Infinity; // when the first of those is over
+    this.particles = []; // the particle sets the land has sent
+    this.clouds = new Map(); // thing number -> Cloud, for those that give off smoke
     this.wet = new Map(); // thing number -> how many of its lowest rows are under water
     this.names = new Map(); // thing number -> display name
     this.turfNames = new Map(); // "x,y" -> turf display name
@@ -59,6 +64,7 @@ export class Scene {
     this.bricks = null; // material -> sprite, once the land said what stands: then the view is tilted
     this.tracks = []; // the movements of limbs the land has sent
     this.outfits = new Map(); // a look seen from one side -> its pieces as sprites
+    this.dot = null; // a particle without a picture
     this.masks = null; // state -> sprite, what a body is cut along
     this.maskSets = {}; // optional named mask sets for multi-species limbs
     this.masters = new Map();
@@ -87,6 +93,7 @@ export class Scene {
       if (cell && !inside(cell.row[0], cell.row[1])) cell.left ??= now; else this.cells.delete(key);
     }
     let glide = 0;
+    const known = id => this.places.has(id), before = new Set(Object.keys(frame.giving_off ?? {}).map(Number).filter(known));
     for (let row of frame.cells) {
       if (!frame.flat) row = [...row.slice(0, 4), ...row[4].flatMap(([app, sx, sy]) => [app, sx, sy, 0, 0])];
       const [x, y] = row;
@@ -98,6 +105,20 @@ export class Scene {
         if (!prevApp || prevApp.app !== row[i]) this.appSince.set(id, { app: row[i], since: now });
         if (id === frame.me) glide = ms;
         if (place) place.go(px, py, now, ms); else this.places.set(id, new Place(px, py));
+      }
+    }
+    for (const [id, app, ago] of frame.flicks ?? []) {
+      const since = now - ago * 100, stands = this.appSince.get(id);
+      if (stands?.app !== app) { this.flicks.set(id, { app, since }); continue; }
+      stands.since = since; // what it looks like anyway, from the start: this ends what else it played
+      this.flicks.delete(id);
+    }
+    for (const set of frame.particles ?? []) this.particles.push(set);
+    if (frame.giving_off) {
+      for (const [id, cloud] of this.clouds) if (!frame.giving_off[id]) cloud.turn(null);
+      for (const [key, number] of Object.entries(frame.giving_off)) {
+        const id = Number(key), set = this.particles[number - 1], cloud = this.clouds.get(id);
+        if (cloud) cloud.turn(set); else if (set) this.clouds.set(id, new Cloud(set, now, !before.has(id)));
       }
     }
     if (frame.wet) this.wet = new Map(Object.entries(frame.wet).map(([id, rows]) => [Number(id), rows]));
@@ -142,6 +163,7 @@ export class Scene {
   *pictures() {
     yield* this.sprites.values();
     if (this.fovSprite) yield this.fovSprite;
+    if (this.dot) yield this.dot;
     yield* Object.values(this.masks ?? {});
     for (const set of Object.values(this.maskSets ?? {})) yield* Object.values(set);
     yield* Object.values(this.bricks ?? {});
@@ -152,7 +174,7 @@ export class Scene {
   #forget() {
     const seen = new Set();
     for (const { row } of this.cells.values()) for (let i = 7; i < row.length; i += 5) seen.add(row[i]);
-    for (const id of this.places.keys()) if (!seen.has(id)) { this.places.delete(id); this.names.delete(id); this.appSince.delete(id); }
+    for (const id of this.places.keys()) if (!seen.has(id)) { this.places.delete(id); this.names.delete(id); this.appSince.delete(id); this.clouds.delete(id); this.flicks.delete(id); }
   }
 
   /** The pictures of one appearance tree, back to front, placed from the bottom left of its tile. */
@@ -237,8 +259,8 @@ export class Scene {
   }
 
   /** A white picture, for faces of one colour. */
-  #blank() {
-    const sprite = { width: TILE, height: TILE, dirs: { 2: [0] }, delays: [100], loop: 0, since: 0, pixels: [new Uint8Array(TILE * TILE * 4).fill(255)] };
+  #blank(size = TILE) {
+    const sprite = { width: size, height: size, dirs: { 2: [0] }, delays: [100], loop: 0, since: 0, pixels: [new Uint8Array(size * size * 4).fill(255)] };
     this.cuts.push(sprite);
     return sprite;
   }
@@ -258,12 +280,33 @@ export class Scene {
     }
   }
 
-  /** Every picture to draw, back to front: {draw, place, x, y, thing, wet}. On a tilted screen `up` says that it stands, and how high its foot is. Rows under `wet` don't show. x, y are pixels from the place, or on the screen for the HUD. */
+  /** The state a thing plays once now: {app, sprite, since}, or undefined when it plays none, or no more. */
+  #flick(id, now) {
+    const flick = this.flicks.get(id);
+    if (!flick) return undefined;
+    const a = this.appearances[flick.app - 1], sprite = a?.icon && this.sprites.get(`${a.icon}\n${a.icon_state}`);
+    const end = sprite ? flick.since + sprite.delays.reduce((sum, ms) => sum + ms, 0) : 0;
+    if (now >= end) { this.flicks.delete(id); return undefined; }
+    this.until = Math.min(this.until, end);
+    return { app: flick.app, sprite, since: flick.since };
+  }
+
+  /** What an item with a `cloud` shows now: every puff of what a thing gives off, each an item of its own. */
+  puffs(item, now) {
+    return item.cloud.seen(now).flatMap(({ icon, state, born, color, alpha, affine }) => {
+      const sprite = icon ? this.sprites.get(`${icon}\n${state}`) : this.dot ??= this.#blank(1);
+      return sprite ? [{ ...item, since: born, draw: { ...item.draw, sprite, width: sprite.width, height: sprite.height, matrix: tint({ color, alpha: alpha * 255 }), affine: affine(sprite.width, sprite.height) } }] : [];
+    });
+  }
+
+  /** Every picture to draw, back to front: {draw, place, x, y, thing, wet}, with `cloud` for what a thing gives off (see puffs). On a tilted screen `up` says that it stands, and how high its foot is. Rows under `wet` don't show. x, y are pixels from the place, or on the screen for the HUD. */
   list(now) {
-    if (this.draws) return this.draws;
+    if (this.draws && now < this.until) return this.draws;
+    this.until = Infinity;
     const out = [];
     let atom = 0, laid = false; // whether a table stands on the tile
-    const add = (id, x, y, row, place, thing, since = undefined) => {
+    const add = (looks, x, y, row, place, thing, since = undefined) => {
+      const once = thing?.id && !thing.hud ? this.#flick(thing.id, now) : undefined, id = once?.app ?? looks;
       const a = this.appearances[id - 1];
       if (!a || (a.invisibility ?? 0) > this.see) return;
       const mine = { ...thing, atom: atom++, opacity: a.mouse_opacity ?? 1 }, wet = thing?.id && !thing.hud ? this.wet.get(thing.id) : 0;
@@ -271,7 +314,8 @@ export class Scene {
       for (const draw of this.tree(id)) {
         let own = null;
         if (draw.group) { if (!group.has(draw.group)) group.set(draw.group, { blend: draw.group.blend }); own = group.get(draw.group); }
-        out.push({ draw, place, x, y, row, thing: mine, group: own, wet, since, seq: out.length });
+        const played = once && draw.sprite === once.sprite;
+        out.push({ draw, place, x, y, row, thing: mine, group: own, wet, since: played ? once.since : since, ...(played && { once: true }), seq: out.length });
       }
       const limbs = thing && !thing.hud && (this.masks || Object.keys(this.maskSets).length) && this.limbs.get(thing.id);
       // Seen, never pointed at: the still picture under them is what a click finds.
@@ -279,6 +323,14 @@ export class Scene {
       if (this.bricks && thing?.id && !thing.hud) {
         const wall = this.walls.get(`${thing.x},${thing.y}`), inWall = wall?.[4] === thing.id, kind = this.kinds.get(thing.id);
         this.#stand(out.slice(first), inWall ? 100 : kind, { place, thing, lift: inWall ? (wall[5] ? 0 : WINDOW) : laid && way(kind) !== 'top' ? TOP : 0 }, inWall ? wall : null);
+      }
+      const cloud = thing?.id && !thing.hud && this.clouds.get(thing.id);
+      if (cloud) {
+        // From the middle of the thing's own picture, over it; on a tilted screen it rises from there.
+        const sprite = this.sprites.get(`${a.icon}\n${a.icon_state}`), ox = (a.pixel_x || 0) + (a.pixel_w || 0) + (sprite?.width ?? TILE) / 2, oy = (a.pixel_y || 0) + (a.pixel_z || 0) + (sprite?.height ?? TILE) / 2;
+        const item = { cloud, draw: { plane: a.plane, layer: a.layer, dir: 2, blend: 1 }, place, x: x + ox, y: y + oy, row, thing: { ...mine, opacity: 0 }, group: null, wet: 0, seq: out.length };
+        if (this.bricks) Object.assign(item, { y, up: (out[first]?.up ?? 0) + oy, plane: RAISED, deep: out[first]?.deep ?? thing.y * TILE + 16 });
+        out.push(item);
       }
     };
     // Tiles in reading order, so that things of one layer lie over each other as the game's do.
@@ -342,10 +394,15 @@ export class Scene {
 
   /** Whether anything will look different a moment later without a new frame. */
   moving(now) {
+    for (const [id, cloud] of this.clouds) {
+      cloud.step(now);
+      if (!cloud.alive) { this.clouds.delete(id); this.draws = null; }
+    }
+    if (this.clouds.size) return true;
     if (this.camera?.moving(now)) return true;
     for (const place of this.places.values()) if (place.moving(now)) return true;
     for (const limbs of this.limbs.values()) if (limbs.moving(now)) return true;
-    return this.list(now).some(({ draw }) => draw.sprite?.delays.length > 1);
+    return this.list(now).some(({ draw, once }) => once || draw.sprite?.delays.length > 1);
   }
 
   /**
@@ -392,8 +449,8 @@ export function pictureAt(sprite, dir, now, since = undefined) {
 }
 
 /** The run of pictures a thing shows now, and since when: its movement state while it is on its way, as in the game. */
-export function shown({ draw, place, since }, now) {
-  return draw.sprite.walk && place?.moving?.(now) ? [draw.sprite.walk, place.walking] : [draw.sprite, since];
+export function shown({ draw, place, since, once }, now) {
+  return !once && draw.sprite.walk && place?.moving?.(now) ? [draw.sprite.walk, place.walking] : [draw.sprite, since];
 }
 
 /** The scene as the dump byond-devtools' renderer reads, for a device that can't use paint.js. */
