@@ -332,6 +332,10 @@
 	qdel(src)
 	M.limbs_view_changed()
 
+/// Returns list(x, y) of where held picture I is taken hold of by hand s of a body that faces so, or that hand's place when that can't be told.
+/proc/limb_grip(image/I, s, facing, datum/limb_joints/J)
+	return limb_picture_hold(I, facing, J.hand_x(s, facing), J.fist_y, J.icon_size) || list(J.hand_x(s, facing), J.fist_y)
+
 /// Turns the body the way its owner faces now.
 /obj/effect/limb_still/proc/face(again = FALSE)
 	var/quarter = round(by / 90) * 90
@@ -356,12 +360,18 @@
 		var/list/held = s == "r" ? r_held : l_held
 		if (!length(held))
 			continue
-		var/shift = round(w1 * (J.joint_x("elbow", s, way) - J.joint_x("middle", s, way)) + w2 * (J.joint_x("elbow", s, next) - J.joint_x("middle", s, next)) - J.joint_x("elbow", s, side) + 0.5)
+		// A picture from the side can have its handle well in front of the hand, so it is the handle that is put where it goes.
+		var/list/from_way = limb_grip(held[1], s, way, J)
+		var/list/from_next = limb_grip(held[1], s, next, J)
+		var/list/from_side = side == way ? from_way : from_next
+		var/shift = round(w1 * (from_way[1] - J.joint_x("middle", s, way)) + w2 * (from_next[1] - J.joint_x("middle", s, next)) - from_side[1] + 0.5)
+		var/raise = round(w1 * w1 * from_way[2] + w2 * w2 * from_next[2] - from_side[2] + 0.5)
 		var/near = s == (side == EAST ? "r" : "l")
 		var/list/shown = list()
 		for (var/thing in held)
 			var/mutable_appearance/A = new(thing)
 			A.pixel_w += shift
+			A.pixel_z += raise
 			A.layer = FLOAT_LAYER
 			shown += A
 		if (near)
@@ -1320,7 +1330,16 @@ var/global/list/limb_between_poses_kept = null
 		for (var/s in sides)
 			if (!side.holds[s] || !C["[s]_held"])
 				continue
-			// What is held goes along with the hand.
+			// What is held goes along with its handle, which the two sides may show in different places.
+			var/list/grip1 = first.held_at(s, A)
+			var/list/grip2 = second.held_at(s, B)
+			if (grip1 && grip2)
+				var/list/grip = side == first ? grip1 : grip2
+				var/matrix/shown = matrix(C["[s]_held"])
+				shown.Translate(w1 * (grip1[1] - m1) + w2 * (grip2[1] - m2) - grip[1], ww1 * grip1[2] + ww2 * grip2[2] - grip[2])
+				.["[s]_held"] = shown
+				continue
+			// Or else with the hand.
 			var/hx1 = J.hand_x(s, f1)
 			var/hx2 = J.hand_x(s, f2)
 			var/matrix/AF = A["[s]_fore"]

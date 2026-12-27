@@ -488,6 +488,10 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 /datum/free_view/proc/fv_wall_texture(atom/A)
 	return null
 
+/// Returns list(material, colour) for the top of wall on T, or null for the plain dark one a building's walls have.
+/datum/free_view/proc/fv_wall_top(turf/T, atom/wall)
+	return null
+
 /datum/free_view/proc/fv_roof_texture(atom/A)
 	return null
 
@@ -2150,7 +2154,8 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 				emitted_over = TRUE
 			. += list(raised_piece(hung, stub ? null : opening, tilt_darken(inside ? style[4] : colour, side == "front" ? 0.1 : 0.3), side, up, tall, TILT_FACE, s, use_over, faced, inside ? style[3] : texture))
 		if (!buried_top)
-			. += list(raised_piece(hung, null, tilt_darken(colour, 0.4), "top", up + tall, 0, TILT_TOP, s, need_over, opening || lintel ? map_turn_atom_turf(wall) : null))
+			var/list/lid = opening || lintel ? null : fv_wall_top(T, wall)
+			. += list(raised_piece(hung, null, lid ? lid[2] : tilt_darken(colour, 0.4), "top", up + tall, 0, TILT_TOP, s, need_over, opening || lintel ? map_turn_atom_turf(wall) : null, lid ? lid[1] : null))
 		else if (need_over && !emitted_over)
 			. += list(blank_piece(hung))
 	var/atom/car = T == centre ? fv_ride_floor() : null
