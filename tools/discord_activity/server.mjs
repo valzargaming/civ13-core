@@ -40,6 +40,16 @@ const REJOIN_MS = 10000;  // how often a view of a saved character looks for one
 const MAX_BODY = 1024, MAX_DESIGN = 32768, MAX_PLAY = 32768;
 const MAX_TRANSLATE_BODY = 2048, MAX_TRANSLATE_TEXT = 500, MAX_TRANSLATE_REPLY = 16384, TRANSLATE_TIMEOUT_MS = 5000;
 const LANG_CODE = /^[a-z]{2}$/;
+const FONT_TYPES = { '.woff': 'font/woff', '.woff2': 'font/woff2' };
+/** The icon fonts of a tgui window, by the names its styles call them, and where a tg game keeps them. */
+const WINDOW_FONTS = {
+  'font-awesome.css': 'html/font-awesome/css/all.min.css',
+  'v4shim.css': 'html/font-awesome/css/v4-shims.min.css',
+  'fa-regular-400.woff': 'html/font-awesome/webfonts/fa-regular-400.woff',
+  'fa-solid-900.woff': 'html/font-awesome/webfonts/fa-solid-900.woff',
+  'tgfont.css': 'tgui/packages/tgfont/static/tgfont.css',
+  'tgfont.woff2': 'tgui/packages/tgfont/static/tgfont.woff2',
+};
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 export const PROFILE_ORIGIN = process.env.DISCORD_ACTIVITY_PROFILE_ORIGIN !== undefined
   ? (process.env.DISCORD_ACTIVITY_PROFILE_ORIGIN || null)
@@ -1217,18 +1227,24 @@ export async function createApp(raw, options = {}) {
       }
       return null;
     }
-    const match = gameEntry.tguiRegex.exec(name);
-    if (!match) return null;
-    const fileName = match[1] && match[2] ? `${match[1]}.${match[2]}` : match[0];
-    if (!/^[\w.-]{1,80}\.(?:js|css)$/i.test(fileName) || fileName.includes('..')) return null;
-    const ext = path.extname(fileName).toLowerCase();
-    if (!TYPES[ext]) return null;
     const fallbackRoot = gameEntry.config.repo_root ?? (gameId === defaultGameId ? repoRoot : null);
     const roots = [
       path.join(gameEntry.config.group_root, land),
       ...(gameEntry.config.single_world ? [gameEntry.config.group_root] : []),
       ...(fallbackRoot ? [fallbackRoot] : []),
     ];
+    if (Object.hasOwn(WINDOW_FONTS, name)) {
+      for (const root of roots) {
+        try { return { body: await readFile(path.join(root, ...WINDOW_FONTS[name].split('/'))), type: { ...TYPES, ...FONT_TYPES }[path.extname(name)] }; } catch { /* not kept there */ }
+      }
+      return null;
+    }
+    const match = gameEntry.tguiRegex.exec(name);
+    if (!match) return null;
+    const fileName = match[1] && match[2] ? `${match[1]}.${match[2]}` : match[0];
+    if (!/^[\w.-]{1,80}\.(?:js|css)$/i.test(fileName) || fileName.includes('..')) return null;
+    const ext = path.extname(fileName).toLowerCase();
+    if (!TYPES[ext]) return null;
     for (const root of roots) {
       try {
         const base = await realpath(path.join(root, ...gameEntry.config.tgui_dir.split('/')));
@@ -1532,7 +1548,7 @@ export async function createApp(raw, options = {}) {
       })();
     }
     if (req.method === 'GET' && url.pathname.startsWith('/window/')) {
-      return windowFile(url.pathname).then(file => file ? send(req, res, 200, file.body, file.type, 'no-store', { 'Access-Control-Allow-Origin': '*' }) : send(req, res, 404, { error: 'not_found' }));
+      return windowFile(url.pathname).then(file => file ? send(req, res, 200, file.body, file.type, 'no-store', { 'Access-Control-Allow-Origin': '*' }) : send(req, res, 404, { error: 'not_found' }, undefined, undefined, { 'Access-Control-Allow-Origin': '*' }));
     }
     if (req.method === 'GET' && url.pathname.startsWith('/sound/')) {
       return soundFile(url.pathname).then(file => file ? send(req, res, 200, file.body, file.type, 'public, max-age=86400') : send(req, res, 404, { error: 'not_found' }));

@@ -123,7 +123,8 @@ export class Scene {
     if (moved && this.camera) this.camera.go(left, bottom, now, glide || STEP_MS); else this.camera = new Place(left, bottom);
     this.center = frame.center;
     this.me = frame.me ?? 0;
-    if (frame.screen) this.overlay = frame.screen;
+    // "CENTER+-1" is how a game's own sums come out: the parser knows only "CENTER-1".
+    if (frame.screen) this.overlay = frame.screen.map(([look, loc, ...rest]) => [look, String(loc).replace(/\+\s*-/g, '-'), ...rest]);
     if (!frame.playing) this.overlay = [];
     if (frame.play?.on) this.knows = true;
     this.hud = this.knows && this.spare ? this.overlay.filter(([, , , name]) => !this.spare(name)) : this.overlay;

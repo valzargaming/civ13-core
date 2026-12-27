@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 import {
   checkConfig,
   createApp,
@@ -1069,6 +1070,8 @@ test('supports multi-dir icon_dirs/sound_dirs, custom limb_masks/mask_sets, TGUI
     await writeFile(path.join(fortRoot, 'lobby', 'tgui', 'public', 'tgui.bundle.js'), '// tgui5');
     await writeFile(path.join(fortRoot, 'lobby', 'tgui', 'public', 'tgui-say.bundle.css'), 'body{}');
     await writeFile(path.join(fortRoot, 'lobby', 'tgui', 'public', 'tgui-polyfill.min.js'), '// poly');
+    await mkdir(path.join(fortRoot, 'lobby', 'html', 'font-awesome', 'webfonts'), { recursive: true });
+    await writeFile(path.join(fortRoot, 'lobby', 'html', 'font-awesome', 'webfonts', 'fa-solid-900.woff'), 'font');
     await writeFile(path.join(fortRoot, 'outside.dmi'), 'x');
     await writeFile(path.join(fortRoot, 'outside.ogg'), 'x');
     await symlink(path.join(fortRoot, 'outside.dmi'), path.join(fortRoot, 'lobby', 'dwarfs', 'icons', 'escape.dmi'));
@@ -1148,6 +1151,11 @@ test('supports multi-dir icon_dirs/sound_dirs, custom limb_masks/mask_sets, TGUI
       assert.equal((await fetch(`${base}/window/fortress/lobby/tgui-say.bundle.css`)).status, 200);
       assert.equal((await fetch(`${base}/window/fortress/lobby/tgui-polyfill.min.js`)).status, 200);
       assert.equal((await fetch(`${base}/window/fortress/lobby/evil.js`)).status, 404);
+      // The icon fonts of a window come too, and a refusal still says who may read it.
+      const font = await fetch(`${base}/window/fortress/lobby/fa-solid-900.woff`);
+      assert.deepEqual([font.status, font.headers.get('content-type'), font.headers.get('access-control-allow-origin')], [200, 'font/woff', '*']);
+      const noFont = await fetch(`${base}/window/fortress/lobby/tgfont.woff2`);
+      assert.deepEqual([noFont.status, noFont.headers.get('access-control-allow-origin')], [404, '*']);
 
       // 1. Fresh connect lands on lobby, receives dwarfs/icons sprite + custom limb_masks + mask_sets
       const w = await (await fetch(`${base}/api/watch`, {
@@ -1404,4 +1412,31 @@ test('proxies allowlisted /radio-music/<file>.mp3, rejects traversal, and valida
     upstream.closeAllConnections?.();
     await new Promise(resolve => upstream.close(resolve));
   }
+});
+
+test('a game that names its presses gets only those buttons', async () => {
+  const { ACTIONS, offers, PHONE, phonePages, spare } = await import('./public/keys.js');
+  assert.deepEqual(phonePages(null), PHONE);
+  const offered = new Set(['help', 'swap', 'drop', 'prone', 'face']);
+  assert.deepEqual(phonePages(offered), [['help', 'swap', 'drop', 'prone', 'commands', 'face']]);
+  assert.deepEqual(ACTIONS.filter(a => offers(offered, a.id)).map(a => a.id).sort(), [...offered].sort());
+  assert.ok(offers(offered, 'zone8') && !offers(offered, 'craft'));
+  // The game's own overlay keeps a part whose button the page left out.
+  assert.ok(spare('craft') && spare('drop', offered) && !spare('craft', offered));
+});
+
+test("a game window learns its place and gets the size it asks for", async () => {
+  const told = [], answers = [];
+  const window = { devicePixelRatio: 2, screenX: 10, screenY: 20, Byond: { __callbacks__: [answer => answers.push(answer)] } };
+  const context = vm.createContext({
+    window, civ13: { tell: message => told.push(message) }, innerWidth: 300, innerHeight: 200, URLSearchParams, queueMicrotask, Map, Set,
+    document: { getElementById: () => null }, navigator: { userAgent: 'Chrome/1' }, addEventListener() {},
+  });
+  vm.runInContext(await readFile(new URL('./public/game-page.js', import.meta.url), 'utf8'), context);
+  window.cef_to_byond('byond://winget?id=w&property=pos&callback=Byond.__callbacks__[0]');
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(JSON.parse(JSON.stringify(answers)), [{ pos: { x: 20, y: 40 }, size: { x: 600, y: 400 } }]);
+  window.cef_to_byond('byond://winset?id=w&size=1960x1400');
+  window.cef_to_byond('byond://winset?id=w&pos=5,5');
+  assert.deepEqual(JSON.parse(JSON.stringify(told)), [{ op: 'size', width: 980, height: 700 }]);
 });

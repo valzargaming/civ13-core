@@ -361,6 +361,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/told_state = null
 	var/list/lines = null
 	var/list/heard = null
+	var/list/links = null
 	var/list/loops = null
 	var/area/last_area = null
 	var/next_ambience = 0
@@ -399,7 +400,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	..()
 	start_over()
 
-/// Resets delta caches and thing registry while keeping buffered chat lines, loops, prompts, and open windows.
+/// Resets delta caches and thing registry while keeping buffered chat lines, loops, prompts, and open windows, which aren't told again.
 /datum/discord_watch/proc/start_over()
 	if (!dump)
 		dump = new
@@ -431,10 +432,10 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	near = null
 	near_hud = null
 
-	told = 0
 	told_state = null
 	LAZYINITLIST(lines)
 	LAZYINITLIST(heard)
+	LAZYINITLIST(links)
 	LAZYINITLIST(loops)
 	LAZYINITLIST(asks)
 	LAZYINITLIST(answers)
@@ -527,6 +528,23 @@ var/global/datum/discord_activity/discord_activity_instance = null
 			loops["[channel]"] = list("[file]", volume, repeat ? 1 : 0, max(0, round(offset, 0.1)), music ? 1 : 0)
 	else
 		loops -= "[channel]"
+
+/// Opens a web page beside the game for this player, as `client << link(url)` does. Only https addresses.
+/datum/discord_watch/proc/open_link(url)
+	if (!istext(url) || findtext(url, "https://") != 1 || length(url) > 2000)
+		return FALSE
+	links += list(list(++serial, world.time, url))
+	if (links.len > 4)
+		links.Cut(1, 2)
+	busy = TRUE
+	return TRUE
+
+/// Returns the web pages asked for since since_serial, while they are as fresh as a sound must be.
+/datum/discord_watch/proc/links_since(since_serial)
+	. = list()
+	for (var/list/row in links)
+		if (row[1] > since_serial && world.time - row[2] <= sound_age)
+			. += row[3]
 
 /// Returns sound rows emitted since since_serial that have not aged past sound_age deciseconds.
 /datum/discord_watch/proc/sounds_since(since_serial)
@@ -1019,6 +1037,14 @@ var/global/datum/discord_activity/discord_activity_instance = null
 /datum/discord_activity/proc/can_act(datum/discord_watch/W, mob/M)
 	return M && !QDELETED(M)
 
+/// Why M may not run the command in row now: null lets it run, TRUE refuses it quietly and a text is told to the player.
+/datum/discord_activity/proc/command_refusal(datum/discord_watch/W, mob/M, list/row)
+	return can_act(W, M) ? null : TRUE
+
+/// The keys of handle_press() that do something in this game, or null for all. The page hides the buttons of the rest.
+/datum/discord_activity/proc/offered_presses(datum/discord_watch/W, mob/M)
+	return null
+
 /// TRUE when M can continue stepping in direction d during held-walk.
 /datum/discord_activity/proc/can_walk(datum/discord_watch/W, mob/M, d)
 	return can_act(W, M)
@@ -1322,6 +1348,9 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	)
 	if (islist(music) && music.len)
 		state["radio_music"] = music
+	var/list/presses = offered_presses(W, M)
+	if (islist(presses))
+		state["presses"] = presses
 	var/now = json_encode(state)
 	if (W.told == W.serial && W.told_state == now)
 		return null
@@ -1336,6 +1365,9 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		var/list/new_sounds = W.sounds_since(W.told)
 		if (new_sounds.len)
 			state["sounds"] = new_sounds
+		var/list/new_links = W.links_since(W.told)
+		if (new_links.len)
+			state["links"] = new_links
 		var/list/new_pages = list()
 		var/list/new_data = list()
 		for (var/wid in W.pages)
@@ -1668,6 +1700,13 @@ var/global/datum/discord_activity/discord_activity_instance = null
 			return T
 	return null
 
+/// Does one input of the player, and answers at once where it takes time: a click that starts work must not hold
+/// up the page's request, nor the step or click that would break the work off.
+/datum/discord_activity/proc/start_play_input(datum/discord_watch/W, mob/M, list/row)
+	set waitfor = FALSE
+	. = TRUE
+	. = apply_play_input(W, M, row)
+
 /datum/discord_activity/proc/apply_play_input(datum/discord_watch/W, mob/M, list/row)
 	if (!M || QDELETED(M))
 		return FALSE
@@ -1727,7 +1766,10 @@ var/global/datum/discord_activity/discord_activity_instance = null
 			W.busy = TRUE
 			return .
 		if ("verb")
-			if (!can_act(W, M))
+			var/refusal = command_refusal(W, M, row)
+			if (refusal)
+				if (istext(refusal))
+					W.push_line(refusal)
 				return FALSE
 			var/old_usr = usr
 			usr = M
@@ -1788,6 +1830,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		return list("watch" = W.id, "same" = TRUE, "rate" = rate)
 	if (length(encoded) > max_frame_bytes)
 		W.start_over()
+		W.told = 0 // what this frame told never arrived
 		fail("too_large", "That view is too large to send.")
 	W.last_text = encoded
 	return W.chunk_frame(encoded, 1, part_chars, rate)
@@ -1877,7 +1920,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 						applied++
 					continue
 #endif
-				if (apply_play_input(W, M, row))
+				if (start_play_input(W, M, row))
 					applied++
 			W.busy = TRUE
 			return list("ok" = TRUE, "applied" = applied, "done" = inputs.len)

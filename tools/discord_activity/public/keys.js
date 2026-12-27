@@ -41,6 +41,14 @@ export const PHONE = [
   ['crouch', 'prone', 'sprint', 'buckle', 'belt', 'pockets', 'craft', 'unpull', 'other', 'commands'],
   ['aim', 'sights', 'holster', 'face', 'mode', 'tactic', 'secondary attack', 'combat stance'],
 ];
+/** Those rows, or for a game that offers only some of them, what it offers with the first row filled up. */
+export function phonePages(offered) {
+  if (!offered) return PHONE;
+  const ids = PHONE.flat().filter(id => offers(offered, id)), size = PHONE[0].length;
+  return Array.from({ length: Math.ceil(ids.length / size) }, (_, i) => ids.slice(i * size, (i + 1) * size));
+}
+/** Whether the game does something with this press. What opens a part of the page always does. */
+export const offers = (offered, id) => !offered || id === 'commands' || offered.has(id) || /^zone\d$/.test(id);
 /** Names for the ones that have no button beside a keyboard. */
 export const PHONE_NAMES = { sprint: 'Sprint', buckle: 'Sit', other: 'Second use', face: 'Face', mode: 'Dodge', tactic: 'Charge', 'secondary attack': 'Kick', 'combat stance': 'Stance' };
 /** What a button says while the game shows this picture on its own. */
@@ -53,7 +61,7 @@ const COVERED = {
 /** The phone button that does the same as this part of the game's overlay, or undefined. */
 export const covering = name => Object.hasOwn(COVERED, name.split(': ')[0]) ? COVERED[name.split(': ')[0]] : undefined;
 /** Whether a phone leaves this part out: it has the button itself, or pressing it would do nothing. */
-export const spare = name => covering(name) !== undefined || name === 'tap step' || / \(no way (up|down) here\)$/.test(name);
+export const spare = (name, offered = null) => (covering(name) !== undefined && offers(offered, covering(name))) || name === 'tap step' || / \(no way (up|down) here\)$/.test(name);
 /** What the phone button says for the overlay's `name` and picture, where that tells more than its own name. */
 export const saying = (name, picture) => name.startsWith('combat stance: ') ? `Stance: ${name.slice(15)}` : ['mode', 'tactic', 'secondary attack'].includes(name) ? STATES[picture] : undefined;
 
