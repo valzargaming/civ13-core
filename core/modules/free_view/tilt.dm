@@ -2131,6 +2131,10 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		var/atom/hung = s || lintel ? base : (opening || wall)
 		var/buried_top = !stub && !lintel && ((s < max_s && walls["[s + 1]"]) || (s == top && has_roof))
 		var/need_over = !s && !lintel
+		// A door, window or built wall is hidden by a picture of its own: the game may hide it too, from a storey over it, and of the pictures that hide one thing a client draws only the newest.
+		if (need_over && !isturf(hung))
+			. += list(blank_piece(hung))
+			need_over = FALSE
 		var/emitted_over = FALSE
 		for (var/side in next)
 			if (cull_back && !opening && ((side == "left" && !(seen_sides & left_dir)) || (side == "right" && !(seen_sides & right_dir))))
