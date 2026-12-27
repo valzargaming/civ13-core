@@ -950,6 +950,7 @@ export async function createApp(raw, options = {}) {
       sidecarUrl: config.mtgpocket.sidecar_url,
       sidecarToken,
       cacheDir,
+      repoRoot,
       appName: config.mtgpocket.name,
       authResolver: req => {
         const who = signedUser(req.headers, config.application_id, key) ?? browserUser(req.headers);
@@ -1445,7 +1446,7 @@ export async function createApp(raw, options = {}) {
     if (req.method === 'GET' && url.pathname.startsWith('/sprite/')) {
       return spriteFile(url.pathname, url.searchParams).then(file => file ? send(req, res, 200, file.body, file.type, 'public, max-age=86400') : send(req, res, 404, { error: 'not_found' }));
     }
-    if (mtgGateway && (url.pathname === '/mtg' || url.pathname === '/mtg/' || url.pathname.startsWith('/mtg/cards/') || url.pathname.startsWith('/api/v1/matches/'))) {
+    if (mtgGateway && (url.pathname === '/mtg' || url.pathname.startsWith('/mtg/') || url.pathname === '/api/v1/matches' || url.pathname.startsWith('/api/v1/matches/') || url.pathname === '/api/v1/sessions/mint')) {
       return mtgGateway.handleHttp(req, res, url).then(handled => {
         if (!handled && !res.headersSent) send(req, res, 404, { error: 'not_found' });
       }).catch(error => {
