@@ -366,9 +366,9 @@
 
 // ---- Held things ----
 
-/// Returns TRUE while something moves what is in a hand, until the arms are down again.
+/// Returns TRUE while something moves what is in a hand, until the arms are down again, and for whoever rests on the ground, whose body hides other parts of it.
 /obj/effect/limb_rig/person/proc/held_moving(s)
-	return owner && (acting || stance || world.time < lowered || (mode == LIMBS_WORKING && !work_over)) && !(s in strapped)
+	return owner && (acting || stance || on_ground || world.time < lowered || (mode == LIMBS_WORKING && !work_over)) && !(s in strapped)
 
 // In-hand pictures are cut away where a standing body hides them: most of a sword seen from behind, the middle of a
 // rifle in the far hand. A thing on the move shows the picture from the other side instead, turned over left to right.

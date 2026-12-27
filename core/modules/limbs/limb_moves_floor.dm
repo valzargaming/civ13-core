@@ -241,6 +241,7 @@
 		R.filters = R.all_filters()
 		if (R.direct_vis && length(R.filters))
 			R.to_direct(FALSE)
+	held_again()
 	if (has_active_betweens())
 		tell("dress")
 
