@@ -31,6 +31,8 @@
 			var/list/cut_n = cut_f.Copy()
 			cut_n["r_arm"] = 124
 			cut_n["r_elbow"] = -10
+			if (act == "slash both")
+				limb_both_behind(cut_n)
 			return list(list(1, "out", back, back_f, back_n), list(1, "in", cut, cut_f, cut_n), list(1, "out", past, past_f), list(1, "line", past, past_f))
 		if ("chop", "chop both", "tap")
 			var/small = act == "tap"
@@ -53,8 +55,7 @@
 			down_n["r_arm"] = 112
 			down_n["r_elbow"] = -34
 			if (act == "chop both")
-				down_n["l_arm"] = 112
-				down_n["l_elbow"] = -34
+				limb_both_behind(down_n)
 			return list(list(1, "out", up, up_f, up_n), list(1, "in", down, down_f, down_n), list(1.5, "line", down, down_f, down_n))
 		if ("thrust", "thrust both", "stab", "bayonet")
 			var/list/drawn = limb_point(limb_pose(ra = -34, re = 104, la = 40, le = 40, rl = 14, rk = -18, ll = -18, lk = -10, lean = -4), 2)
@@ -199,7 +200,221 @@
 			P_f["l_ashort"] = 2
 			var/list/P_n = limb_pose(ra = 158, re = -10, la = 158, le = -10, rl = 10, rk = -16, ll = 10, lk = -16)
 			return list(list(2, "out", P, P_f, P_n))
+	return limb_weapon_moves(act)
+
+/// Returns the moves of a blow that only one kind of weapon strikes. With " both" behind its name both hands strike it.
+/proc/limb_weapon_moves(act)
+	var/both = findtext(act, " both")
+	switch (both ? copytext(act, 1, both) : act)
+		if ("great cut")
+			// A great sword: wheeled round over the head and on past the knee, with the whole body behind it.
+			var/list/back = limb_point(limb_pose(ra = 134, re = 58, la = 30, rl = 4, rk = -8, ll = -20, lk = -14, lean = -14, head = 8), 196)
+			var/list/back_f = limb_point(limb_pose(ra = 128, re = 20, la = 30, rl = 12, rk = -14, ll = 8, hip = -2, lean = -10, head = 4), 100)
+			var/list/over = limb_point(limb_pose(ra = 150, re = 20, la = 10, rl = 16, rk = -16, ll = -18, lk = -6, lean = -2), 100)
+			var/list/over_f = limb_point(limb_pose(ra = 120, re = 16, la = 24, rl = 10, rk = -12, ll = 10, lk = -12, lean = -2), 176)
+			var/list/cut = limb_point(limb_pose(ra = 80, re = 2, la = -30, rl = 36, rk = -32, ll = -26, lk = -4, lean = 13, head = -5), -4)
+			var/list/cut_f = limb_point(limb_pose(ra = 26, re = -50, la = 34, rl = 12, rk = -22, ll = 14, lk = -20, hip = 1, lean = 6, nod = 1), -36)
+			var/list/past = limb_point(limb_pose(ra = 22, re = -8, la = -40, rl = 36, rk = -40, ll = -26, lk = -10, lean = 20, head = -9), -96)
+			var/list/past_f = limb_point(limb_pose(ra = 16, re = -100, la = 40, rl = 12, rk = -24, ll = 16, lk = -26, hip = 3, lean = 13, nod = 1.5), -104)
+			if (both)
+				limb_both_all(list(back, over, cut, past), list(back_f, over_f, cut_f, past_f))
+			return list(list(1.2, "out", back, back_f, limb_seen_behind(back_f, 130, 20, 80, both)), list(0.7, "in", over, over_f, limb_seen_behind(over_f, 150, 10, 10, both)),
+				list(0.7, "line", cut, cut_f, limb_seen_behind(cut_f, 118, -20, -36, both)), list(1, "out", past, past_f, limb_seen_behind(past_f, 60, -70, -100, both)), list(1.5, "line", past, past_f, limb_seen_behind(past_f, 60, -70, -100, both)))
+		if ("lunge")
+			// A rapier: the point runs out straight ahead, the front knee deep and the free hand thrown up behind.
+			var/list/guard = limb_point(limb_pose(ra = 26, re = 66, la = -104, le = -62, rl = 14, rk = -26, ll = -14, lk = -24, lean = -4), 6)
+			var/list/guard_f = limb_point(limb_pose(ra = 30, re = -40, la = 96, le = 66, rl = 12, rk = -20, ll = 14, lk = -20), 14)
+			var/list/out = limb_point(limb_pose(ra = 92, re = 0, la = -78, le = 14, rl = 58, rk = -56, ll = -46, lk = 0, lean = 13, head = -6), 0)
+			var/list/out_f = limb_point(limb_pose(ra = 20, re = -28, la = 84, le = 6, rl = 14, rk = -56, ll = 30, lk = -6, hip = -1, lean = -3, nod = 2), 0)
+			out["r_ashort"] = -3
+			var/list/out_n = limb_seen_behind(out_f, 156, -10, 0)
+			return list(list(1, "out", guard, guard_f), list(0.8, "in", out, out_f, out_n), list(1.2, "line", out, out_f, out_n), list(1.2, "ease", guard, guard_f))
+		if ("cleave")
+			// A battle axe: from behind the shoulder down across the body, the knees giving with it.
+			var/list/up = limb_point(limb_pose(ra = 158, re = 50, la = 34, rl = 6, rk = -6, ll = -18, lk = -8, lean = -15, head = 8), 150)
+			var/list/up_f = limb_point(limb_pose(ra = 132, re = 30, la = 20, rl = 10, rk = -10, ll = 6, hip = -1.5, lean = -10, head = 5), 142)
+			var/list/down = limb_point(limb_pose(ra = 66, re = 4, la = -34, rl = 34, rk = -46, ll = -22, lk = -20, lean = 20, head = -8), -28)
+			var/list/down_f = limb_point(limb_pose(ra = 24, re = -58, la = 34, rl = 14, rk = -36, ll = 16, lk = -34, hip = 1.5, lean = 10, nod = 2), -30)
+			var/list/past = limb_point(limb_pose(ra = 40, re = 2, la = -40, rl = 34, rk = -54, ll = -22, lk = -30, lean = 26, head = -11), -62)
+			var/list/past_f = limb_point(limb_pose(ra = 18, re = -80, la = 38, rl = 14, rk = -42, ll = 18, lk = -40, hip = 2.5, lean = 14, nod = 2.5), -58)
+			if (both)
+				limb_both_all(list(up, down, past), list(up_f, down_f, past_f))
+			var/list/past_n = limb_seen_behind(past_f, 74, -56, -56, both)
+			return list(list(1.2, "out", up, up_f, limb_seen_behind(up_f, 140, 20, 34, both)), list(1, "in", down, down_f, limb_seen_behind(down_f, 104, -34, -28, both)), list(0.6, "out", past, past_f, past_n), list(1.5, "line", past, past_f, past_n))
+		if ("smash")
+			// A war hammer: lifted straight overhead onto the toes, dropped with all the weight, and it bounces.
+			var/list/up = limb_point(limb_pose(ra = 174, re = 6, la = 30, rl = 4, ll = -6, lean = -5, head = 10, hop = 2), 98)
+			var/list/up_f = limb_point(limb_pose(ra = 150, re = 14, la = 24, nod = -1.5, hop = 2), 178)
+			var/list/down = limb_point(limb_pose(ra = 50, re = 0, la = -30, rl = 30, rk = -62, ll = -8, lk = -52, lean = 24, head = -10), -34)
+			var/list/down_f = limb_point(limb_pose(ra = 24, re = -44, la = 30, rl = 18, rk = -56, ll = 18, lk = -56, nod = 3), 0)
+			var/list/bounce = limb_point(limb_pose(ra = 74, re = 10, la = -20, rl = 26, rk = -46, ll = -8, lk = -36, lean = 14, head = -6), -4)
+			var/list/bounce_f = limb_point(limb_pose(ra = 30, re = -54, la = 30, rl = 14, rk = -40, ll = 14, lk = -40, nod = 2), 20)
+			if (both)
+				limb_both_all(list(up, down, bounce), list(up_f, down_f, bounce_f))
+			var/list/down_n = limb_seen_behind(down_f, 100, -36, 0, both)
+			return list(list(1.5, "out", up, up_f, limb_seen_behind(up_f, 156, 10, 8, both)), list(0.8, "in", down, down_f, down_n), list(0.7, "out", bounce, bounce_f, limb_seen_behind(bounce_f, 116, -30, 14, both)), list(0.8, "in", down, down_f, down_n), list(1, "line", down, down_f, down_n))
+		if ("bash")
+			// A mace or a club: cocked beside the ear, round at the height of the head, and it springs back.
+			var/list/back = limb_point(limb_pose(ra = 96, re = 92, la = 34, le = 30, rl = 10, rk = -12, ll = -14, lk = -6, lean = -7, head = 4), 128)
+			var/list/back_f = limb_point(limb_pose(ra = 84, re = 78, la = 26, le = -50, rl = 9, rk = -10, ll = 7, hip = -1.5, lean = -6), 132)
+			var/list/hit = limb_point(limb_pose(ra = 100, re = 4, la = -26, le = 30, rl = 26, rk = -24, ll = -18, lk = -4, lean = 9, head = -4), 26)
+			var/list/hit_f = limb_point(limb_pose(ra = 48, re = -80, la = 30, le = -30, rl = 11, rk = -16, ll = 11, lk = -14, hip = 1.5, lean = 7, nod = 1), -62)
+			var/list/off = limb_point(limb_pose(ra = 84, re = 50, la = -10, le = 40, rl = 22, rk = -22, ll = -16, lk = -4, lean = 2), 84)
+			var/list/off_f = limb_point(limb_pose(ra = 50, re = -30, la = 28, le = -40, rl = 10, rk = -14, ll = 10, lk = -12, lean = 1), 60)
+			if (both)
+				limb_both_all(list(back, hit, off), list(back_f, hit_f, off_f))
+			return list(list(1, "out", back, back_f, limb_seen_behind(back_f, 110, 50, 50, both)), list(0.7, "in", hit, hit_f, limb_seen_behind(hit_f, 122, -40, -50, both)), list(0.8, "out", off, off_f, limb_seen_behind(off_f, 110, 0, 40, both)), list(1.2, "line", off, off_f, limb_seen_behind(off_f, 110, 0, 40, both)))
+		if ("rap")
+			// A baton: two short knocks from the wrist.
+			var/list/up = limb_point(limb_pose(ra = 76, re = 62, la = 24, le = 40, rl = 10, rk = -12, ll = -12, lk = -6, lean = -2), 104)
+			var/list/up_f = limb_point(limb_pose(ra = 50, re = -14, la = 22, le = -40), 150)
+			var/list/hit = limb_point(limb_pose(ra = 82, re = 14, la = 14, le = 40, rl = 20, rk = -20, ll = -14, lk = -6, lean = 7, head = -3), -4)
+			var/list/hit_f = limb_point(limb_pose(ra = 34, re = -54, la = 24, le = -40, rl = 10, rk = -14, ll = 8, lk = -10, nod = 1), 6)
+			var/list/up_n = limb_seen_behind(up_f, 112, 16, 40, both)
+			var/list/hit_n = limb_seen_behind(hit_f, 128, -26, 0, both)
+			return list(list(0.8, "out", up, up_f, up_n), list(0.6, "in", hit, hit_f, hit_n), list(0.7, "out", up, up_f, up_n), list(0.6, "in", hit, hit_f, hit_n), list(1, "line", hit, hit_f, hit_n))
+		if ("flail")
+			// A flail: once round over the head to give the ball its swing, then down.
+			var/list/round = list()
+			var/i = 0
+			for (var/angle in list(100, 340, 220, 100))
+				var/list/P = limb_point(limb_pose(ra = 150 + 10 * sin(angle), re = 24 + 14 * cos(angle), la = 30, le = 30, rl = 8, rk = -10, ll = -14, lk = -6, lean = -5 + 4 * cos(angle), head = 4), angle)
+				var/list/P_f = limb_point(limb_pose(ra = 134, re = 24 + 12 * cos(angle), la = 26, le = -30, rl = 8, rk = -8, ll = 8, lk = -8, lean = 4 * cos(angle)), angle + 78)
+				if (both)
+					limb_both_all(list(P), list(P_f))
+				round += list(list(i++ ? 0.6 : 0.8, "line", P, P_f, limb_seen_behind(P_f, 140, P_f["r_elbow"], angle - 88, both)))
+			var/list/down = limb_point(limb_pose(ra = 84, re = 2, la = -30, le = 20, rl = 30, rk = -32, ll = -20, lk = -8, lean = 15, head = -6), -30)
+			var/list/down_f = limb_point(limb_pose(ra = 30, re = -48, la = 32, le = -20, rl = 12, rk = -24, ll = 12, lk = -24, hip = 1, lean = 5, nod = 2), -16)
+			if (both)
+				limb_both_all(list(down), list(down_f))
+			var/list/down_n = limb_seen_behind(down_f, 128, -8, 8, both)
+			return round + list(list(0.8, "in", down, down_f, down_n), list(1.4, "line", down, down_f, down_n))
+		if ("hook")
+			// A halberd: brought down at arm's length, then dragged home by its hook.
+			var/list/up = limb_point(limb_pose(ra = 132, re = 24, la = 30, rl = 8, rk = -10, ll = -16, lk = -6, lean = -8, head = 5), 84)
+			var/list/up_f = limb_point(limb_pose(ra = 124, re = 10, la = 24, lean = -3, nod = -0.5), 168)
+			var/list/down = limb_point(limb_pose(ra = 90, re = 0, la = -24, rl = 34, rk = -34, ll = -24, lk = -4, lean = 15, head = -6), -12)
+			var/list/down_f = limb_point(limb_pose(ra = 22, re = -34, la = 28, rl = 14, rk = -28, ll = 12, lk = -26, lean = 2, nod = 2), 0)
+			var/list/drag = limb_point(limb_pose(ra = -4, re = 78, la = 20, rl = 30, rk = -14, ll = -26, lk = -40, lean = -16, head = 8), -10)
+			var/list/drag_f = limb_point(limb_pose(ra = 40, re = -92, la = 40, rl = 12, rk = -12, ll = 12, lk = -30, hip = -1, lean = -6, nod = -1), 14)
+			if (both)
+				limb_both_all(list(up, down, drag), list(up_f, down_f, drag_f))
+				drag["l_arm"] = 40
+				drag["l_elbow"] = 34
+			var/list/drag_n = limb_seen_behind(drag_f, 40, -80, 8, both)
+			return list(list(1, "out", up, up_f, limb_seen_behind(up_f, 150, 6, 14, both)), list(0.8, "in", down, down_f, limb_seen_behind(down_f, 128, -20, 0, both)), list(0.5, "line", down, down_f, limb_seen_behind(down_f, 128, -20, 0, both)), list(1.2, "in", drag, drag_f, drag_n), list(1, "line", drag, drag_f, drag_n))
+		if ("rising cut")
+			// A curved blade, or one on a pole: up from the far hip and out over the shoulder.
+			var/list/low = limb_point(limb_pose(ra = 8, re = 34, la = 10, le = 20, rl = 16, rk = -30, ll = -12, lk = -24, lean = 14, head = -7), -96)
+			var/list/low_f = limb_point(limb_pose(ra = 14, re = -104, la = 26, le = -20, rl = 9, rk = -24, ll = 13, lk = -24, hip = 2, lean = 10, nod = 1.5), -76)
+			var/list/cut = limb_point(limb_pose(ra = 78, re = 6, la = -20, le = 20, rl = 26, rk = -24, ll = -18, lk = -6, lean = 4), 4)
+			var/list/cut_f = limb_point(limb_pose(ra = 34, re = -44, la = 30, le = -20, rl = 11, rk = -14, ll = 10, lk = -12, lean = 1), 20)
+			var/list/high = limb_point(limb_pose(ra = 134, re = 6, la = -36, le = 20, rl = 26, rk = -14, ll = -18, lean = -8, head = 5), 84)
+			var/list/high_f = limb_point(limb_pose(ra = 116, re = 6, la = 40, le = -10, rl = 12, rk = -10, ll = 8, hip = -1.5, lean = -8, nod = -1), 132)
+			if (both)
+				limb_both_all(list(low, cut, high), list(low_f, cut_f, high_f))
+			var/list/high_n = limb_seen_behind(high_f, 126, 6, 46, both)
+			return list(list(1, "out", low, low_f, limb_seen_behind(low_f, 26, -90, -110, both)), list(0.6, "in", cut, cut_f, limb_seen_behind(cut_f, 96, -40, -20, both)), list(0.6, "out", high, high_f, high_n), list(1.4, "line", high, high_f, high_n))
+		if ("mow")
+			// A scythe: bent low, round from behind the hip to across the shins.
+			var/list/back = limb_point(limb_pose(ra = -36, re = 20, la = 20, le = 10, rl = 18, rk = -36, ll = -20, lk = -30, lean = 12, head = -6), -152)
+			var/list/back_f = limb_point(limb_pose(ra = 58, re = -6, la = 24, le = -40, rl = 18, rk = -28, ll = 14, lk = -28, hip = -2.5, lean = -10, nod = 1), 74)
+			var/list/cut = limb_point(limb_pose(ra = 40, re = 6, la = 20, le = 10, rl = 28, rk = -40, ll = -22, lk = -26, lean = 22, head = -10), -34)
+			var/list/cut_f = limb_point(limb_pose(ra = 24, re = -40, la = 30, le = -40, rl = 16, rk = -32, ll = 16, lk = -32, nod = 2.5), 0)
+			var/list/past = limb_point(limb_pose(ra = 52, re = 20, la = 30, le = 20, rl = 28, rk = -36, ll = -22, lk = -22, lean = 18, head = -8), -14)
+			var/list/past_f = limb_point(limb_pose(ra = 14, re = -90, la = 50, le = -30, rl = 14, rk = -28, ll = 18, lk = -28, hip = 3, lean = 12, nod = 2), -78)
+			if (both)
+				limb_both_all(list(back, cut, past), list(cut_f))
+				back_f["l_elbow"] = -110
+				past_f["l_elbow"] = -20
+			var/list/past_n = limb_seen_behind(past_f, 40, -80, -84, both)
+			return list(list(1.2, "out", back, back_f, limb_seen_behind(back_f, 60, 0, 90, both)), list(0.8, "in", cut, cut_f, limb_seen_behind(cut_f, 84, -30, 0, both)), list(0.6, "out", past, past_f, past_n), list(1.3, "line", past, past_f, past_n))
+		if ("staff")
+			// A staff: one end, then the other.
+			var/list/up = limb_point(limb_pose(ra = 108, re = 40, la = 40, le = 40, rl = 8, rk = -10, ll = -14, lk = -6, lean = -5, head = 3), 92)
+			var/list/up_f = limb_point(limb_pose(ra = 70, re = 0, la = 30, le = -40, lean = -4), 150)
+			var/list/one = limb_point(limb_pose(ra = 82, re = 10, la = 20, le = 40, rl = 24, rk = -24, ll = -18, lk = -4, lean = 9, head = -4), 6)
+			var/list/one_f = limb_point(limb_pose(ra = 34, re = -60, la = 34, le = -60, rl = 11, rk = -16, ll = 10, lk = -14, hip = 1, lean = 4, nod = 1), -10)
+			var/list/turned = limb_point(limb_pose(ra = 70, re = 46, la = 50, le = 40, rl = 20, rk = -18, ll = -18, lk = -8, lean = -2), 98)
+			var/list/turned_f = limb_point(limb_pose(ra = 40, re = -84, la = 40, le = -84, rl = 10, rk = -12, ll = 10, lk = -12), 84)
+			var/list/other = limb_point(limb_pose(ra = 74, re = 26, la = 80, le = 10, rl = 28, rk = -28, ll = -20, lk = -4, lean = 11, head = -5), 176)
+			var/list/other_f = limb_point(limb_pose(ra = 40, re = -70, la = 34, le = -50, rl = 10, rk = -16, ll = 12, lk = -18, hip = -1, lean = -4, nod = 1.5), 172)
+			if (both)
+				limb_both_all(list(up, one, turned, other), list(up_f, one_f, turned_f, other_f))
+			var/list/other_n = limb_seen_behind(other_f, 104, -40, 172, both)
+			return list(list(0.8, "out", up, up_f, limb_seen_behind(up_f, 110, 10, 40, both)), list(0.7, "in", one, one_f, limb_seen_behind(one_f, 118, -34, -10, both)), list(0.7, "line", turned, turned_f, limb_seen_behind(turned_f, 60, -80, 84, both)), list(0.7, "in", other, other_f, other_n), list(1.2, "line", other, other_f, other_n))
+		if ("overhand")
+			// A spear in one hand: held level over the shoulder and driven down over a shield.
+			var/list/back = limb_point(limb_pose(ra = 118, re = 78, la = 50, le = 60, rl = 12, rk = -16, ll = -16, lk = -8, lean = -7, head = 3), 2)
+			var/list/back_f = limb_point(limb_pose(ra = 108, re = 70, la = 28, le = -70, rl = 9, rk = -10, ll = 9, lk = -10, hip = -1, lean = -4), 12)
+			var/list/out = limb_point(limb_pose(ra = 116, re = -6, la = 40, le = 70, rl = 32, rk = -28, ll = -24, lk = -2, lean = 12, head = -5), -14)
+			var/list/out_f = limb_point(limb_pose(ra = 92, re = -70, la = 28, le = -80, rl = 12, rk = -20, ll = 12, lk = -18, lean = 3, nod = 1.5), 0)
+			out["r_ashort"] = -2
+			var/list/out_n = limb_seen_behind(out_f, 160, -14, 0)
+			return list(list(1, "out", back, back_f, limb_seen_behind(back_f, 120, 50, 8)), list(0.7, "in", out, out_f, out_n), list(1, "line", out, out_f, out_n), list(1, "ease", back, back_f, limb_seen_behind(back_f, 120, 50, 8)))
+		if ("spike")
+			// A pick: swung in overhead, stuck, and wrenched out again.
+			var/list/up = limb_point(limb_pose(ra = 164, re = 24, la = 26, rl = 6, ll = -12, lean = -10, head = 6), 122)
+			var/list/up_f = limb_point(limb_pose(ra = 144, re = 12, la = 20, lean = -3, nod = -1), 172)
+			var/list/in_it = limb_point(limb_pose(ra = 72, re = 0, la = -24, rl = 28, rk = -36, ll = -16, lk = -20, lean = 16, head = -6), -18)
+			var/list/in_f = limb_point(limb_pose(ra = 24, re = -44, la = 28, rl = 14, rk = -30, ll = 14, lk = -30, lean = 2, nod = 2), 2)
+			var/list/loose = limb_point(limb_pose(ra = 40, re = 50, la = 10, rl = 32, rk = -16, ll = -22, lk = -36, lean = -12, head = 6), 24)
+			var/list/loose_f = limb_point(limb_pose(ra = 34, re = -86, la = 34, rl = 12, rk = -14, ll = 10, lk = -26, lean = -5, nod = -0.5), 40)
+			if (both)
+				limb_both_all(list(up, in_it, loose), list(up_f, in_f, loose_f))
+			var/list/in_n = limb_seen_behind(in_f, 112, -34, 2, both)
+			return list(list(1.2, "out", up, up_f, limb_seen_behind(up_f, 150, 10, 20, both)), list(0.8, "in", in_it, in_f, in_n), list(1, "line", in_it, in_f, in_n), list(0.8, "out", loose, loose_f, limb_seen_behind(loose_f, 60, -70, 30, both)), list(0.8, "line", loose, loose_f, limb_seen_behind(loose_f, 60, -70, 30, both)))
+		if ("crack")
+			// A whip: thrown forward from behind the head and snatched back.
+			var/list/back = limb_point(limb_pose(ra = 150, re = 70, la = 30, le = 30, rl = 8, rk = -10, ll = -16, lk = -6, lean = -11, head = 6), 186)
+			var/list/back_f = limb_point(limb_pose(ra = 126, re = 40, la = 30, le = -30, hip = -1.5, lean = -7), 118)
+			var/list/out = limb_point(limb_pose(ra = 98, re = -4, la = -34, le = 20, rl = 30, rk = -26, ll = -22, lk = -4, lean = 12, head = -5), 6)
+			var/list/out_f = limb_point(limb_pose(ra = 36, re = -50, la = 40, le = -10, rl = 12, rk = -18, ll = 11, lk = -14, hip = 1, lean = 5, nod = 1), -8)
+			var/list/home = limb_point(limb_pose(ra = 60, re = 80, la = 10, le = 40, rl = 20, rk = -16, ll = -18, lk = -12, lean = -5, head = 2), 58)
+			var/list/home_f = limb_point(limb_pose(ra = 56, re = -40, la = 26, le = -40, lean = -3), 70)
+			var/list/home_n = limb_seen_behind(home_f, 70, -20, 60)
+			return list(list(1, "out", back, back_f, limb_seen_behind(back_f, 130, 30, 70)), list(0.5, "in", out, out_f, limb_seen_behind(out_f, 130, -20, -8)), list(0.6, "out", home, home_f, home_n), list(1.4, "line", home, home_f, home_n))
+		if ("round punch")
+			// Knuckles: the fist comes round from outside with the hips behind it.
+			var/list/guard = limb_pose(ra = 20, re = 120, la = 56, le = 92, rl = 12, rk = -20, ll = -18, lk = -14, lean = -7, head = 3)
+			var/list/guard_f = limb_pose(ra = 78, re = 40, la = 28, le = -124, rl = 10, rk = -14, ll = 9, lk = -14, hip = -2, lean = -7)
+			var/list/hit = limb_pose(ra = 100, re = 34, la = 30, le = 110, rl = 28, rk = -30, ll = -22, lk = -6, lean = 14, head = -6)
+			var/list/hit_f = limb_pose(ra = 74, re = -112, la = 28, le = -124, rl = 11, rk = -20, ll = 12, lk = -18, hip = 2.5, lean = 11, nod = 1)
+			hit["r_ashort"] = -2
+			hit_f["r_ashort"] = -2
+			var/list/hit_n = hit_f.Copy()
+			hit_n["r_arm"] = 124
+			hit_n["r_elbow"] = -56
+			return list(list(0.8, "out", guard, guard_f), list(0.7, "in", hit, hit_f, hit_n), list(0.8, "line", hit, hit_f, hit_n), list(1.2, "ease", guard, guard_f))
 	return null
+
+/// Puts both hands on what is held in each of these poses, side on and from the front.
+/proc/limb_both_all(list/side, list/front)
+	for (var/list/P in side)
+		limb_both_hands(P, FALSE)
+	for (var/list/P in front)
+		limb_both_hands(P, TRUE)
+
+/// Returns a pose from the front as it is from behind, where a thing held out in front goes up the screen: the arm, the elbow and the angle of what it holds.
+/proc/limb_seen_behind(list/front, arm, elbow, angle, both)
+	. = front.Copy()
+	.["r_arm"] = arm
+	.["r_elbow"] = elbow
+	.["r_angle"] = angle
+	if (both)
+		limb_both_behind(.)
+
+/// Puts both hands on what is held in a pose seen from behind: over the head, beyond it at arm's length, or before the chest, where the body hides them.
+/proc/limb_both_behind(list/P)
+	var/arm = P["r_arm"]
+	var/ahead = arm >= 80
+	P["r_arm"] = ahead ? (arm >= 130 ? 156 : 150) : 24
+	P["r_elbow"] = ahead ? (arm >= 130 ? 72 : 84) : -84
+	P["l_arm"] = P["r_arm"]
+	P["l_elbow"] = P["r_elbow"]
+	if (ahead && arm < 130)
+		P["r_ashort"] = 1.5
+		P["l_ashort"] = 1.5
 
 /// Puts the left hand on what the right hand holds, a little behind it.
 /proc/limb_both_hands(list/P, front)

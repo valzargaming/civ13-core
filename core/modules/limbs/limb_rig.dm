@@ -1972,8 +1972,8 @@ var/global/list/limb_icon_facts = null
 	var/key = "middle-\ref[I.icon]-[I.icon_state]-[facing]-[I.pixel_x]-[I.pixel_y]-[size]"
 	if (isnull(limb_icon_facts[key]))
 		var/icon/held = icon(I.icon, I.icon_state, facing, 1)
-		var/w = held.Width() ? min(size, held.Width()) : size
-		var/h = held.Height() ? min(size, held.Height()) : size
+		var/w = held.Width() || size
+		var/h = held.Height() || size
 		var/middle = (size + 1) / 2
 		var/sum_x = 0
 		var/sum_y = 0

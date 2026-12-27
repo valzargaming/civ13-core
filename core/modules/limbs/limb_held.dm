@@ -11,17 +11,18 @@ var/global/list/limb_axis_cache = null
 // axe is its edge. So a barrel is the line through the muzzle that meets most of the
 // picture, and a handle such a line near the hand.
 /// Returns list(the way a held picture points in degrees clockwise from straight up, the side of that its edge is on: 1 clockwise, -1 the other, 0 for neither).
-/proc/limb_held_axis(image/I, facing, list/hold, kind)
+/proc/limb_held_axis(image/I, facing, list/hold, kind, size = 32)
 	if (!I || !I.icon)
 		return list(0, 0)
-	var/key = "\ref[I.icon]-[I.icon_state]-[facing]-[hold[1]]-[hold[2]]-[I.pixel_x]-[I.pixel_y]-[kind]"
+	var/key = "\ref[I.icon]-[I.icon_state]-[facing]-[hold[1]]-[hold[2]]-[I.pixel_x]-[I.pixel_y]-[kind]-[size]"
 	LAZYINITLIST(limb_axis_cache)
 	if (!limb_axis_cache[key])
 		var/icon/held = icon(I.icon, I.icon_state, facing, 1)
-		var/w = held.Width() || 32
-		var/h = held.Height() || 32
-		var/cx = (w + 1) / 2 - I.pixel_x + hold[1]
-		var/cy = (h + 1) / 2 - I.pixel_y + hold[2]
+		var/w = held.Width() || size
+		var/h = held.Height() || size
+		// The hold is told from the middle of the body, which a wider picture is shifted to.
+		var/cx = (size + 1) / 2 - I.pixel_x + hold[1]
+		var/cy = (size + 1) / 2 - I.pixel_y + hold[2]
 		var/ahead = facing == EAST ? 1 : (facing == WEST ? -1 : 0)
 		var/best = 0
 		var/axis = 0
