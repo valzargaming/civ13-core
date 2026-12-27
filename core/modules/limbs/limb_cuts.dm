@@ -436,11 +436,14 @@ var/global/list/limb_four_ways_cache = null
 	outfit = O
 	if (other)
 		cut_wait_run++
-	if (O && O.is_ready())
+	var/ready = O && O.is_ready()
+	if (ready && !(other && cuts_wait()))
 		show_cuts()
 		return
 	show_masks()
-	if (other && O && !O.whole)
+	if (ready)
+		cuts_due = TRUE
+	else if (other && O && !O.whole)
 		wait_for_cuts(O, cut_wait_run)
 
 /// Changes over to the pieces of outfit O when they are made and every player near has had time to fetch them.
@@ -470,6 +473,10 @@ var/global/list/limb_four_ways_cache = null
 	if (owner && outfit == O && cut_wait_run == wait_run && O.icon)
 		show_cuts()
 
+/// TRUE while the pieces move, so that cut pictures have to wait.
+/obj/effect/limb_rig/proc/cuts_wait()
+	return loop_running || (world.time < moving_until && !(is_picture && !direct_vis))
+
 // A piece whose look changes while an animate() still runs on the player's side keeps drawing the old look until its
 // next animate(): a hidden picture that is gone, so trunk, arms, legs and head vanished. The server can't tell when a
 // move is over there (a routine's next move may start half a tick early, and messages don't travel evenly), so the cut
@@ -477,7 +484,7 @@ var/global/list/limb_four_ways_cache = null
 // the pieces to stop or for the start of the next move.
 /// Gives the pieces their own pictures, so that nothing has to be cut out while they move.
 /obj/effect/limb_rig/proc/show_cuts()
-	if (loop_running || (world.time < moving_until && !(is_picture && !direct_vis)))
+	if (cuts_wait())
 		cuts_due = TRUE
 		return
 	show_cuts_now()

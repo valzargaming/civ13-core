@@ -508,6 +508,40 @@ test('validates Topic codec, refusal cooldown, config guards, signatures, and ic
   }
 });
 
+test('sends the pictures of a walk, and cuts moving limbs from pictures of any size', async () => {
+  const states = [{ name: 'goat', movement: false, frames: 1, dirs: 4 }, { name: 'goat', movement: true, frames: 2, dirs: 4, delay: [1, 2] }];
+  const icon = {
+    width: 32, height: 32, states,
+    findState: (name, { movement = false } = {}) => states.find(s => s.name === name && s.movement === movement) ?? null,
+    frameIndex: (state, dir, f) => [2, 1, 4, 8].indexOf(dir) < 0 ? -1 : (state.movement ? 4 : 0) + (f - 1) * 4 + [2, 1, 4, 8].indexOf(dir),
+    frame: (state, dir, f) => new Uint8Array(4).fill(icon.frameIndex(state, dir, f)),
+  };
+  const goat = spriteOf(icon, 1, 'goat');
+  assert.deepEqual(goat.delays, [100]);
+  assert.deepEqual(goat.walk.delays, [100, 200]);
+  assert.equal(goat.walk.pictures.length, 8);
+  assert.equal(goat.walk.dirs[4].length, 2);
+  assert.equal(spriteOf({ ...icon, findState: (name, how) => how?.movement ? null : states[0] }, 1, 'goat').walk, undefined);
+
+  const { cut, flat, Limbs } = await import('./public/limbs.js');
+  for (const size of [32, 64]) {
+    const full = new Uint8Array(size * size * 4).fill(255), whole = flat([{ sprite: full, dir: 4, affine: [1, 0, 0, 0, 1, 0], width: size, height: size, layer: 1 }], pixels => pixels, size);
+    assert.deepEqual(whole, full);
+    const middle = new Uint8Array(size * size * 4), at = (size / 2 * size + size / 2) * 4; // a mask of one pixel
+    middle[at + 3] = 255;
+    whole[at + 7 * 4] = 10; // what lies seven pixels ahead of it is moved in behind the arm
+    const out = cut(whole, null, 0, 4, part => part === 'fill' ? middle : new Uint8Array(size * size * 4), size, 7);
+    assert.equal(out.fill.length, size * size * 4);
+    assert.deepEqual([out.fill[at], out.fill[at + 3], out.fill[at + 4 + 3]], [10, 255, 0]);
+    const limbs = new Limbs();
+    limbs.size = size;
+    limbs.apply({ layer: 4, moves: [['head', 0, 1, 0, 'line']], pieces: [['head', 1, null]], facing: 4, look: [1, 0, 0, 0], fill: 7 }, [[[0, -1, 0, 1, 0, 0]]], 0);
+    assert.equal(limbs.fill, 7);
+    const [a, b, c, d, e, f] = limbs.affine('head', 0), m = size / 2;
+    assert.deepEqual([a * m + b * m + c, d * m + e * m + f], [m, m]); // a turn leaves the middle of the picture where it is
+  }
+});
+
 test('forwards profile proxy safely when profile_origin is configured', async () => {
   const upstreamAsked = [];
   const profileServer = http.createServer((req, res) => {
