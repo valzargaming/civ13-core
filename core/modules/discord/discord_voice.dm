@@ -60,6 +60,7 @@
 #endif
 #define CORE_HAS_DISCORD_VOICE 1
 #define CORE_HAS_DISCORD_VOICE_V2 1
+#define CORE_HAS_DISCORD_VOICE_SESSIONS 1
 
 #ifndef PROC_REF
 #define PROC_REF(X) (nameof(.proc/##X))
@@ -114,6 +115,7 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	var/tmp/list/keys_by_client = null // REF(client) -> voice key
 	var/tmp/list/virtual_by_key = null // voice key -> list("mob", "ckey", "talk", "team_talk", "radio_talk")
 	var/tmp/list/virtual_keys_by_mob = null // REF(mob) -> voice key
+	var/tmp/list/session_keys = null // session id (e.g. discord_watch id) -> voice key
 	var/tmp/list/of_age = null // voice key -> TRUE when its join link confirmed Discord's minimum age
 	var/tmp/list/poll_ids = null // poll id -> voice key
 	var/tmp/list/redirects = null // poll id -> list("host", "port", "at") for cross-world transfer handoff
@@ -375,6 +377,71 @@ var/global/datum/discord_voice/discord_voice_instance = null
 		return
 	forget(key)
 
+/// Links voice key to a clientless session (e.g. browser/Discord Activity watch) identified by id.
+/// Reuses virtual_by_key so desktop clients and clientless sessions share the same voice_matrix() graph.
+/datum/discord_voice/proc/attach_session(id, key, account_ckey, mob_ref, age_confirmed = FALSE)
+	if ((isnull(id) || (istext(id) && !length(id))) || !valid_key(key) || !istext(account_ckey))
+		return FALSE
+	var/sid = "[id]"
+	var/mob/M = istext(mob_ref) ? locate(mob_ref) : mob_ref
+	if (!ismob(M) || QDELETED(M) || M.client)
+		return FALSE
+	var/clean = lowertext(account_ckey)
+	var/static/regex/valid_ckey = regex(@"^[a-z0-9]{1,30}$")
+	if (!valid_ckey.Find(clean) || is_guest_account(clean))
+		return FALSE
+	if (clients_by_key && clients_by_key[key])
+		return FALSE
+	var/list/existing = virtual_by_key ? virtual_by_key[key] : null
+	if (islist(existing) && existing["session"] != sid && existing["mob"] != M)
+		return FALSE
+	empty_ack_at = null
+	sent_empty = FALSE
+	var/old_sid_key = session_keys ? session_keys[sid] : null
+	if (old_sid_key && old_sid_key != key)
+		forget(old_sid_key)
+	var/old_mob_key = virtual_keys_by_mob ? virtual_keys_by_mob[REF(M)] : null
+	if (old_mob_key && old_mob_key != key)
+		forget(old_mob_key)
+	LAZYSET(virtual_by_key, key, list("mob" = M, "ckey" = clean, "session" = sid, "talk" = FALSE, "team_talk" = FALSE, "radio_talk" = FALSE))
+	LAZYSET(virtual_keys_by_mob, REF(M), key)
+	LAZYSET(session_keys, sid, key)
+	var/pid = poll_id(key)
+	LAZYSET(poll_ids, pid, key)
+	LAZYREMOVE(redirects, pid)
+	if (age_confirmed)
+		LAZYSET(of_age, key, TRUE)
+	else
+		LAZYREMOVE(of_age, key)
+	ensure_roster_timer()
+	return TRUE
+
+/// Unlinks a clientless session by its session id and forgets its voice state.
+/datum/discord_voice/proc/detach_session(id)
+	if (isnull(id) || !session_keys)
+		return FALSE
+	var/sid = "[id]"
+	var/key = session_keys[sid]
+	if (!key)
+		return FALSE
+	forget(key)
+	return TRUE
+
+/// Returns the voice key attached to clientless session id, or null.
+/datum/discord_voice/proc/session_key_of(id)
+	return (!isnull(id) && session_keys) ? session_keys["[id]"] : null
+
+/// Updates held talk state ("talk", "team_talk", or "radio_talk") for a clientless session id.
+/datum/discord_voice/proc/set_session_holding(id, action, held)
+	if (isnull(id) || !session_keys || !(action in list("talk", "team_talk", "radio_talk")))
+		return FALSE
+	var/key = session_keys["[id]"]
+	var/list/entry = key && virtual_by_key ? virtual_by_key[key] : null
+	if (!islist(entry))
+		return FALSE
+	entry[action] = held ? TRUE : FALSE
+	return TRUE
+
 /// Updates held talk state ("talk", "team_talk", or "radio_talk") for a virtual mob voice participant.
 /datum/discord_voice/proc/set_mob_holding(mob/M, action, held)
 	if (!M || !virtual_keys_by_mob || !(action in list("talk", "team_talk", "radio_talk")))
@@ -430,6 +497,10 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	for (var/mref in virtual_keys_by_mob)
 		if (virtual_keys_by_mob[mref] == key)
 			LAZYREMOVE(virtual_keys_by_mob, mref)
+			break
+	for (var/sid in session_keys)
+		if (session_keys[sid] == key)
+			LAZYREMOVE(session_keys, sid)
 			break
 	LAZYREMOVE(poll_ids, poll_id(key))
 	LAZYREMOVE(of_age, key)

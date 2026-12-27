@@ -92,9 +92,19 @@
   addEventListener('error', event => { if (event.target.tagName === 'IMG') event.target.style.visibility = 'hidden'; }, true);
   let resting = 0;
   addEventListener('scroll', () => { clearTimeout(resting); resting = setTimeout(() => tell({ op: 'scrolled', y: scrollY }), 100); });
+  const BLOCKED_CALLS = new Set(['__proto__', 'constructor', 'prototype', 'eval', 'Function']);
   addEventListener('message', event => {
     if (event.source !== parent) return;
     if (event.data?.scroll) scrollTo(0, event.data.scroll);
+    if (Array.isArray(event.data?.calls)) {
+      for (const entry of event.data.calls) {
+        if (!Array.isArray(entry)) continue;
+        const [fnName, ...args] = entry;
+        if (typeof fnName !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(fnName) || BLOCKED_CALLS.has(fnName)) continue;
+        const fn = window[fnName];
+        if (typeof fn === 'function') fn(...args);
+      }
+    }
     if (event.data?.op === 'tgui') {
       const { type, payload } = event.data;
       for (const fn of subscribers) fn(type, payload);

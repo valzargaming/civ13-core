@@ -20,6 +20,8 @@
 #include "core\modules\body_motion\body_motion.dm"
 #include "core\modules\camera\side_view.dm"
 #include "core\modules\chat\chat_translate.dm"
+#include "core\modules\chat\runechat.dm"
+#include "core\modules\comms\frequency_bus.dm"
 #include "core\modules\discord\discord_bridge.dm"
 #include "core\modules\discord\discord_link.dm"
 #include "core\modules\discord\discord_bans.dm"

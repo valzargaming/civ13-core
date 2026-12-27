@@ -3,7 +3,7 @@
 import { VIEW } from './scene.js';
 import { choices, chooseByKey, number, tabs } from './choices.js';
 import { fitting, spoken, topics } from './commands.js';
-import { ACTIONS, ALSO, consumeModifiers, covering, createModifierState, cycleModifier, meaning, PAGE, PHONE, PHONE_NAMES, resolveBindings, saying, shown } from './keys.js';
+import { ACTIONS, ALSO, consumeModifiers, covering, createModifierState, cycleModifier, meaning, PAGE, PHONE, PHONE_NAMES, PTT_KEY, resolveBindings, saying, shown } from './keys.js';
 import { createFrameDialogHost } from './dialog-bridge.js';
 import { createDrawerState, filterMenuGroups, formatStatusSnapshot, handleMenuNavKey, hoverLabelForHit, openTileInspector, recordRecentCommand, selectDrawerTab, shouldShowMenuFilter, toggleDrawer } from './inspector.js';
 import { Sounds } from './sound.js';
@@ -243,9 +243,9 @@ function talk(how) {
 }
 addEventListener('keydown', event => {
   if (!playing || $('live').hidden) return;
-  if (launcherVoice && !typing(event.target) && (event.key === 'F5' || event.key === 'F6')) {
+  if (launcherVoice && !typing(event.target) && (event.key === 'F5' || event.key === 'F6' || event.key.toLowerCase() === PTT_KEY)) {
     event.preventDefault();
-    if (!event.repeat) setVoiceHeld(event.key === 'F5' ? 'talk' : 'team', true);
+    if (!event.repeat) setVoiceHeld(event.key === 'F6' ? 'team' : 'talk', true);
     return;
   }
   if (!$('menu').hidden && $('menu').contains(event.target)) return;
@@ -268,7 +268,7 @@ addEventListener('keydown', event => {
   else talk(what.page);
 });
 addEventListener('keyup', event => {
-  if (event.key === 'F5') setVoiceHeld('talk', false);
+  if (event.key === 'F5' || event.key.toLowerCase() === PTT_KEY) setVoiceHeld('talk', false);
   if (event.key === 'F6') setVoiceHeld('team', false);
   if (held.delete(event.code)) walk();
 });
@@ -1040,6 +1040,54 @@ function chat(...lines) {
 }
 /** Something the app itself says. */
 const tell = text => { if (text) chat(el('span', { className: 'g-notice', textContent: text })); };
+// --- Browser chat translation proxy (/api/translate) ---
+let translateEnabled = false;
+export function setTranslateEnabled(on) { translateEnabled = Boolean(on); }
+export async function translateText(text, target = 'en', source = null) {
+  const cleanText = String(text ?? '').trim();
+  if (!cleanText) return { error: 'bad_request' };
+  const body = { text: cleanText, target: String(target ?? 'en').toLowerCase() };
+  if (source && source !== 'auto') body.source = String(source).toLowerCase();
+  const res = await fetch('/api/translate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return res.json();
+}
+function attachTranslateButton(row) {
+  if (!translateEnabled || !row) return;
+  const span = row.querySelector?.('.g-chat-tr');
+  if (!span || row.querySelector?.('.translate-btn')) return;
+  const btn = el('button', {
+    type: 'button',
+    className: 'link translate-btn',
+    textContent: 'Translate',
+    onclick: async () => {
+      const original = span.textContent ?? '';
+      if (!original.trim()) return;
+      btn.disabled = true;
+      try {
+        const answer = await translateText(original, (navigator.language || 'en').slice(0, 2).toLowerCase() || 'en');
+        if (answer?.error) { tell(answer.message || 'Translation failed.'); return; }
+        if (answer?.translation && answer.translation !== original) {
+          row.append(el('small', { className: 'g-translated', textContent: ` [${answer.source}: ${answer.translation}]` }));
+        }
+        btn.remove();
+      } catch {
+        tell('Translation failed.');
+      } finally {
+        btn.disabled = false;
+      }
+    },
+  });
+  row.append(' ', btn);
+}
+$('log')?.addEventListener?.('click', event => {
+  if (!translateEnabled) return;
+  const row = event.target?.closest?.('#log > div');
+  if (row) attachTranslateButton(row);
+});
 const said = () => {
   $('words').value = '';
   suggest();
@@ -1194,6 +1242,7 @@ function openWindow(name, { title, width, height, html }) {
   panel.frame?.remove();
   panel.ready = false;
   panel.waiting = [];
+  panel.waitingCalls = [];
   panel.frame = el('iframe', { title: name_, srcdoc: html });
   // Its text may come from other players: it gets no part of this page.
   panel.frame.sandbox = 'allow-scripts allow-forms';
@@ -1203,6 +1252,17 @@ function windowData(name, json) {
   const panel = panels.get(name);
   if (!panel) return;
   if (panel.ready) panel.frame.contentWindow.postMessage({ calls: [['receiveUpdateData', json]] }, '*'); else panel.waiting = [json];
+}
+function windowCalls(name, callRows) {
+  const panel = panels.get(name);
+  if (!panel || !Array.isArray(callRows) || !callRows.length) return;
+  const safe = callRows.filter(row => Array.isArray(row) && typeof row[0] === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(row[0]));
+  if (!safe.length) return;
+  if (panel.ready) panel.frame.contentWindow.postMessage({ calls: safe }, '*');
+  else {
+    panel.waitingCalls.push(...safe);
+    if (panel.waitingCalls.length > 32) panel.waitingCalls.splice(0, panel.waitingCalls.length - 32);
+  }
 }
 addEventListener('message', event => {
   for (const [name, panel] of panels) {
@@ -1226,7 +1286,10 @@ addEventListener('message', event => {
     }
     if (op === 'ready') {
       panel.ready = true;
-      panel.frame.contentWindow.postMessage({ scroll: panel.scroll, calls: panel.waiting.map(json => ['receiveUpdateData', json]) }, '*');
+      const pending = [...panel.waiting.map(json => ['receiveUpdateData', json]), ...(panel.waitingCalls ?? [])];
+      panel.waiting = [];
+      panel.waitingCalls = [];
+      panel.frame.contentWindow.postMessage({ scroll: panel.scroll, calls: pending }, '*');
     }
     return;
   }
@@ -1286,12 +1349,14 @@ export function hear(frame) {
     for (const button of $('acts').querySelectorAll('[data-press]')) if (LIT.has(button.dataset.press)) button.ariaPressed = on.has(button.dataset.press);
     loops = Array.isArray(news.loops) ? {} : news.loops ?? {};
     if (playing) sounds.loops(soundScope, loops);
+    sounds.radioMusic(playing ? (news.radio_music ?? null) : null);
     for (const sound of news.sounds ?? []) sounds.play(soundScope, sound);
     if (news.lines) chat(...news.lines.map(clean));
     const open = new Set(news.open);
     for (const name of panels.keys()) if (!open.has(name)) shut(name);
     for (const [name, page] of Object.entries(news.pages ?? {})) openWindow(name, page);
     for (const [name, json] of Object.entries(news.data ?? {})) windowData(name, json);
+    for (const [name, list] of Object.entries(news.calls ?? {})) windowCalls(name, list);
     question(Array.isArray(news.asks) ? {} : news.asks);
   }
 }

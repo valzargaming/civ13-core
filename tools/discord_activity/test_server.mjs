@@ -1191,3 +1191,181 @@ test('supports multi-dir icon_dirs/sound_dirs, custom limb_masks/mask_sets, TGUI
     await rm(fortRoot, { recursive: true, force: true });
   }
 });
+
+test('proxies authenticated POST /api/translate to loopback translator_url with bounds checks', async () => {
+  const goodCfg = { application_id: APP, public_key: PUBLIC, group_root: 'a', devtools: 'b' };
+  assert.equal(checkConfig(goodCfg).translator_url, null);
+  assert.equal(checkConfig({ ...goodCfg, translator_url: 'http://127.0.0.1:45305/' }).translator_url, 'http://127.0.0.1:45305');
+  assert.equal(checkConfig({ ...goodCfg, translator_url: 'http://localhost:45306' }).translator_url, 'http://localhost:45306');
+  for (const bad of ['https://127.0.0.1:45305', 'http://example.com:45305', 'http://127.0.0.1', 'http://127.0.0.1:45305/translate', 'ftp://127.0.0.1:45305']) {
+    assert.throws(() => checkConfig({ ...goodCfg, translator_url: bad }), bad);
+  }
+  assert.deepEqual(parseCliArgs(['--config', 'c.json', '--translator-url', 'http://127.0.0.1:45305']).overrides, {
+    translator_url: 'http://127.0.0.1:45305',
+  });
+
+  // Unconfigured server returns 503 for authenticated callers and 401 for unauthenticated callers.
+  const offApp = await createApp(
+    { port: 0, application_id: APP, public_key: PUBLIC, group_root: tempRoot, servers: [SERVER] },
+    { decodeDmi: mockDecodeDmi, ingameRender: 'export {};', profileOrigin: null },
+  );
+  const offBase = await listenApp(offApp);
+  try {
+    assert.equal((await fetch(`${offBase}/api/translate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'hola', target: 'en' }),
+    })).status, 401);
+    const unconf = await fetch(`${offBase}/api/translate`, {
+      method: 'POST',
+      headers: { ...signedHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'hola', target: 'en' }),
+    });
+    assert.equal(unconf.status, 503);
+    assert.equal((await unconf.json()).error, 'unconfigured');
+  } finally {
+    await closeApp(offApp);
+  }
+
+  // Configured server proxies valid requests and enforces auth and size limits.
+  const seen = [];
+  const translatorSrv = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      seen.push({ method: req.method, url: req.url, body: JSON.parse(body || '{}') });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ source: 'es', translation: 'hello friends' }));
+    });
+  });
+  await new Promise(resolve => translatorSrv.listen(0, '127.0.0.1', resolve));
+  const onApp = await createApp(
+    {
+      port: 0,
+      application_id: APP,
+      public_key: PUBLIC,
+      group_root: tempRoot,
+      servers: [SERVER],
+      translator_url: `http://127.0.0.1:${translatorSrv.address().port}`,
+    },
+    { decodeDmi: mockDecodeDmi, ingameRender: 'export {};', profileOrigin: null },
+  );
+  const onBase = await listenApp(onApp);
+  try {
+    const ok = await fetch(`${onBase}/api/translate`, {
+      method: 'POST',
+      headers: { ...signedHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'hola amigos', source: 'es', target: 'en' }),
+    });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { source: 'es', translation: 'hello friends' });
+    assert.deepEqual(seen[0], { method: 'POST', url: '/translate', body: { text: 'hola amigos', target: 'en', source: 'es' } });
+
+    const tooLong = await fetch(`${onBase}/api/translate`, {
+      method: 'POST',
+      headers: { ...signedHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'a'.repeat(501), target: 'en' }),
+    });
+    assert.equal(tooLong.status, 413);
+
+    const tooBig = await fetch(`${onBase}/api/translate`, {
+      method: 'POST',
+      headers: { ...signedHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'a'.repeat(3000), target: 'en' }),
+    });
+    assert.equal(tooBig.status, 413);
+
+    const badLang = await fetch(`${onBase}/api/translate`, {
+      method: 'POST',
+      headers: { ...signedHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'hola', target: 'english' }),
+    });
+    assert.equal(badLang.status, 400);
+  } finally {
+    await closeApp(onApp);
+    translatorSrv.close();
+  }
+
+  const playJs = await readFile(new URL('./public/play.js', import.meta.url), 'utf8');
+  assert.match(playJs, /\/api\/translate/);
+  assert.match(playJs, /export async function translateText/);
+});
+
+test('proxies allowlisted /radio-music/<file>.mp3, rejects traversal, and validates sound.js/windowCall contracts', async () => {
+  const seen = [];
+  const upstream = http.createServer((req, res) => {
+    seen.push({ method: req.method, url: req.url, range: req.headers.range ?? null });
+    if (req.url === '/civ13-radio/track_01-mix.mp3') {
+      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Accept-Ranges': 'bytes', 'Location': 'https://evil.example/x' });
+      res.end(Buffer.from('ID3FAKE'));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${upstream.address().port}`;
+  const app = await createApp(
+    {
+      port: 0,
+      application_id: APP,
+      public_key: PUBLIC,
+      group_root: tempRoot,
+      servers: [SERVER],
+      radio_music_origin: origin,
+    },
+    { decodeDmi: mockDecodeDmi, ingameRender: 'export {};', profileOrigin: null },
+  );
+  const base = await listenApp(app);
+  try {
+    const okRes = await fetch(`${base}/radio-music/track_01-mix.mp3`, { headers: { Range: 'bytes=0-6' } });
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get('content-type'), 'audio/mpeg');
+    assert.equal(okRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(okRes.headers.get('location'), null);
+    assert.equal(await okRes.text(), 'ID3FAKE');
+    assert.deepEqual(seen.at(-1), { method: 'GET', url: '/civ13-radio/track_01-mix.mp3', range: 'bytes=0-6' });
+
+    for (const bad of [
+      '/radio-music/../secret.mp3',
+      '/radio-music/%2e%2e/secret.mp3',
+      '/radio-music/.hidden.mp3',
+      '/radio-music/a..b.mp3',
+      '/radio-music/sub/track.mp3',
+      '/radio-music/track.ogg',
+    ]) {
+      assert.equal((await fetch(`${base}${bad}`)).status, 404, `expected 404 for ${bad}`);
+    }
+    assert.equal((await fetch(`${base}/radio-music/track_01-mix.mp3`, { method: 'POST' })).status, 405);
+
+    const parsedCli = parseCliArgs(['--config', 'c.json', '--radio-music-origin', 'https://music.example.test']);
+    assert.equal(parsedCli.overrides.radio_music_origin, 'https://music.example.test');
+    const parsedOff = parseCliArgs(['--config', 'c.json', '--no-radio-music']);
+    assert.equal(parsedOff.overrides.radio_music_origin, null);
+
+    const { radioMusicUrl } = await import('./public/sound.js');
+    assert.equal(radioMusicUrl('march.mp3'), '/radio-music/march.mp3');
+    assert.equal(radioMusicUrl({ file: 'march_2.mp3' }), '/radio-music/march_2.mp3');
+    assert.equal(radioMusicUrl({ url: 'https://civ13.github.io/civ13-radio/song-1.mp3' }), '/radio-music/song-1.mp3');
+    assert.equal(radioMusicUrl('../evil.mp3'), null);
+    assert.equal(radioMusicUrl('https://evil.example/civ13-radio/../../x.mp3'), null);
+    assert.equal(radioMusicUrl('track.wav'), null);
+
+    const playJs = await readFile(new URL('./public/play.js', import.meta.url), 'utf8');
+    const gamePageJs = await readFile(new URL('./public/game-page.js', import.meta.url), 'utf8');
+    const appJs = await readFile(new URL('./public/app.js', import.meta.url), 'utf8');
+    const keysJs = await readFile(new URL('./public/keys.js', import.meta.url), 'utf8');
+    assert.match(playJs, /sounds\.radioMusic\(/);
+    assert.match(playJs, /function windowCalls\(/);
+    assert.match(playJs, /PTT_KEY/);
+    assert.match(gamePageJs, /BLOCKED_CALLS/);
+    assert.match(gamePageJs, /event\.data\?\.calls/);
+    assert.match(appJs, /SET_USER_VOICE_SETTINGS/);
+    assert.match(appJs, /body\.play\?\.voice_mix/);
+    assert.match(keysJs, /export const PTT_KEY = 'v'/);
+  } finally {
+    await closeApp(app);
+    upstream.closeAllConnections?.();
+    await new Promise(resolve => upstream.close(resolve));
+  }
+});
