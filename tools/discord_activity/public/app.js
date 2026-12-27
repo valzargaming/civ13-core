@@ -190,6 +190,7 @@ function take(body) {
   for (const sprite of [...body.sprites, ...(body.masks ?? []), ...maskSetSprites, ...(body.bricks ?? [])]) { unpack(sprite); painter?.add(sprite); }
   if (drawer) news.push({ reset: body.reset, sprites: body.sprites, appearances: body.appearances });
   scene.apply(body, performance.now());
+  if (chosen === null && tilted !== Boolean(scene.bricks)) button.setAttribute('aria-pressed', tilted = Boolean(scene.bricks));
   applyFov(body);
   changed = true;
   count.told++;
@@ -588,15 +589,17 @@ async function enterMode(modeId, { fresh = false, tab = 'live' } = {}) {
   }
 }
 
-// The tilted view is a choice this device remembers. It needs a graphics chip (tilt.js).
+// The tilted view is a choice this device remembers; until somebody chooses, the map decides. It needs a graphics chip (tilt.js).
 const TILTED = 'civ13-tilted';
-let tilted = false;
-try { tilted = Boolean(painter) && localStorage.getItem(TILTED) === '1'; } catch { /* storage is off */ }
+let chosen = null; // null: as the map has it
+try { chosen = { 1: true, 0: false }[localStorage.getItem(TILTED)] ?? null; } catch { /* storage is off */ }
+if (!painter) chosen = false;
+let tilted = chosen ?? false;
 const button = $('tilt');
 button.hidden = !painter;
 button.setAttribute('aria-pressed', tilted);
 button.onclick = () => {
-  tilted = !tilted;
+  chosen = tilted = !tilted;
   button.setAttribute('aria-pressed', tilted);
   try { localStorage.setItem(TILTED, tilted ? '1' : '0'); } catch { /* only for this visit then */ }
   if (view) post('/api/tilt', { view, tilt: tilted });
@@ -646,7 +649,7 @@ async function follow({ fresh = false, ask = false } = {}) {
   say('Connecting to the game');
   while (mine === run) {
     try {
-      const opened = await post('/api/watch', { slot: fresh ? null : Number(slot.value) || null, fresh, ask, tilt: tilted, ...(activeGame && { game: activeGame.id }) });
+      const opened = await post('/api/watch', { slot: fresh ? null : Number(slot.value) || null, fresh, ask, tilt: chosen, ...(activeGame && { game: activeGame.id }) });
       if (mine !== run) return;
       if (opened.status !== 200) {
         if (opened.status === 401 && opened.body.login && !inDiscord) promptSignIn(opened.body.message, opened.body.login);

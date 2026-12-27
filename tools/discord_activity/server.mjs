@@ -533,13 +533,16 @@ export function playRequest(body) {
 /** Milliseconds between two looks for each of `busy` viewers of a land that takes `rate` requests a second: the rest is for what they do. */
 export const spacing = (busy, rate = 200) => Math.max(FRAME_MS, busy * 1000 / (0.6 * rate));
 
+/** What a land is asked for a person's choice of the tilted view: nothing while they have made none, so the map decides. */
+const tiltArg = tilt => tilt === null ? {} : { tilt: tilt ? 1 : 0 };
+
 /**
  * One person's live view. The page keeps several requests open, and each is answered with one
  * frame, so frames keep coming however long an answer travels. A frame is only read from the
  * world while a request waits for it: a slow connection gets fewer, never late ones.
  */
 class Viewer {
-  constructor(app, gameEntry, user, slot, before, { device = null, fresh = false, ask = false, tilt = false } = {}) {
+  constructor(app, gameEntry, user, slot, before, { device = null, fresh = false, ask = false, tilt = null } = {}) {
     // The world keeps one watch for each person, so their last view has to finish first.
     Object.assign(this, { app, gameId: gameEntry.id, gameConfig: gameEntry.config, game: gameEntry.game,
       before: before?.ran, ran: null, user, slot, device, fresh, tilt, asks: ask, at: slot, tried: 0, id: randomBytes(16).toString('hex'), number: 0, unread: new Map(), waiting: [], running: false,
@@ -572,7 +575,7 @@ class Viewer {
 
   /** The character in one slot, or with none the one being played, in whichever land holds them. */
   async #look(slot, prefer = null) {
-    const baseArgs = { discord: this.user, ...(this.device && { device: this.device }), ...(slot ? { slot } : {}), ...(this.tilt && { tilt: 1 }) };
+    const baseArgs = { discord: this.user, ...(this.device && { device: this.device }), ...(slot ? { slot } : {}), ...tiltArg(this.tilt) };
     const awake = this.#orderedLands(await this.game.lands()), tried = new Set();
     let last = new GameError('absent');
     let target = null, transfer = false, idx = 0;
@@ -675,7 +678,7 @@ class Viewer {
       try { return await this.#look(null); } catch { /* still playing none: keep watching this one */ }
     }
     try {
-      return (await this.game.frame(this.land.port, { discord: this.user, watch: this.watch, ...(this.at ? { slot: this.at } : {}), ...(this.tilt && { tilt: 1 }) })).frame;
+      return (await this.game.frame(this.land.port, { discord: this.user, watch: this.watch, ...(this.at ? { slot: this.at } : {}), ...tiltArg(this.tilt) })).frame;
     } catch (error) {
       // Travelled, logged off, or the land restarted: look for them again.
       this.land = this.watch = null;
@@ -1401,13 +1404,13 @@ export async function createApp(raw, options = {}) {
     }
     if (req.method === 'POST' && url.pathname === '/api/watch') {
       let slot, fresh, ask, tilt, gameId;
-      try { ({ slot = null, fresh = false, ask = false, tilt = false, game: gameId = defaultGameId } = await readBody(req)); } catch { return send(req, res, 400, { error: 'bad_request' }); }
+      try { ({ slot = null, fresh = false, ask = false, tilt = null, game: gameId = defaultGameId } = await readBody(req)); } catch { return send(req, res, 400, { error: 'bad_request' }); }
       if (typeof gameId !== 'string' || !games.has(gameId)) return send(req, res, 400, { error: 'bad_request' });
       if (slot !== null && !(Number.isInteger(slot) && slot >= 1 && slot <= 16)) return send(req, res, 400, { error: 'bad_request' });
       const gameEntry = games.get(gameId), key_ = viewerKey(user, gameId);
       for (const [id, v] of viewers) if (Date.now() - v.used > IDLE_MS) { v.close(); viewers.delete(id); }
       if (!viewers.has(key_) && viewers.size >= MAX_VIEWERS) return send(req, res, 503, { error: 'full', message: 'Too many people are watching. Try again later.' });
-      const before = viewers.get(key_), viewer = new Viewer(app, gameEntry, user, slot, before, { device: deviceOf(req.headers, config.device_cookie), fresh: fresh === true, ask: ask === true, tilt: tilt === true });
+      const before = viewers.get(key_), viewer = new Viewer(app, gameEntry, user, slot, before, { device: deviceOf(req.headers, config.device_cookie), fresh: fresh === true, ask: ask === true, tilt: typeof tilt === 'boolean' ? tilt : null });
       before?.close(); // opened again somewhere else
       viewers.set(key_, viewer);
       return send(req, res, 200, { view: viewer.id, game: gameId });
