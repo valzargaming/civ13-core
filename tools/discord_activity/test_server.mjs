@@ -522,6 +522,8 @@ test('sends the pictures of a walk, and cuts moving limbs from pictures of any s
   assert.equal(goat.walk.pictures.length, 8);
   assert.equal(goat.walk.dirs[4].length, 2);
   assert.equal(spriteOf({ ...icon, findState: (name, how) => how?.movement ? null : states[0] }, 1, 'goat').walk, undefined);
+  const snake = spriteOf({ ...icon, findState: (name, how) => name && how?.movement ? states[1] : null }, 1, 'snake');
+  assert.deepEqual([snake.pictures.length, snake.walk.pictures.length], [4, 8]); // one with only a walk stands on its first picture
 
   const { cut, flat, Limbs } = await import('./public/limbs.js');
   for (const size of [32, 64]) {
