@@ -194,6 +194,15 @@
 	var/P_ext = max(0, ambient_profile.pressure_kpa)
 	var/Ta = clamp(zone_a.temp_k, ENV_TCMB, ENV_MAX_TEMP_K)
 	var/T_ext = clamp(ambient_profile.temp_k, ENV_TCMB, ENV_MAX_TEMP_K)
+#ifdef CORE_HAS_ENV_WEATHER
+	if (isturf(portal_turf) && !ambient_profile.is_liquid && ambient_profile.pressure_kpa > 0 && SSenv_weather && !QDELETED(SSenv_weather) && SSenv_weather.has_grid(portal_turf.z) && core_hooks().env_weather_enabled(portal_turf.z))
+		var/w_temp_c = env_weather_temp_c_at(portal_turf)
+		if (isnum(w_temp_c))
+			T_ext = clamp(w_temp_c + 273.15, ENV_TCMB, ENV_MAX_TEMP_K)
+		var/w_p_kpa = env_weather_pressure_kpa_at(portal_turf)
+		if (isnum(w_p_kpa) && w_p_kpa > 0)
+			P_ext = w_p_kpa
+#endif
 	var/Va = zone_a.air_volume_m3()
 	var/dP = Pa - P_ext
 	last_delta_kpa = dP
