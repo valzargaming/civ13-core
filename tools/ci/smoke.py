@@ -76,6 +76,229 @@ var/global/smoke_storey_failed = FALSE
 """
 
 
+EXTRACTED_PROBE_DM = """// Dedicated smoke probe for Phase 4 extracted game-neutral modules:
+// body_motion, swing_helpers, shadows (solar/cloud/wall_projection/hill_shade),
+// and visibility (los_geometry/los_heightfield/storey_sight).
+/world
+	maxx = 12
+	maxy = 12
+	maxz = 2
+	turf = /turf
+
+/mob/ext_mob
+/obj/ext_obj
+	icon = 'tests/smoke/smoke_tile.dmi'
+	var/storey = 0
+/obj/ext_blocker
+
+/datum/core_hooks/ext_probe
+	var/list/floors = null
+
+/datum/core_hooks/ext_probe/body_motion_watched(mob/M)
+	return TRUE
+
+/datum/core_hooks/ext_probe/storeys_in_use()
+	return TRUE
+
+/datum/core_hooks/ext_probe/storey_of(atom/movable/A)
+	if (istype(A, /obj/ext_obj))
+		var/obj/ext_obj/E = A
+		return E.storey
+	return 0
+
+/datum/core_hooks/ext_probe/storey_range(turf/T)
+	return list(0, 2)
+
+/datum/core_hooks/ext_probe/storey_floor_between(turf/T, storey)
+	return floors && (floors["[T.x],[T.y],[T.z],[storey]"] ? TRUE : FALSE)
+
+var/global/smoke_ext_failed = FALSE
+
+/proc/ext_check(condition, message)
+	if (!condition && !smoke_ext_failed)
+		smoke_ext_failed = TRUE
+		text2file("FAIL: [message]\\n", "smoke_ext_result.txt")
+
+/world/Error(exception/e, datum/e_src)
+	ext_check(FALSE, "runtime [e] on [e.file]:[e.line]")
+
+/world/New()
+	..()
+	spawn(0)
+		ext_probe_run()
+		if (!smoke_ext_failed)
+			text2file("PASS\\n", "smoke_ext_result.txt")
+		del(world)
+
+/proc/ext_probe_run()
+	var/datum/core_hooks/ext_probe/H = new
+	H.floors = list("2,2,1,0" = TRUE)
+	core_hook_type = /datum/core_hooks/ext_probe
+	core_hooks_instance = H
+	ext_test_body_motion()
+	ext_test_swing_helpers()
+	ext_test_shadows()
+	ext_test_visibility()
+
+/proc/ext_test_body_motion()
+	ext_check(body_motion_matrix_same(matrix(), matrix()), "body_motion_matrix_same identity")
+	ext_check(!body_motion_matrix_same(matrix(), null), "body_motion_matrix_same rejects null")
+	var/matrix/shifted = body_motion_matrix(null, 3, -2)
+	ext_check(shifted.c == 3 && shifted.f == -2, "body_motion_matrix shift")
+	var/matrix/squashed = body_motion_matrix(matrix(), 0, 0, 0, 0.5, 16)
+	ext_check(squashed.e == 0.5 && squashed.f == -8, "body_motion_matrix foot squash")
+	var/list/fe = body_motion_forward(EAST)
+	var/list/fn = body_motion_forward(NORTH)
+	var/list/fne = body_motion_forward(NORTHEAST)
+	ext_check(fe[1] == 1 && fe[2] == 0 && fe[3] == 1, "body_motion_forward EAST")
+	ext_check(fn[1] == 0 && fn[2] == 1 && fn[3] == 0, "body_motion_forward NORTH")
+	ext_check(fne[1] == 1 && fne[2] == 0 && fne[3] == 1, "body_motion_forward NORTHEAST")
+	var/matrix/km = body_motion_key(matrix(), list(2, 0, 6, 1, 2, LINEAR_EASING, 0.9), NORTH)
+	ext_check(abs(km.e - 0.9) < 0.001, "body_motion_key N/S squash")
+	ext_check(body_motion_keys_duration(body_motion_emote_keys("bow", NORTH)) == 6, "body_motion bow duration")
+	ext_check(isnull(body_motion_emote_keys("unknown", SOUTH)), "body_motion unknown emote null")
+	ext_check(body_motion_keys_duration(body_motion_work_keys(EAST)) == 5, "body_motion work duration")
+	ext_check(body_motion_keys_duration(body_motion_settle_keys()) == 3, "body_motion settle duration")
+	var/list/tleans = body_motion_turned_leans(matrix(), body_motion_settle_keys(), EAST)
+	var/list/rleans = body_motion_recoil_leans(matrix(), EAST, FALSE)
+	ext_check(tleans["90"] && tleans["180"] && tleans["270"], "body_motion_turned_leans keys")
+	ext_check(rleans["90"] && rleans["180"] && rleans["270"], "body_motion_recoil_leans keys")
+	var/matrix/away_up = body_motion_away_matrix(matrix(), EAST, FALSE)
+	var/matrix/away_down = body_motion_away_matrix(matrix(), EAST, TRUE)
+	ext_check(away_up.b != 0 && away_down.b == 0, "body_motion_away_matrix upright vs turned")
+	var/mob/ext_mob/M = new(locate(2, 2, 1))
+	ext_check(M.body_motion_play(BODY_MOTION_PRIORITY_LOW, BODY_MOTION_FULL, body_motion_settle_keys()) && M.body_motion_serial == 1, "body_motion_play starts")
+	ext_check(!M.body_motion_can_play(BODY_MOTION_PRIORITY_STRIDE), "body_motion_can_play rejects lower priority")
+	ext_check(M.body_motion_recoil_play(EAST) && M.body_motion_serial == 2 && M.body_motion_priority == BODY_MOTION_PRIORITY_COMBAT, "body_motion_recoil_play cuts in")
+	M.body_motion_stop(matrix())
+	ext_check(M.body_motion_until == 0 && M.body_motion_priority == 0, "body_motion_stop clears state")
+
+/proc/ext_test_swing_helpers()
+	var/obj/ext_obj/O = new(locate(3, 3, 1))
+	ext_check(craft_glides_natively(O), "craft_glides_natively plain mover")
+	O.step_x = 4
+	ext_check(!craft_glides_natively(O), "craft_glides_natively rejects step_x")
+	O.step_x = 0
+	ext_check(craft_glide_size(4) == world.icon_size * world.tick_lag / max(4, world.tick_lag), "craft_glide_size formula")
+	var/list/was1 = list()
+	var/list/was2 = list()
+	var/orig_glide = O.glide_size
+	glide_hold(was1, O, 16)
+	glide_hold(was2, O, 24)
+	ext_check(!was1[O] && O.craft_glide_was == was2 && O.glide_size == 24, "glide_hold transfers ownership")
+	craft_glide_holder = was2
+	O.craft_glide_drop()
+	ext_check(O.glide_size == 24, "craft_glide_drop preserves active holder")
+	craft_glide_holder = null
+	glide_give_back(was1, list())
+	ext_check(O.glide_size == 24 && !was1.len, "glide_give_back leaves other holder intact")
+	glide_give_back(was2, list())
+	ext_check(O.glide_size == orig_glide && isnull(O.craft_glide_was), "glide_give_back restores original glide_size")
+	glide_hold(was1, O, 16)
+	O.craft_glide_drop()
+	ext_check(O.glide_size == orig_glide && !was1.len && isnull(O.craft_glide_was), "craft_glide_drop restores when holder inactive")
+	ext_check(glide_dock_time(1) == 10 && glide_dock_time(20) == 40 && glide_turn_time() == 5, "glide times")
+	var/orig_move = O.animate_movement
+	glide_jump_once(O, 0)
+	ext_check(O.animate_movement == NO_STEPS && glide_jumping && glide_jumping[O], "glide_jump_once sets NO_STEPS")
+	var/list/jinfo = glide_jumping[O]
+	jinfo[2] = world.time - 1
+	glide_jump_give_back()
+	ext_check(O.animate_movement == orig_move && (!glide_jumping || !glide_jumping[O]), "glide_jump_give_back restores")
+	var/list/piv = turn_swing_join_pivot(5, 5, O, O.x * world.icon_size, O.y * world.icon_size)
+	ext_check(piv[1] == 5 * world.icon_size && piv[2] == 5 * world.icon_size, "turn_swing_join_pivot")
+	var/list/arc = list(world.time, 10, 4, 0, 0, 1, 0, 90)
+	var/list/prog = turn_swing_progress(world.time, 10, 4)
+	ext_check(prog && turn_swing_join_arc(O, arc, prog, 15), "turn_swing_join_arc")
+	var/image/pic = swing_fade_picture(O, O, NORTH)
+	ext_check(pic && pic.dir == NORTH && pic.loc == O && pic.plane == O.plane, "swing_fade_picture")
+	swing_fade_turn(pic, matrix(), 90, 0, 4, 2)
+	swing_fade_crossfade(O, list(), O, SOUTH, 90, 4, 2, matrix())
+	swing_fade_end(O)
+
+/proc/ext_test_shadows()
+	var/list/sp = shadow_sun_position(45, 0, 0.5)
+	ext_check(sp && abs(sp[1] - 180) < 0.01 && abs(sp[2] - 45) < 0.01, "shadow_sun_position noon")
+	ext_check(isnull(shadow_sun_position(75, -23.44, 0.5)), "shadow_sun_position polar night")
+	ext_check(shadow_sun_declination(25, 1) == 23.44 && shadow_sun_declination(-20, 1) == -23.44, "shadow_sun_declination")
+	var/list/wt = shadow_sun_elevation_tint(5, SUN_SKY_NONE)
+	ext_check(wt[1] == 1 && wt[2] == 1 && wt[3] == 1, "shadow_sun_elevation_tint airless")
+	var/list/dt = shadow_sun_elevation_tint(5, SUN_SKY_DUST)
+	ext_check(dt[3] > 1, "shadow_sun_elevation_tint dust sunset")
+	ext_check(shadow_turned_azimuth(10, 90) == 280, "shadow_turned_azimuth")
+	ext_check(shadow_same_angles(list(180, 45), list(180, 45)), "shadow_same_angles")
+	ext_check(shadow_cloud_step(0.2) == 0 && shadow_cloud_step(1) == SHADOW_CLOUD_STEPS && shadow_cloud_step(1, SHADOW_CLOUD_STEPS, SUN_SKY_NONE) == 0, "shadow_cloud_step")
+	ext_check(shadow_cloud_alpha(100, SHADOW_CLOUD_STEPS) == 10 && shadow_cloud_pool_alpha(100, SHADOW_CLOUD_STEPS) == 50, "shadow_cloud alpha")
+	var/list/wmask = shadow_wall_project_tile(0, -1, 0, -1, list(-0.13, -0.13, 0.13, 0.13))
+	ext_check(islist(wmask) && wmask.len, "shadow_wall_project_tile")
+	var/list/rects = shadow_wall_stamp_rects(wmask)
+	ext_check(islist(rects) && rects.len > 0 && length(rects[1]) == 4, "shadow_wall_stamp_rects")
+	var/list/combined = shadow_wall_combine_masks(null, wmask)
+	ext_check(islist(combined) && combined.len == wmask.len, "shadow_wall_combine_masks")
+	var/list/flat_rows = shadow_hill_build_rows(list(0,0,0, 0,0,0, 0,0,0), 3, 3, list(180, 45))
+	ext_check(flat_rows.len == 3 && flat_rows[1] == "ccc" && flat_rows[2] == "ccc" && flat_rows[3] == "ccc", "shadow_hill_build_rows flat")
+	var/list/ridge_rows = shadow_hill_build_rows(list(0,0,0, 4,4,4, 0,0,0), 3, 3, list(180, 30))
+	ext_check(ridge_rows.len == 3 && ridge_rows[3] != "ccc", "shadow_hill_build_rows ridge shades north")
+
+/proc/ext_test_visibility()
+	ext_check(los_footprint_hits_cell(0, 0, 3, 0, 0.25, 1, 0), "los_footprint_hits_cell hit")
+	ext_check(!los_footprint_hits_cell(0, 0, 3, 0, 0.25, 1, 2), "los_footprint_hits_cell miss")
+	var/list/entry = los_ray_entry(0, 0, 4, 0, 2, 0)
+	ext_check(entry && entry[1] * 8 == entry[2] * 3, "los_ray_entry exact fraction")
+	var/datum/los_blocker_grid/G = new(0, 0, 6, 6)
+	for (var/i = 1 to 17)
+		var/obj/ext_blocker/B = new(locate(2, 1, 1))
+		G.add_blocker(2, (i == 1) ? 0 : (i - 10), 2, 0, B, 1, 3)
+	G.index_blockers()
+	ext_check(islist(G.blocker_grid), "los_blocker_grid builds grid")
+	ext_check(G.blocks_target(4, 0), "los_blocker_grid blocks behind wall")
+	ext_check(!G.blocks_target(1, 0), "los_blocker_grid clears before wall")
+	ext_check(!G.blocks_target(2, 0), "los_blocker_grid exempts same tile")
+	ext_check(G.opaque_borders_visible(2, 0), "los_blocker_grid opaque border visible")
+	G.eye_top = 7
+	G.query_top = 7
+	ext_check(!G.blocks_target(4, 0), "los_blocker_grid clears over wall")
+	var/list/flat_h = list()
+	for (var/k = 1 to 25)
+		flat_h += 0
+	var/datum/los_heightfield/HF = new
+	ext_check(!HF.build_from_grid(flat_h, 2, 0, 0, 2) && HF.flat, "los_heightfield flat")
+	var/list/ridge_h = list()
+	for (var/i = -2 to 2)
+		for (var/j = -2 to 2)
+			ridge_h += (i == 1) ? 10 : 0
+	ext_check(HF.build_from_grid(ridge_h, 2, 0, 0, 2, despeckle = -1), "los_heightfield builds ridge")
+	ext_check(HF.visible(0, 0, 2) && HF.visible(1, 0, 10) && !HF.visible(2, 0, 2), "los_heightfield occlusion")
+	var/list/ray_ridge = list()
+	for (var/ry = 1 to 5)
+		for (var/rx = 1 to 5)
+			ray_ridge += (rx == 3) ? 10 : 0
+	ext_check(los_heightfield_ray_blocked(1, 3, 5, 3, 2, 2, ray_ridge, 5, 5), "los_heightfield_ray_blocked ridge")
+	ext_check(!los_heightfield_ray_blocked(1, 3, 5, 3, 2, 2, flat_h, 5, 5), "los_heightfield_ray_blocked flat")
+	ext_check(los_eye_quadrant(16) == 1 && los_eye_quantized(12) == 16, "los_eye quantization")
+	for (var/s in list(1, 2, 5, 6, 17, 18, -1, -2, -3, -15))
+		var/lvl = storey_hide_level(s)
+		ext_check(lvl >= STOREY_FIRST_LEVEL && lvl <= STOREY_LAST_LEVEL && lvl != STOREY_OBSERVER_LEVEL && storey_from_hide_level(lvl) == s, "storey_hide_level roundtrip [s]")
+	var/turf/T1 = locate(2, 2, 1)
+	var/turf/T2 = locate(3, 2, 1)
+	var/obj/ext_obj/g1 = new(T1)
+	g1.storey = 0
+	var/obj/ext_obj/u1 = new(T1)
+	u1.storey = 1
+	var/obj/ext_obj/g2 = new(T2)
+	g2.storey = 0
+	ext_check(storey_sight_top_floor(T1, 2) == 1, "storey_sight_top_floor")
+	var/list/hid = storey_sight_filter_atoms(u1, T1, 1, FALSE, 2, storey_hide_level(1))
+	ext_check((g1 in hid) && !(u1 in hid) && !(g2 in hid), "storey_sight_filter_atoms upstairs")
+	var/list/through = list()
+	through[T2] = TRUE
+	var/list/cellar_hid = storey_sight_filter_atoms(null, T1, -1, TRUE, 2, storey_hide_level(-1), null, through)
+	ext_check((g1 in cellar_hid) && !(g2 in cellar_hid), "storey_sight_filter_atoms cellar through")
+	var/image/bl = storey_sight_blank(g1)
+	ext_check(bl && bl.override && bl.mouse_opacity == 0, "storey_sight_blank")
+"""
+
+
 def compiled_clean(text, code):
     return code == 0 and re.search(r'\b0 errors?, 0 warnings?', text) is not None
 
@@ -118,6 +341,8 @@ def main():
             '#define CORE_OPTIN_STOREY_INDEX 1\n' + core_dme + '\n#include "smoke_storey_probe.dm"\n',
             encoding='utf-8',
         )
+        (work / 'smoke_ext_probe.dm').write_text(EXTRACTED_PROBE_DM, encoding='utf-8')
+        (work / 'smoke_ext.dme').write_text(core_dme + '\n#include "smoke_ext_probe.dm"\n', encoding='utf-8')
         for name in ('core_timers.dme', 'core_base.dme', 'core_env_sim.dme'):
             shutil.copy2(root / name, work)
         shutil.copytree(root / 'core', work / 'core')
@@ -131,6 +356,10 @@ def main():
         run_build_and_boot(
             work, compiler, daemon, 'smoke_storey.dme', 'smoke_storey.dmb',
             'smoke_storey_result.txt', 'runtime_storey.log', 'Storey index opt-in smoke test',
+        )
+        run_build_and_boot(
+            work, compiler, daemon, 'smoke_ext.dme', 'smoke_ext.dmb',
+            'smoke_ext_result.txt', 'runtime_ext.log', 'Extracted modules smoke test',
         )
 
 

@@ -333,7 +333,9 @@ var/global/list/creature_depth_hidden_list = null
 	if (!centre)
 		return FALSE
 	var/radius = creature_depth_radius()
-	for (var/mob/M in hidden)
+	for (var/mob/M as anything in hidden)
+		if (!M || QDELETED(M))
+			continue
 		if (M.z == centre.z && get_dist(M, centre) <= radius)
 			return TRUE
 	return FALSE
@@ -344,13 +346,13 @@ var/global/list/creature_depth_hidden_list = null
 	var/list/gone = null
 	if (shown)
 		for (var/mob/M as anything in shown)
-			if (want[M] != shown[M])
+			if (!M || want[M] != shown[M])
 				if (!gone)
 					gone = list()
 				gone += shown[M]
 	var/list/fresh = null
 	for (var/mob/M as anything in want)
-		if ((!shown || shown[M] != want[M]) && !(unseen && unseen[M]))
+		if (M && (!shown || shown[M] != want[M]) && !(unseen && unseen[M]))
 			if (!fresh)
 				fresh = list()
 			fresh += want[M]
@@ -373,7 +375,7 @@ var/global/list/creature_depth_hidden_list = null
 			if (M.creature_depth_hidden)
 				candidates += M
 	for (var/mob/M as anything in candidates)
-		if (!M.creature_depth_hidden)
+		if (!M || QDELETED(M) || !M.creature_depth_hidden)
 			continue
 		var/image/I = H.creature_depth_resolve_mob(src, M, d, blanked)
 		if (I)
@@ -427,7 +429,8 @@ var/global/list/creature_depth_hidden_list = null
 		M.creature_depth_hide()
 	for (var/client/C in active)
 		if (!hidden.len)
-			C.creature_depth_clear()
+			if (C.creature_depth_shown)
+				C.creature_depth_clear()
 		else if (by_client[C])
 			C.creature_depth_refresh(by_client[C])
 		else if (H.creature_depth_turned(C) || C.creature_depth_shown || C.creature_depth_sees_any(hidden))
