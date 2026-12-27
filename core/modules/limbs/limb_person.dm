@@ -35,6 +35,17 @@
 	stance_run++
 	return ..()
 
+/obj/effect/limb_rig/person/follow(obj/effect/limb_rig/main)
+	..()
+	var/obj/effect/limb_rig/person/P = main
+	if (!istype(P))
+		return
+	acting = P.acting
+	stance = P.stance
+	stance_left = P.stance_left
+	work_over = P.work_over
+	lowered = P.lowered
+
 // ---- What a game answers ----
 
 /// What the thing in a hand ("r" or "l") is like: LIMB_HELD_ flags.
@@ -76,8 +87,11 @@
 	act_began = world.time
 	if (mode == LIMBS_GAIT)
 		if (!stance)
+			var/p_angle = gait_phase() * 360 / LIMB_KEYS
 			for (var/obj/effect/limb_rig/R in rigs())
-				R.pose = R.gait_pose(gait, gait_phase() * 45)
+				R.pose = R.gait_pose(gait, p_angle)
+				R.pose_key = null
+				R.pose_key_for = null
 	else if (mode == LIMBS_SITTING)
 		if (!stance)
 			keep_seat()
@@ -91,7 +105,7 @@
 	for (var/i = 1 to moves.len)
 		var/list/move = moves[i]
 		for (var/obj/effect/limb_rig/R in rigs())
-			var/list/seen = limb_act_moves(name, R.facing, left)
+			var/list/seen = R == src ? moves : limb_act_moves(name, R.facing, left)
 			seen = seen[i]
 			R.strike(seen[3], move[1], move[2], mode == LIMBS_ONCE ? null : "upper")
 		sleep(move[1])
@@ -123,21 +137,24 @@
 /obj/effect/limb_rig/person/proc/held_lowered()
 	set waitfor = FALSE
 	sleep(3)
-	if (owner && mode == LIMBS_SITTING && !arms_busy())
+	if (owner && mode == LIMBS_SITTING && !arms_busy() && world.time >= lowered)
 		held_again()
 
 /// Lets the arms swing with the walk again after they did something else.
 /obj/effect/limb_rig/person/proc/arms_walk_on()
 	set waitfor = FALSE
 	var/me = ++act_run
+	var/p_angle = (gait_phase() + 2) * 360 / LIMB_KEYS
 	for (var/obj/effect/limb_rig/R in rigs())
-		R.strike(R.gait_pose(gait, (gait_phase() + 2) * 360 / LIMB_KEYS), 2, "ease", "upper")
+		R.strike(R.gait_pose(gait, p_angle), 2, "ease", "upper")
 	sleep(2)
-	if (me != act_run || mode != LIMBS_GAIT || arms_busy())
+	if (me != act_run || mode != LIMBS_GAIT || arms_busy() || !gait || gait_round <= 0)
 		return
 	held_again()
+	var/phase = gait_phase()
+	var/step_time = gait_round / LIMB_KEYS
 	for (var/obj/effect/limb_rig/R in rigs())
-		R.loop_all(R.gait_track(gait), gait_phase(), gait_round / LIMB_KEYS, "upper")
+		R.loop_all(R.gait_track(gait), phase, step_time, "upper")
 
 /obj/effect/limb_rig/person/arms_busy()
 	return acting || stance
@@ -145,7 +162,7 @@
 /obj/effect/limb_rig/person/gait_over()
 	if (arms_busy())
 		// Standing now; the arms finish what they are at.
-		start(LIMBS_ONCE)
+		start(LIMBS_ONCE, grip, wrist)
 		strike_all(list(), 2, "out", "lower")
 		return
 	..()
@@ -276,8 +293,11 @@
 					P = limb_pose_other_hand(P)
 				if (sits)
 					P = P.Copy()
-					for (var/k in list("r_leg", "r_knee", "l_leg", "l_knee", "hop"))
-						P[k] = 0
+					P["r_leg"] = 0
+					P["r_knee"] = 0
+					P["l_leg"] = 0
+					P["l_knee"] = 0
+					P["hop"] = 0
 				R.strike(P, stroke[1], stroke[2], sits && seat_pose ? "upper" : null)
 			sleep(stroke[1])
 			if (run != me)
@@ -287,6 +307,8 @@
 
 /// A stroke landed on target: bits of the colour paint fly off it. A game adds a sound or a shake of its own.
 /obj/effect/limb_rig/person/proc/work_landed(atom/target, paint)
+	if (!owner)
+		return
 	var/atom/there = target
 	while (there && !isturf(there))
 		there = there.loc
@@ -317,7 +339,8 @@
 	animate(P, pixel_w = from_x + by_x, pixel_z = from_y + by_y, time = time * 0.4, easing = QUAD_EASING | EASE_OUT)
 	animate(pixel_w = from_x + by_x * 1.6, pixel_z = -16, alpha = 0, time = time * 0.6, easing = QUAD_EASING | EASE_IN)
 	sleep(time + 3)
-	vis_contents -= P
+	if (!gc_destroyed)
+		vis_contents -= P
 	qdel(P)
 
 // ---- Sitting ----
@@ -427,12 +450,16 @@
 	. = ..()
 	if (!.)
 		return
-	for (var/s in list("r", "l"))
-		if (holds[s] && (P?["[s]_aim"] || other?["[s]_aim"]))
-			var/image/I = held_images[s]
-			if (!istype(I) || !I.icon)
-				return null
-			. += "[held_shape(s)] \ref[I.icon] [I.icon_state] [I.pixel_x],[I.pixel_y] "
+	if (holds["r"] && (P?["r_aim"] || other?["r_aim"]))
+		var/image/RI = held_images["r"]
+		if (!istype(RI) || !RI.icon)
+			return null
+		. += "r:[held_shape("r")] \ref[RI.icon] [RI.icon_state] [RI.pixel_x],[RI.pixel_y] "
+	if (holds["l"] && (P?["l_aim"] || other?["l_aim"]))
+		var/image/LI = held_images["l"]
+		if (!istype(LI) || !LI.icon)
+			return null
+		. += "l:[held_shape("l")] \ref[LI.icon] [LI.icon_state] [LI.pixel_x],[LI.pixel_y] "
 	// The instrument's piece stays on the rig once it has been played.
 	if (pieces["tune"])
 		var/datum/limb_routine/tune/T = tune()

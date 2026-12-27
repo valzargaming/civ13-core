@@ -102,6 +102,8 @@
 	var/tmp/obj/effect/limb_source/bare_source = null // owned
 	/// A third without what hangs on the clothes, for the gap under the near arm. Only there when something does.
 	var/tmp/obj/effect/limb_source/plain_source = null // owned
+	/// Set when source.appearance was assigned from a non-icon state.body so switching back to an icon clears stale appearance fields.
+	var/tmp/source_was_appearance = FALSE
 	var/tmp/obj/effect/limb_body/body = null // owned
 	var/tmp/obj/effect/limb_shadow/shadow = null // owned
 	/// Piece name = /obj/effect/limb_piece
@@ -257,9 +259,14 @@
 		pieces[part] = P
 	if (by)
 		return // seen_from() does the rest
+	if (!state)
+		state = hooks.limb_state(M)
+		if (!state)
+			qdel(src)
+			return
 	if (hung)
 		M.vis_contents += src
-	dress(state || hooks.limb_state(M))
+	dress(state)
 	face(facing)
 	take_over()
 
@@ -478,15 +485,23 @@
 			give_back()
 		owner = null
 	vis_contents.Cut()
-	body.vis_contents.Cut()
+	if (body)
+		body.vis_contents.Cut()
 	for (var/part in pieces)
 		qdel(pieces[part])
 	pieces = null
 	active_pieces = null
+	struck = null
+	holds = null
+	strapped = null
+	steps = null
+	move_now = null
+	pose = null
 	pose_key_for = null
 	struck_pose = null
 	held_images = null
 	outfit = null
+	joints = null
 	qdel(body)
 	qdel(shadow)
 	if (source)
@@ -654,7 +669,9 @@
 	P.overlays = state.r_held
 	P = pieces["l_held"]
 	P.overlays = state.l_held
-	held_images = list("r" = length(state.r_held) ? state.r_held[1] : null, "l" = length(state.l_held) ? state.l_held[1] : null)
+	var/r_img = length(state.r_held) ? state.r_held[1] : null
+	var/l_img = length(state.l_held) ? state.l_held[1] : null
+	held_images = (r_img || l_img) ? list("r" = r_img, "l" = l_img) : null
 	strapped = state.strapped
 	struck_exact = FALSE
 	note_holds(FALSE, FALSE)
@@ -674,11 +691,21 @@
 /obj/effect/limb_rig/proc/draw_source(datum/limb_state/state, list/over_hands)
 	ensure_sources()
 	if (isicon(state.body) || istext(state.body) || isfile(state.body))
+		if (source_was_appearance)
+			source_was_appearance = FALSE
+			source.appearance = null
+			source.appearance_flags = initial(source.appearance_flags)
+			source.vis_flags = initial(source.vis_flags)
+			source.mouse_opacity = 0
+			source.render_target = "*limbs-\ref[src]"
+			source.dir = turn(facing, -by)
 		source.icon = state.body
 	else
+		source_was_appearance = TRUE
 		source.appearance = state.body
 		source.appearance_flags = initial(source.appearance_flags)
 		source.vis_flags = initial(source.vis_flags)
+		source.mouse_opacity = 0
 		source.render_target = "*limbs-\ref[src]"
 		source.dir = turn(facing, -by)
 	source.overlays = state.worn
@@ -719,11 +746,14 @@
 
 /// Notes where each held thing is taken hold of, for the way the body faces, and hides what a movement needs the hands free of.
 /obj/effect/limb_rig/proc/note_holds(sync = TRUE, notify = TRUE)
+	var/list/old_holds = holds
 	holds = list()
 	if (!owner)
 		return
 	var/away = hides_held()
 	var/alpha_changed = FALSE
+	var/holds_changed = FALSE
+	var/list/at = null
 	var/static/list/sides = null
 	if (!sides)
 		sides = list("r", "l")
@@ -738,25 +768,35 @@
 				struck["[s]_held"] = 0
 		var/image/I = held_images ? held_images[s] : null
 		if (!istype(I))
+			if (old_holds?[s])
+				holds_changed = TRUE
 			struck["[s]_held"] = 0
 			continue
 		var/look = held_look(s)
 		held.dir = turn(look, -by)
 		var/list/hold = (s in strapped) ? limb_picture_middle(I, look, joints.icon_size) : limb_picture_hold(I, look, joints.hand_x(s, look), joints.fist_y, joints.icon_size)
 		if (!hold)
+			if (old_holds?[s])
+				holds_changed = TRUE
 			struck["[s]_held"] = 0
 			continue
-		holds[s] = held_over(s) ? list(-hold[1], hold[2]) : hold
-		if (struck["[s]_held"] == 0 && (!away || isnull(away)))
-			// Just taken up: into the hand, wherever the arm is.
+		var/list/new_hold = held_over(s) ? list(-hold[1], hold[2]) : hold
+		var/list/old_hold = old_holds?[s]
+		var/moved_hold = !old_hold || old_hold[1] != new_hold[1] || old_hold[2] != new_hold[2]
+		if (moved_hold)
+			holds_changed = TRUE
+		holds[s] = new_hold
+		if (!away && held.alpha && (struck["[s]_held"] == 0 || moved_hold))
+			// Just taken up or hold shifted: into the hand, wherever the arm is.
 			struck_exact = FALSE
-			var/list/at = pose_matrices(pose)
+			if (!at)
+				at = pose_matrices(pose)
 			if (at["[s]_held"])
 				place_piece(held, "[s]_held", at["[s]_held"])
-	if (alpha_changed)
+	if (alpha_changed || holds_changed)
 		struck_exact = FALSE
 	place_more()
-	if (sync && (alpha_changed || length(holds) || pieces.len > 16))
+	if (sync && (alpha_changed || holds_changed || length(holds) || pieces.len > 16))
 		sync_pieces()
 	if (notify && has_active_betweens())
 		tell("held")
@@ -770,14 +810,16 @@
 /obj/effect/limb_rig/proc/held_turned()
 	var/obj/effect/limb_piece/R = pieces["r_held"]
 	var/obj/effect/limb_piece/L = pieces["l_held"]
-	var/was = "[R.dir][L.dir]"
+	var/was_r = R.dir
+	var/was_l = L.dir
 	note_holds()
-	if (was == "[R.dir][L.dir]")
+	if (was_r == R.dir && was_l == L.dir)
 		return
 	var/list/at = pose_matrices(pose)
-	for (var/s in list("r", "l"))
-		if (at["[s]_held"])
-			place_piece(pieces["[s]_held"], "[s]_held", at["[s]_held"])
+	if (was_r != R.dir && R.alpha && at["r_held"])
+		place_piece(R, "r_held", at["r_held"])
+	if (was_l != L.dir && L.alpha && at["l_held"])
+		place_piece(L, "l_held", at["l_held"])
 
 /// Masks, piece, facing and the skirt = the filters that cut a piece out, worked out once each.
 var/global/list/limb_cuts_kept = null
@@ -867,7 +909,7 @@ var/global/list/limb_cuts_kept = null
 	var/new_layer = body_layer()
 	if (hung && faced_once && !face_dirty && same_facing && new_layer == base_layer)
 		var/between = has_active_betweens()
-		if (between || length(held_images) || length(holds) || pieces.len > 16)
+		if (between || held_images?["r"] || held_images?["l"] || length(holds) || pieces.len > 16)
 			note_holds(TRUE, FALSE)
 		if (between)
 			tell("face")
@@ -877,7 +919,7 @@ var/global/list/limb_cuts_kept = null
 	if (!hung)
 		face_dirty = TRUE
 		var/between = has_active_betweens()
-		if (between || length(held_images) || length(holds) || pieces.len > 16)
+		if (between || held_images?["r"] || held_images?["l"] || length(holds) || pieces.len > 16)
 			note_holds(FALSE, FALSE)
 		if (between)
 			tell("face")
@@ -1029,21 +1071,13 @@ var/global/list/limb_tracks_moving = null
 		var/r_slope = (r_hip_x + sway - r_kx) / max(2, J.hip_y - r_ky)
 		if (hem > J.long_hem)
 			r_slope = (r_slope + (r_hip_x + sway - r_fx) / max(4, J.hip_y - r_fy)) / 2
-		var/matrix/MR = matrix()
-		MR.Translate(-mid, -J.waist_y)
-		MR.Scale(flare_scale, 1)
-		MR.Multiply(matrix(1, base_hang + max(-0.8, min(0.8, r_slope)) * skirt_mul, 0, 0, 1, 0))
-		MR.Translate(waist_x, waist_y)
-		out["r_skirt"] = MR
+		var/r_sh = base_hang + max(-0.8, min(0.8, r_slope)) * skirt_mul
+		out["r_skirt"] = matrix(flare_scale, r_sh, waist_x - flare_scale * mid - r_sh * J.waist_y, 0, 1, drop)
 		var/l_slope = (l_hip_x + sway - l_kx) / max(2, J.hip_y - l_ky)
 		if (hem > J.long_hem)
 			l_slope = (l_slope + (l_hip_x + sway - l_fx) / max(4, J.hip_y - l_fy)) / 2
-		var/matrix/ML = matrix()
-		ML.Translate(-mid, -J.waist_y)
-		ML.Scale(flare_scale, 1)
-		ML.Multiply(matrix(1, base_hang + max(-0.8, min(0.8, l_slope)) * skirt_mul, 0, 0, 1, 0))
-		ML.Translate(waist_x, waist_y)
-		out["l_skirt"] = ML
+		var/l_sh = base_hang + max(-0.8, min(0.8, l_slope)) * skirt_mul
+		out["l_skirt"] = matrix(flare_scale, l_sh, waist_x - flare_scale * mid - l_sh * J.waist_y, 0, 1, drop)
 
 	var/lean_sin = sin(lean)
 	var/lean_cos = cos(lean)
@@ -1111,7 +1145,11 @@ var/global/list/limb_tracks_moving = null
 			var/tx = fx + (hold[1] - elbow_x) * apart
 			var/ty = fy + (hold[2] - J.fist_y) * apart
 			held = P["[s]_aim"] ? held_pointed(s, hold, list(tx, ty), turn, P["[s]_aim"], P["[s]_angle"], sgn) : limb_joint_matrix_xy(hold[1], hold[2], tx, ty, turn)
-		out["[s]_held"] = held_over(s) ? matrix(-1, 0, 0, 0, 1, 0) * held : held
+		if (held_over(s))
+			// Flip left-to-right before applying held (same as matrix(-1, 0, 0, 0, 1, 0) * held).
+			held.a = -held.a
+			held.d = -held.d
+		out["[s]_held"] = held
 	more_joints(out, fists)
 	// The whole body: turned about the waist, then set down so that whatever is lowest touches the ground.
 	var/squash = P["squash"]
@@ -1129,6 +1167,9 @@ var/global/list/limb_tracks_moving = null
 			if (ed_y < ground)
 				ground = ed_y
 	ground += (J.foot_y - ground) * P["float"]
+	if (!has_spin && !squash)
+		out["body"] = matrix(1, 0, 0, 0, 1, J.foot_y - ground + hop)
+		return out
 	var/matrix/whole = matrix()
 	whole.Translate(-waist_x, -waist_y)
 	if (has_spin)
@@ -1146,7 +1187,9 @@ var/global/list/limb_tracks_moving = null
 	var/list/P = half == "upper" ? pose.Copy() : target.Copy()
 	var/list/arms = half == "upper" ? target : pose
 	for (var/k in upper)
-		P[k] = arms[k]
+		var/v = arms[k]
+		if (!isnull(v) || !isnull(P[k]))
+			P[k] = v
 	return P
 
 /// Moves the pieces to one pose for every side the body is seen from.
@@ -1392,8 +1435,8 @@ var/global/list/limb_tracks_moving = null
 	if (!only)
 		struck_exact = TRUE
 		struck_pose = target
-	var/from_hop = from["hop"]
-	var/target_hop = target["hop"]
+	var/from_hop = from["hop"] || 0
+	var/target_hop = target["hop"] || 0
 	if (target_hop > 3)
 		sync_shadow(TRUE)
 		animate(shadow, alpha = 90, transform = matrix() * max(0.5, 1 - target_hop * 0.012), time = time)
@@ -1402,8 +1445,12 @@ var/global/list/limb_tracks_moving = null
 			animate(shadow, alpha = 0, transform = matrix() * max(0.5, 1 - target_hop * 0.012), time = time)
 	else if (shadow_shown)
 		sync_shadow(FALSE)
-	if (from["x"] != target["x"] || from["y"] != target["y"])
-		animate(src, pixel_w = target["x"], pixel_z = target["y"], time = time)
+	var/from_x = from["x"] || 0
+	var/from_y = from["y"] || 0
+	var/target_x = target["x"] || 0
+	var/target_y = target["y"] || 0
+	if (from_x != target_x || from_y != target_y)
+		animate(src, pixel_w = target_x, pixel_z = target_y, time = time)
 	if (!direct_vis)
 		var/want_layer = base_layer + pose_depth(target) * 0.0001
 		if (layer != want_layer)
@@ -1432,12 +1479,14 @@ var/global/list/limb_tracks_moving = null
 		face(face_due)
 	settle()
 	animate(src)
-	pixel_w = pose["x"]
-	pixel_z = pose["y"]
-	if (pose["hop"] > 3)
+	pixel_w = pose["x"] || 0
+	pixel_z = pose["y"] || 0
+	var/hop = pose["hop"] || 0
+	if (hop > 3)
 		sync_shadow(TRUE)
 		animate(shadow)
 		shadow.alpha = 90
+		shadow.transform = matrix() * max(0.5, 1 - hop * 0.012)
 	else if (shadow_shown)
 		animate(shadow)
 		shadow.alpha = 0
@@ -1688,13 +1737,13 @@ var/global/list/limb_tracks_moving = null
 	var/me = start(LIMBS_IDLE)
 	strike_all(list(), time, "out")
 	sleep(time)
-	if (run != me)
+	if (run != me || !owner)
 		return
 	if (world.time >= moving_until && !loop_running)
 		show_due_cuts()
 	held_again()
 	for (var/left = linger, left > 0, left -= 1)
-		if (run != me)
+		if (run != me || !owner)
 			return
 		if (facing != limb_facing(owner.dir))
 			face_all(limb_facing(owner.dir))
@@ -1798,6 +1847,8 @@ var/global/list/limb_tracks_moving = null
 				return
 			var/seen_now = watched()
 			for (var/obj/effect/limb_rig/R in rigs())
+				if (!R.steps || i > R.steps.len)
+					continue
 				var/list/seen = R.steps[i]
 				if (!seen_now)
 					R.unseen = TRUE
@@ -1839,9 +1890,11 @@ var/global/list/limb_icon_facts = null
 	if (!I.icon)
 		return null
 	LAZYINITLIST(limb_icon_facts)
-	var/key = "hold-\ref[I.icon]-[I.icon_state]-[facing]-[hand_x]-[hand_y]-[I.pixel_x]-[I.pixel_y]"
+	var/key = "hold-\ref[I.icon]-[I.icon_state]-[facing]-[hand_x]-[hand_y]-[I.pixel_x]-[I.pixel_y]-[size]"
 	if (isnull(limb_icon_facts[key]))
 		var/icon/held = icon(I.icon, I.icon_state, facing, 1)
+		var/w = held.Width() || size
+		var/h = held.Height() || size
 		var/middle = (size + 1) / 2
 		var/at_x = round(hand_x + middle - I.pixel_x)
 		var/at_y = round(hand_y + middle - I.pixel_y)
@@ -1851,11 +1904,15 @@ var/global/list/limb_icon_facts = null
 			if (ring * ring >= best)
 				break
 			for (var/dx = -ring to ring)
+				var/tx = at_x + dx
+				if (tx <= 0 || tx > w)
+					continue
 				for (var/dy = -ring to ring step (abs(dx) == ring ? 1 : max(1, ring * 2)))
+					var/ty = at_y + dy
 					var/far = dx * dx + dy * dy
-					if (far < best && at_x + dx > 0 && at_y + dy > 0 && held.GetPixel(at_x + dx, at_y + dy))
+					if (far < best && ty > 0 && ty <= h && held.GetPixel(tx, ty))
 						best = far
-						found = list(at_x + dx - middle + I.pixel_x, at_y + dy - middle + I.pixel_y)
+						found = list(tx - middle + I.pixel_x, ty - middle + I.pixel_y)
 		// Pictures leave out the part of the handle inside the fist, so one this near is held right where the hand is.
 		if (best <= 12)
 			found = list(hand_x, hand_y)
@@ -1868,15 +1925,17 @@ var/global/list/limb_icon_facts = null
 	if (!I.icon)
 		return null
 	LAZYINITLIST(limb_icon_facts)
-	var/key = "middle-\ref[I.icon]-[I.icon_state]-[facing]-[I.pixel_x]-[I.pixel_y]"
+	var/key = "middle-\ref[I.icon]-[I.icon_state]-[facing]-[I.pixel_x]-[I.pixel_y]-[size]"
 	if (isnull(limb_icon_facts[key]))
 		var/icon/held = icon(I.icon, I.icon_state, facing, 1)
+		var/w = held.Width() ? min(size, held.Width()) : size
+		var/h = held.Height() ? min(size, held.Height()) : size
 		var/middle = (size + 1) / 2
 		var/sum_x = 0
 		var/sum_y = 0
 		var/many = 0
-		for (var/px = 1 to size)
-			for (var/py = 1 to size)
+		for (var/px = 1 to w)
+			for (var/py = 1 to h)
 				if (held.GetPixel(px, py))
 					sum_x += px
 					sum_y += py

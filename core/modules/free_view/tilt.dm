@@ -258,6 +258,7 @@ var/global/list/tilt_wall_direct_overlays = null // lazy: 1-pass BLEND_DEFAULT w
 			var/lit_f = tilt_lit(I.floor_info[2], flat_f)
 			if (I.faced)
 				I.faced = FALSE
+				I.appearance_flags &= ~KEEP_TOGETHER
 				I.overlays = null
 				I.icon = I.floor_info[1]
 				I.icon_state = ""
@@ -287,6 +288,7 @@ var/global/list/tilt_wall_direct_overlays = null // lazy: 1-pass BLEND_DEFAULT w
 			if (is_roof)
 				if (I.faced)
 					I.faced = FALSE
+					I.appearance_flags &= ~KEEP_TOGETHER
 					I.overlays = null
 					I.icon = tilt_wall_cut(I.tex_info[1], 1, 32, walls_ic)
 					I.icon_state = ""
@@ -298,6 +300,7 @@ var/global/list/tilt_wall_direct_overlays = null // lazy: 1-pass BLEND_DEFAULT w
 				if (I.overlays.len >= 3)
 					ov += I.overlays[3]
 				I.faced = FALSE
+				I.appearance_flags &= ~KEEP_TOGETHER
 				I.icon = null
 				I.icon_state = ""
 				I.overlays = ov
@@ -784,14 +787,16 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			I.color = tilt_lit(piece[7], light)
 			continue
 		tilt_shade(I, piece_shade(piece), tic, wic)
-		var/list/laid = tilt_laid(I)
-		if (piece[2] != "laid" && laid.len)
-			var/list/over = I.overlays.Copy()
-			var/mutable_appearance/M = new(over[over.len])
-			if (M.blend_mode != BLEND_MULTIPLY && !M.icon)
-				M.color = light
-				over[over.len] = M
-				I.overlays = over
+		if (piece[2] != "laid")
+			var/list/laid = tilt_laid(I)
+			var/image/free_view_picture/FP = istype(I, /image/free_view_picture) ? I : null
+			if (laid.len && !(FP && FP.tex_info && laid.len <= 1))
+				var/list/over = I.overlays.Copy()
+				var/mutable_appearance/M = new(over[over.len])
+				if (M.blend_mode != BLEND_MULTIPLY && !M.icon && (M.appearance_flags & RESET_COLOR))
+					M.color = light
+					over[over.len] = M
+					I.overlays = over
 
 // ---------------------------------------------------------------------------
 // Raised piece drawing (including Wave 2 hoisted draw_raised_fast())
@@ -945,7 +950,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		var/l1 = S1 ? (tdx * S1[1] + tdy * S1[2]) : 0
 		var/l2 = S2 ? (tdx * S2[1] + tdy * S2[2]) : 0
 		var/l3 = S3 ? (tdx * S3[1] + tdy * S3[2]) : 0
-		var/layer_moves = steps && (abs(l2 - l1) > 0.00001 || (n >= 3 && abs(l3 - l2) > 0.00001))
+		var/layer_moves = steps && (abs(l2 - l1) > 0.00001 || (n >= 3 && abs(l3 - l2) > 0.00001) || (n >= 4 && (tdx || tdy)))
 		for (var/list/piece as anything in pieces)
 			if (!piece[8])
 				continue
@@ -1088,7 +1093,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		var/l1 = S1 ? (tdx * S1[1] + tdy * S1[2]) : 0
 		var/l2 = S2 ? (tdx * S2[1] + tdy * S2[2]) : 0
 		var/l3 = S3 ? (tdx * S3[1] + tdy * S3[2]) : 0
-		var/slayer_moves = steps && (abs(l2 - l1) > 0.00001 || (n >= 3 && abs(l3 - l2) > 0.00001))
+		var/slayer_moves = steps && (abs(l2 - l1) > 0.00001 || (n >= 3 && abs(l3 - l2) > 0.00001) || (n >= 4 && (tdx || tdy)))
 		var/afx
 		var/afy
 		switch (q)
@@ -1299,12 +1304,12 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	var/list/loft_blanked = fv_loft_blanked()
 	var/seen_sides = sides_seen()
 	for (var/turf/T in raised)
-		if (get_dist(T, centre) > reach)
+		if (T.z != centre.z || get_dist(T, centre) > reach)
 			for (var/list/piece as anything in raised[T][TILT_REC_PIECES])
 				gone += piece[1]
 			raised -= T
 	for (var/turf/T in raised_blanks)
-		if (get_dist(T, centre) > reach)
+		if (T.z != centre.z || get_dist(T, centre) > reach)
 			var/list/blist = raised_blanks[T]
 			if (islist(blist))
 				for (var/atom/A as anything in blist)
@@ -1313,11 +1318,16 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			raised_blanks_inv -= T
 			raised_blanks_los -= T
 	for (var/turf/T in scanned)
-		if (get_dist(T, centre) > reach)
+		if (T.z != centre.z || get_dist(T, centre) > reach)
 			scanned -= T
 			stamps -= T
 			marks -= T
 			sites -= T
+	if (lights.len > tiles.len + 64)
+		var/light_reach = reach + 4
+		for (var/turf/T as anything in lights)
+			if (T.z != centre.z || get_dist(T, centre) > light_reach)
+				lights -= T
 	for (var/turf/T as anything in tiles)
 		var/stale = world.time >= scanned[T]
 		if (stale)

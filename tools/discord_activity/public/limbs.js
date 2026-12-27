@@ -8,7 +8,14 @@ export const chain = (i, o) => [o[0] * i[0] + o[1] * i[3], o[0] * i[1] + o[1] * 
 const REST = [1, 0, 0, 0, 1, 0], HIGH = 3; // pixels off the ground from which somebody has a shadow
 const EASES = { in: t => t * t, out: t => 1 - (1 - t) * (1 - t), line: t => t, loop: t => t };
 const ease = (t, kind) => (EASES[kind] ?? (v => (1 - Math.cos(v * Math.PI)) / 2))(t);
-const between = (a, b, t) => t >= 1 ? b : a.map((v, i) => v + (b[i] - v) * t);
+const between = (a, b, t) => t <= 0 ? a : t >= 1 ? b : [
+  a[0] + (b[0] - a[0]) * t,
+  a[1] + (b[1] - a[1]) * t,
+  a[2] + (b[2] - a[2]) * t,
+  a[3] + (b[3] - a[3]) * t,
+  a[4] + (b[4] - a[4]) * t,
+  a[5] + (b[5] - a[5]) * t,
+];
 
 /** One piece on its way: through the stretches of a track, or round the keys of a gait. */
 class Piece {
@@ -19,22 +26,26 @@ class Piece {
     Object.assign(this, { track, start: at, ms, kind, phase, from: ms && kind !== 'loop' ? from : track[0] });
   }
   at(now) {
-    const { track, ms, kind } = this, gone = Math.max(0, now - this.start);
+    const { track, ms, kind } = this, n = track.length;
+    if (!n) return REST;
+    const gone = Math.max(0, now - this.start);
     if (kind === 'loop') {
-      const key = gone / ms, i = Math.floor(key), n = track.length;
+      if (ms <= 0 || n === 1) return track[0];
+      const key = gone / ms, i = Math.floor(key);
       return between(track[(this.phase + i) % n], track[(this.phase + i + 1) % n], key - i);
     }
-    if (!ms || gone >= ms) return track.at(-1);
+    if (ms <= 0 || gone >= ms) return track[n - 1];
     let t = gone / ms, from = this.from;
-    if (track.length === 1) return between(from, track[0], ease(t, kind));
+    if (n === 1) return between(from, track[0], ease(t, kind));
     for (const stretch of track) {
-      if (t < stretch[6]) return between(from, stretch, t / stretch[6]);
-      t -= stretch[6];
+      const share = stretch[6];
+      if (share > 0 && t < share) return between(from, stretch, t / share);
+      t -= share;
       from = stretch;
     }
     return from;
   }
-  moving(now) { return this.kind === 'loop' || now - this.start < this.ms; }
+  moving(now) { return this.kind === 'loop' || (this.ms > 0 && now - this.start < this.ms); }
 }
 
 /** Somebody whose limbs move. */
@@ -44,8 +55,12 @@ export class Limbs {
   /** Takes what the land told of them; tracks: every movement it has sent. */
   apply(row, tracks, now) {
     this.layer = row.layer;
-    this.spot = row.spot;
-    for (const [part, ago, track, time, kind, phase] of row.moves) this.#move(part).to(tracks[track - 1], now - ago * 100, time * 100, kind, phase);
+    this.spot = row.spot ?? [0, 0, 0];
+    for (const [part, ago, track, time, kind, phase] of row.moves) {
+      const seq = tracks[track - 1];
+      if (!seq?.length) continue;
+      this.#move(part).to(seq, now - ago * 100, time * 100, kind, phase);
+    }
     if (!row.pieces) return;
     this.facing = row.facing;
     this.look = row.look ?? null;
@@ -60,7 +75,8 @@ export class Limbs {
   /** Where a piece's own points go, from the bottom left of the body's tile. */
   affine(part, now) {
     // Both turn about the middle of the tile.
-    const [a, b, c, d, e, f] = chain(this.#move(part).at(now), this.#move('body').at(now)), m = SIZE / 2;
+    const pm = this.moves.get(part)?.at(now) ?? REST, bm = this.moves.get('body')?.at(now) ?? REST;
+    const [a, b, c, d, e, f] = chain(pm, bm), m = SIZE / 2;
     return [a, b, m + c - (a + b) * m + this.spot[0], d, e, m + f - (d + e) * m + this.spot[1]];
   }
 
@@ -86,12 +102,27 @@ export function flat(draws, first) {
     const from = sprite && first(sprite, dir);
     if (!from) continue;
     const left = Math.round(affine[2]), low = Math.round(affine[5]);
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-      const tx = x + left, ty = SIZE - low - height + y, k = (y * width + x) * 4;
-      if (!from[k + 3] || tx < 0 || ty < 0 || tx >= SIZE || ty >= SIZE) continue;
-      let c = [from[k], from[k + 1], from[k + 2], from[k + 3]];
-      if (matrix) c = [0, 1, 2, 3].map(i => Math.max(0, Math.min(255, c[0] * matrix[i] + c[1] * matrix[4 + i] + c[2] * matrix[8 + i] + c[3] * matrix[12 + i] + 255 * matrix[16 + i])));
-      over(out, (ty * SIZE + tx) * 4, ...c);
+    const yBase = SIZE - low - height;
+    const y0 = Math.max(0, -yBase), y1 = Math.min(height, SIZE - yBase);
+    const x0 = Math.max(0, -left), x1 = Math.min(width, SIZE - left);
+    for (let y = y0; y < y1; y++) {
+      const tyRow = (yBase + y) * SIZE, syRow = y * width;
+      for (let x = x0; x < x1; x++) {
+        const k = (syRow + x) * 4, a0 = from[k + 3];
+        if (!a0) continue;
+        let r = from[k], g = from[k + 1], b = from[k + 2], a = a0;
+        if (matrix) {
+          const nr = r * matrix[0] + g * matrix[4] + b * matrix[8] + a * matrix[12] + 255 * matrix[16];
+          const ng = r * matrix[1] + g * matrix[5] + b * matrix[9] + a * matrix[13] + 255 * matrix[17];
+          const nb = r * matrix[2] + g * matrix[6] + b * matrix[10] + a * matrix[14] + 255 * matrix[18];
+          const na = r * matrix[3] + g * matrix[7] + b * matrix[11] + a * matrix[15] + 255 * matrix[19];
+          r = nr < 0 ? 0 : nr > 255 ? 255 : nr;
+          g = ng < 0 ? 0 : ng > 255 ? 255 : ng;
+          b = nb < 0 ? 0 : nb > 255 ? 255 : nb;
+          a = na < 0 ? 0 : na > 255 ? 255 : na;
+        }
+        over(out, (tyRow + x + left) * 4, r, g, b, a);
+      }
     }
   }
   return out;
@@ -103,30 +134,45 @@ export function flat(draws, first) {
  */
 export function cut(whole, bare, hem, facing, masks) {
   const out = {}, side = facing === EAST ? 1 : facing === WEST ? -1 : 0;
-  const keep = (from, mask, rows = () => true, shift = 0) => {
+  const keep = (from, mask, y0 = 0, y1 = SIZE, shift = 0) => {
     const to = blank();
-    for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
-      const at = (y * SIZE + x) * 4, sx = x + shift, k = (y * SIZE + sx) * 4;
-      if (!mask[at + 3] || !rows(y) || sx < 0 || sx >= SIZE) continue;
-      for (let i = 0; i < 3; i++) to[at + i] = from[k + i];
-      to[at + 3] = from[k + 3] * mask[at + 3] / 255;
+    const x0 = Math.max(0, -shift), x1 = Math.min(SIZE, SIZE - shift);
+    for (let y = y0; y < y1; y++) {
+      const row = y * SIZE;
+      for (let x = x0; x < x1; x++) {
+        const at = (row + x) * 4, ma = mask[at + 3];
+        if (!ma) continue;
+        const k = (row + x + shift) * 4;
+        to[at] = from[k];
+        to[at + 1] = from[k + 1];
+        to[at + 2] = from[k + 2];
+        to[at + 3] = from[k + 3] * ma / 255;
+      }
     }
     return to;
   };
-  const legs = hem ? y => y >= hem : undefined, trunk = bare ? y => y < WIDE_ROW : undefined;
+  const legY0 = hem ? Math.max(0, Math.min(SIZE, hem)) : 0;
+  const trunkY1 = bare ? WIDE_ROW : SIZE;
   for (const part of ['head', 'r_upper', 'l_upper']) out[part] = keep(whole, masks(part));
   for (const part of ['r_fore', 'l_fore']) out[part] = keep(bare ?? whole, masks(part));
-  for (const part of ['r_thigh', 'r_shin', 'l_thigh', 'l_shin']) out[part] = keep(whole, masks(part), legs);
-  out.torso = keep(whole, masks('torso'), trunk);
-  if (hem) out.r_skirt = out.l_skirt = keep(whole, masks(bare ? 'lower_wide' : 'lower'), y => y < hem);
-  out.fill = keep(whole, masks('fill'), undefined, side * FILL);
+  for (const part of ['r_thigh', 'r_shin', 'l_thigh', 'l_shin']) out[part] = keep(whole, masks(part), legY0, SIZE);
+  out.torso = keep(whole, masks('torso'), 0, trunkY1);
+  if (hem) out.r_skirt = out.l_skirt = keep(whole, masks(bare ? 'lower_wide' : 'lower'), 0, Math.max(0, Math.min(SIZE, hem)));
+  out.fill = keep(whole, masks('fill'), 0, SIZE, side * FILL);
   if (side) {
     // At the near arm's own edge what hangs on the back stays there: a pack or a cloak.
-    const near = side > 0 ? 'r' : 'l', arms = [masks(`${near}_upper`), masks(`${near}_fore`)], filled = blank();
-    for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
-      const at = (y * SIZE + x) * 4, bx = x - side, k = (y * SIZE + bx) * 4;
-      if (bx >= 0 && bx < SIZE && (arms[0][at + 3] || arms[1][at + 3])) over(filled, at, out.torso[k], out.torso[k + 1], out.torso[k + 2], out.torso[k + 3]);
-      over(filled, at, out.fill[at], out.fill[at + 1], out.fill[at + 2], out.fill[at + 3]);
+    const near = side > 0 ? 'r' : 'l', arm0 = masks(`${near}_upper`), arm1 = masks(`${near}_fore`), torso = out.torso, fill = out.fill, filled = blank();
+    const bx0 = Math.max(0, side), bx1 = Math.min(SIZE, SIZE + side);
+    for (let y = 0; y < SIZE; y++) {
+      const row = y * SIZE;
+      for (let x = 0; x < SIZE; x++) {
+        const at = (row + x) * 4;
+        if (x >= bx0 && x < bx1 && (arm0[at + 3] || arm1[at + 3])) {
+          const k = (row + x - side) * 4;
+          over(filled, at, torso[k], torso[k + 1], torso[k + 2], torso[k + 3]);
+        }
+        over(filled, at, fill[at], fill[at + 1], fill[at + 2], fill[at + 3]);
+      }
     }
     out.fill = filled;
   }

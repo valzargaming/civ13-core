@@ -17,7 +17,7 @@
 	..()
 	kind = new_kind
 	instrument = new_instrument
-	if (instrument)
+	if (instrument && !instrument.gc_destroyed)
 		RegisterSignal(instrument, COMSIG_QDELETING, PROC_REF(on_instrument_gone))
 	lie = new_lie
 
@@ -58,7 +58,10 @@
 	var/datum/limb_routine/tune/T = tune()
 	if (!T && !pieces["tune"])
 		return
-	for (var/part in list("tune", "r_stick", "l_stick"))
+	var/static/list/tune_parts = null
+	if (!tune_parts)
+		tune_parts = list("tune", "r_stick", "l_stick")
+	for (var/part in tune_parts)
 		var/obj/effect/limb_piece/P = pieces[part]
 		if (!P)
 			P = new(null)
@@ -71,16 +74,22 @@
 	if (direct_vis)
 		to_direct(FALSE)
 	if (T.kind != "keys")
-		for (var/part in list("r_held", "l_held"))
-			var/obj/effect/limb_piece/held = pieces[part]
-			held.alpha = 0
+		var/obj/effect/limb_piece/rh = pieces["r_held"]
+		var/obj/effect/limb_piece/lh = pieces["l_held"]
+		rh.alpha = 0
+		lh.alpha = 0
 	// Seen from behind, the player is in front of it all.
 	var/layer_at = base_layer + 0.00005
+	var/anchor = "FIRST"
 	if (facing != NORTH)
-		var/obj/effect/limb_piece/near = pieces[facing == WEST ? "l_upper" : "r_upper"]
+		anchor = facing == WEST ? "l_upper" : "r_upper"
+		var/obj/effect/limb_piece/near = pieces[anchor]
 		layer_at = near.layer - 0.00005
 		if (facing == SOUTH)
-			for (var/part in list("l_upper", "r_fore", "l_fore"))
+			var/static/list/front_arms = null
+			if (!front_arms)
+				front_arms = list("l_upper", "r_fore", "l_fore")
+			for (var/part in front_arms)
 				near = pieces[part]
 				layer_at = min(layer_at, near.layer - 0.00005)
 	var/side = facing & (EAST | WEST)
@@ -90,6 +99,8 @@
 		P.icon_state = T.instrument.icon_state
 		P.color = T.instrument.color
 		P.dir = turn(SOUTH, -by)
+		P.insert_before = anchor
+		P.insert_offset = 0
 		P.layer = layer_at
 		P.alpha = 255
 	var/list/sticks = limb_music_sticks(T.kind, side)
@@ -100,12 +111,14 @@
 		P.icon_state = "solid"
 		P.dir = SOUTH
 		P.color = stick[3]
-		P.layer = layer_at + (facing == NORTH ? 0.00001 : 0.00002)
+		P.insert_before = anchor
+		P.insert_offset = facing == NORTH ? 0.00001 : 0.00002
+		P.layer = layer_at + P.insert_offset
 		P.alpha = 255
 	sync_pieces()
 	// At once where they belong, not from the middle of the tile.
 	var/list/at = pose_matrices(pose)
-	for (var/part in list("tune", "r_stick", "l_stick"))
+	for (var/part in tune_parts)
 		if (at[part])
 			place_piece(pieces[part], part, at[part])
 
@@ -115,8 +128,8 @@
 		return
 	var/datum/limb_routine/tune/T = tune()
 	out["tune"] = T ? tune_matrix(T, out) : matrix()
-	for (var/s in list("r", "l"))
-		out["[s]_stick"] = T ? stick_matrix(T, s, fists[s]) : matrix()
+	out["r_stick"] = T ? stick_matrix(T, "r", fists["r"]) : matrix()
+	out["l_stick"] = T ? stick_matrix(T, "l", fists["l"]) : matrix()
 
 /// Returns the transform of an instrument that goes with one of the joints in out.
 /obj/effect/limb_rig/person/proc/tune_matrix(datum/limb_routine/tune/T, list/out)
@@ -140,8 +153,9 @@
 	var/list/stick = sticks[s]
 	if (!stick)
 		return matrix()
+	var/sz = joints.icon_size
 	var/matrix/M = matrix()
-	M.Scale(stick[1] / 32, 1 / 32)
+	M.Scale(stick[1] / sz, 1 / sz)
 	M.Translate(stick[1] / 2 - 1, 0)
 	M.Turn(-stick[2])
 	if (facing == NORTH || facing == WEST)

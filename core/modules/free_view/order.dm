@@ -27,9 +27,11 @@
 
 /// Returns the remaining angles of leg_nodes from now so mid-leg pictures stay in lockstep.
 /datum/free_view/proc/leg_rest()
-	var/gone = (world.time - leg_nodes_at) / leg_nodes_each
+	if (!leg_nodes || leg_nodes.len < 2 || leg_nodes_each <= 0)
+		return list(off_quarter(turn_to))
+	var/gone = max(0, (world.time - leg_nodes_at) / leg_nodes_each)
 	var/k = min(round(gone), leg_nodes.len - 2)
-	var/part = min(gone - k, 1)
+	var/part = clamp(gone - k, 0, 1)
 	leg_left_first = (1 - part) * leg_nodes_each
 	. = list(leg_nodes[k + 1] + (leg_nodes[k + 2] - leg_nodes[k + 1]) * part)
 	for (var/n = k + 2 to leg_nodes.len)
@@ -107,6 +109,10 @@
 
 /// Returns per-step (dsin, dcos) deltas relative to depth_bearing for angles, or null if constant.
 /datum/free_view/proc/order_through(list/angles)
+	if (depth_trig_for != depth_bearing)
+		depth_trig_for = depth_bearing
+		depth_sin = sin(depth_bearing)
+		depth_cos = cos(depth_bearing)
 	if (order_angles == angles)
 		return order_steps
 	order_angles = angles

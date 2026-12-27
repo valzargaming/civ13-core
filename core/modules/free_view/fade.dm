@@ -194,8 +194,14 @@
 			continue
 		if (creatures[A] == I)
 			creatures -= A
-			if (owner && owner.creature_depth_shown)
-				owner.creature_depth_shown -= A
+			person_sources -= A
+			straight_at -= A
+			lifts -= A
+			if (owner)
+				if (owner.creature_depth_shown)
+					owner.creature_depth_shown -= A
+				if (ismob(A) && !QDELETED(A))
+					fv_person_left_between(A, owner.ckey)
 		else if (shown[A] && shown[A][FREE_PIC_IMAGE] == I)
 			shown -= A
 		else
