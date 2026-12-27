@@ -249,3 +249,40 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /// TRUE when AM has surface traction at T (magboots, shoe grip, or adjacent handholds) and should not drift in zero-G.
 /datum/core_hooks/proc/env_movable_has_traction(atom/movable/AM, turf/T)
 	return FALSE
+
+/// TRUE when stateful ocean dynamics are active on z-level z (0 = world default).
+/datum/core_hooks/proc/env_ocean_enabled(z = 0)
+	return FALSE
+
+/// TRUE when z-level z wraps periodically east-west for ocean advection and sampling.
+/datum/core_hooks/proc/env_ocean_wrap_x(z = 0)
+	return FALSE
+
+/// Open-water fraction (0..1) of coarse ocean cell (cx, cy, z) with side length cell_size.
+/datum/core_hooks/proc/env_ocean_cell_water_frac(cx, cy, z, cell_size)
+	return 0
+
+/// Persistent basin current vector for coarse ocean cell (cx, cy, z) as list("x" = vx, "y" = vy), or null.
+/datum/core_hooks/proc/env_ocean_base_current(cx, cy, z, cell_size)
+	return null
+
+/// Surface wind and optional pressure forcing for coarse ocean cell (cx, cy, z) as list("x" = wx, "y" = wy, "pressure_hpa" = hpa), or null.
+/datum/core_hooks/proc/env_ocean_wind_at(cx, cy, z, cell_size)
+	return null
+
+/// Local tidal current vector at turf T as list("x" = vx, "y" = vy), or null.
+/datum/core_hooks/proc/env_ocean_tide_stream_at(turf/T)
+	return null
+
+/// TRUE when coarse weather field simulation is active on z-level z (0 = world default).
+/datum/core_hooks/proc/env_weather_enabled(z = 0)
+	return FALSE
+
+/// TRUE when z-level z wraps periodically east-west for weather interpolation and smoothing.
+/datum/core_hooks/proc/env_weather_wrap_x(z = 0)
+	return FALSE
+
+/// Target atmospheric state for coarse weather cell (cx, cy, z) with side length cell_size, or null.
+/// May return an associative list with keys temp_c, dew_c, pressure_hpa, cloud, wind_x, wind_y, precip_rate, precip_kind, water_frac, elevation.
+/datum/core_hooks/proc/env_weather_cell_target(cx, cy, z, cell_size)
+	return null

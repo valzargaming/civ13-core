@@ -3615,6 +3615,7 @@ var/global/smoke_failed = FALSE
 	qdel(fv_box)
 
 	smoke_run_env_sim()
+	smoke_run_env_ocean_weather()
 
 /datum/core_hooks/smoke_env
 	var/enabled = TRUE
@@ -3981,6 +3982,320 @@ var/global/smoke_failed = FALSE
 	// Restore previous hooks cleanly.
 	eh.rad_prof = null
 	qdel(rprof)
+	core_hooks_instance = prev_hooks
+	qdel(eh)
+
+/datum/core_hooks/smoke_env_ow
+	parent_type = /datum/core_hooks/smoke_env
+	var/ocean_enabled = FALSE
+	var/ocean_wrap_x = FALSE
+	var/list/ocean_water_overrides = null
+	var/default_water_frac = 1.0
+	var/list/base_current_vec = null
+	var/list/ocean_wind_val = null
+	var/weather_enabled = FALSE
+	var/weather_wrap_x = FALSE
+	var/list/weather_target_val = null
+	var/list/weather_cell_targets = null
+
+/datum/core_hooks/smoke_env_ow/New()
+	..()
+	ocean_water_overrides = list()
+	weather_cell_targets = list()
+
+/datum/core_hooks/smoke_env_ow/env_ocean_enabled(z = 0)
+	return ocean_enabled && (!z || z == 2)
+
+/datum/core_hooks/smoke_env_ow/env_ocean_wrap_x(z = 0)
+	return ocean_wrap_x
+
+/datum/core_hooks/smoke_env_ow/env_ocean_cell_water_frac(cx, cy, z, cell_size)
+	var/key = "[cx],[cy]"
+	if (ocean_water_overrides && (key in ocean_water_overrides))
+		return ocean_water_overrides[key]
+	return default_water_frac
+
+/datum/core_hooks/smoke_env_ow/env_ocean_base_current(cx, cy, z, cell_size)
+	return base_current_vec
+
+/datum/core_hooks/smoke_env_ow/env_ocean_wind_at(cx, cy, z, cell_size)
+	return ocean_wind_val
+
+/datum/core_hooks/smoke_env_ow/env_weather_enabled(z = 0)
+	return weather_enabled && (!z || z == 2)
+
+/datum/core_hooks/smoke_env_ow/env_weather_wrap_x(z = 0)
+	return weather_wrap_x
+
+/datum/core_hooks/smoke_env_ow/env_weather_cell_target(cx, cy, z, cell_size)
+	var/key = "[cx],[cy]"
+	if (weather_cell_targets && weather_cell_targets[key])
+		return weather_cell_targets[key]
+	return weather_target_val
+
+/proc/smoke_run_env_ocean_weather()
+	var/datum/core_hooks/prev_hooks = core_hooks_instance
+	var/datum/core_hooks/smoke_env_ow/eh = new
+	core_hooks_instance = eh
+
+	// 1. SSenv_ocean & /datum/env_ocean_grid.
+	var/datum/subsystem/env_ocean/SSo = env_ocean_ss()
+	eh.ocean_enabled = FALSE
+	var/ocean_idle_ticks = SSo.ticks_active
+	smoke_check(isnull(env_ocean_grid_for(2, TRUE)) && SSo.step_once(2) == 0 && SSo.ticks_active == ocean_idle_ticks, "SSenv_ocean idles at O(0) when disabled")
+
+	// Multi-cell 4x4 ocean grid for resumable survey_slice/step_slice, Ekman drift, fetch build-up, lee sheltering, and wrap_x.
+	eh.ocean_enabled = TRUE
+	eh.ocean_wrap_x = FALSE
+	eh.default_water_frac = 1.0
+	eh.ocean_water_overrides["2,2"] = 0
+	eh.base_current_vec = list("x" = 0.12, "y" = 0)
+	eh.ocean_wind_val = list("wind_x" = 12, "wind_y" = 0, "pressure_hpa" = ENV_OCEAN_REF_PRESSURE_HPA)
+
+	var/datum/env_ocean_grid/og = new(2, 1, 4, 4, FALSE)
+	smoke_check(!og.survey_done && og.cols == 4 && og.rows == 4, "env_ocean_grid starts unsurveyed with 4x4 cells")
+	og.survey_slice(4)
+	smoke_check(!og.survey_done && og.survey_cursor > 1, "env_ocean_grid survey_slice resumes incrementally")
+	for (var/si in 1 to 6)
+		if (og.survey_done)
+			break
+		og.survey_slice(4)
+	smoke_check(og.survey_done && og.active_ocean_cells == 15, "env_ocean_grid survey_slice finishes 4x4 grid with 15 ocean cells and 1 land cell")
+
+	// Resumable step_slice, base current + Ekman wind drift, fetch/duration wave build-up, and lee-shore sheltering.
+	og.step_slice(2, 4)
+	smoke_check(og.step_cursor > 1 && og.step_cursor <= og.cols * og.rows, "env_ocean_grid step_slice yields mid-grid with resumable cursor")
+	for (var/st in 1 to 3)
+		og.step_slice(2, 4)
+	var/idx_open = og.index(3, 4)
+	var/idx_lee = og.index(3, 2)
+	var/idx_land = og.index(2, 2)
+	var/wh_early = og.wave_h[idx_open]
+	for (var/pass in 1 to 8)
+		og.step_slice(4, 64)
+	var/wh_later = og.wave_h[idx_open]
+	var/wh_lee = og.wave_h[idx_lee]
+	smoke_check(og.cur_x[idx_open] > 0.12 && abs(og.cur_y[idx_open]) > 0.001, "env_ocean_grid blends geographic base current with Ekman wind drift")
+	smoke_check(wh_early > 0 && wh_later > wh_early && wh_later <= ENV_OCEAN_MAX_WAVE_H, "env_ocean_grid builds wave height over duration and fetch")
+	smoke_check(og.wave_h[idx_land] == 0 && wh_lee < wh_later * 0.85, "env_ocean_grid shelters lee-shore cell behind water_frac=0 land cell")
+
+	// E-W periodic wrap_x swell advection across east/west boundary.
+	eh.ocean_water_overrides = list()
+	eh.base_current_vec = list("x" = 0, "y" = 0)
+	eh.ocean_wind_val = list("wind_x" = 0, "wind_y" = 0, "pressure_hpa" = ENV_OCEAN_REF_PRESSURE_HPA)
+	var/datum/env_ocean_grid/og_wrap = new(2, 1, 4, 4)
+	og_wrap.wrap_x = TRUE
+	og_wrap.survey_slice(64)
+	var/datum/env_ocean_grid/og_nowrap = new(2, 1, 4, 4)
+	og_nowrap.wrap_x = FALSE
+	og_nowrap.survey_slice(64)
+	var/idx_east = og_wrap.index(4, 2)
+	var/idx_west = og_wrap.index(1, 2)
+	og_wrap.wave_h[idx_east] = 4.0
+	og_wrap.swell_x[idx_east] = 4.0
+	og_nowrap.wave_h[idx_east] = 4.0
+	og_nowrap.swell_x[idx_east] = 4.0
+	og_wrap.step_slice(2, 64)
+	og_nowrap.step_slice(2, 64)
+	smoke_check(og_wrap.wave_h[idx_west] > 0.05 && og_wrap.wave_h[idx_west] > og_nowrap.wave_h[idx_west] + 0.05, "env_ocean_grid wrap_x advects swell across E-W periodic boundary")
+
+	// Pure-scalar JSON to_list()/from_list() exact roundtrip.
+	var/list/og_saved = og.to_list()
+	var/og_json = json_encode(og_saved)
+	smoke_check(istext(og_json) && length(og_json) > 20, "env_ocean_grid to_list produces JSON-safe scalar payload")
+	var/datum/env_ocean_grid/og_copy = new
+	smoke_check(og_copy.from_list(json_decode(og_json)), "env_ocean_grid from_list restores serialized state")
+	var/og_rt_ok = (og_copy.cols == og.cols && og_copy.rows == og.rows && og_copy.cell_size == og.cell_size)
+	og_rt_ok = og_rt_ok && (abs(og_copy.wave_h[idx_open] - og.wave_h[idx_open]) < 0.001)
+	og_rt_ok = og_rt_ok && (abs(og_copy.cur_x[idx_open] - og.cur_x[idx_open]) < 0.001)
+	og_rt_ok = og_rt_ok && (abs(og_copy.cur_y[idx_open] - og.cur_y[idx_open]) < 0.001)
+	og_rt_ok = og_rt_ok && (abs(og_copy.surge_m[idx_open] - og.surge_m[idx_open]) < 0.001)
+	smoke_check(og_rt_ok, "env_ocean_grid to_list/from_list preserves exact ocean fields")
+	qdel(og_copy)
+	qdel(og_wrap)
+	qdel(og_nowrap)
+	qdel(og)
+
+	// Storm surge surge_m -> live env_hydrostatic_kpa() increase in env_underwater.dm.
+	var/turf/ext_t = locate(1, 1, 2)
+	eh.default_ambient_id = ENV_AMBIENT_OCEAN_SHELF
+	eh.ocean_enabled = FALSE
+	var/hyd_calm = env_hydrostatic_kpa(ext_t, 0)
+	eh.ocean_enabled = TRUE
+	eh.default_water_frac = 1.0
+	eh.ocean_wind_val = list("wind_x" = 20, "wind_y" = 0, "pressure_hpa" = 940)
+	var/datum/env_ocean_grid/live_og = env_ocean_grid_for(2, TRUE)
+	for (var/si2 in 1 to 6)
+		SSo.step_once(4)
+	var/live_surge = env_ocean_surge_at(ext_t)
+	var/hyd_surge = env_hydrostatic_kpa(ext_t, 0)
+	var/datum/env_ambient_profile/p_shelf = env_ambient_profile(ENV_AMBIENT_OCEAN_SHELF)
+	var/expected_delta_kpa = env_water_column_kpa(live_surge, p_shelf.gravity_g)
+	var/list/live_sample = env_ocean_sample_at(ext_t)
+	var/list/live_cur = env_ocean_current_at(ext_t)
+	var/list/live_wave = env_ocean_wave_at(ext_t)
+	smoke_check(istype(live_og) && islist(live_sample) && islist(live_cur) && islist(live_wave) && live_surge > 0.2 && hyd_surge > hyd_calm && abs((hyd_surge - hyd_calm) - expected_delta_kpa) < 0.05, "SSenv_ocean storm surge increases live env_hydrostatic_kpa in env_underwater.dm")
+	eh.ocean_enabled = FALSE
+	SSo.unregister_grid(2)
+	qdel(live_og)
+
+	// 2. SSenv_weather & /datum/env_field_grid.
+	var/datum/subsystem/env_weather/SSw = env_weather_ss()
+	eh.weather_enabled = FALSE
+	var/weather_idle_ticks = SSw.ticks_active
+	smoke_check(isnull(env_weather_grid_for(2, TRUE)) && SSw.step_once(2) == 0 && SSw.ticks_active == weather_idle_ticks, "SSenv_weather idles at O(0) when disabled")
+
+	// Resumable survey_slice/step_slice, bilinear interpolation, and wrap_x periodic wrap.
+	eh.weather_enabled = TRUE
+	eh.weather_wrap_x = FALSE
+	eh.weather_target_val = list(
+		"temp_c" = 20,
+		"dew_c" = 10,
+		"pressure_hpa" = ENV_WEATHER_SEA_LEVEL_HPA,
+		"cloud" = 0.2,
+		"wind_x" = 4,
+		"wind_y" = 0,
+		"precip_rate" = 0,
+		"precip_kind" = ENV_PRECIP_NONE,
+		"water_frac" = 0,
+		"elevation" = 0,
+	)
+	var/datum/env_field_grid/fg = new(2, 16, 16, 4, FALSE)
+	smoke_check(!fg.survey_done && fg.cols == 4 && fg.rows == 4, "env_field_grid starts unsurveyed with 4x4 cells")
+	fg.survey_slice(4)
+	smoke_check(!fg.survey_done && fg.survey_cursor > 1, "env_field_grid survey_slice resumes incrementally")
+	for (var/wsi in 1 to 6)
+		if (fg.survey_done)
+			break
+		fg.survey_slice(4)
+	smoke_check(fg.survey_done, "env_field_grid survey_slice completes 4x4 grid")
+	fg.step_slice(2, 4)
+	smoke_check(fg.step_cursor > 1 && fg.step_cursor <= fg.cols * fg.rows, "env_field_grid step_slice yields mid-grid with resumable cursor")
+	for (var/wst in 1 to 3)
+		fg.step_slice(2, 4)
+	smoke_check(fg.steps >= 1, "env_field_grid step_slice completes full pass and increments steps")
+
+	// Bilinear interpolation across cell centers (cell_size = 4, cols = 4 -> centers at 2.5, 6.5, 10.5, 14.5).
+	for (var/cy in 1 to 4)
+		for (var/cx in 1 to 4)
+			var/fi = fg.index(cx, cy)
+			fg.temp_c[fi] = (cx == 1) ? 10 : ((cx == 2) ? 30 : ((cx == 4) ? 50 : 20))
+			fg.pressure_hpa[fi] = (cx == 1) ? 1000 : 1020
+			fg.soil_moisture[fi] = (cx == 1) ? 0.2 : 0.8
+			fg.wind_x[fi] = (cx == 1) ? 2 : 10
+			fg.wind_y[fi] = (cy == 1) ? 0 : 4
+	var/bt = fg.temp_at(5, 2)
+	var/bp = fg.pressure_hpa_at(5, 2)
+	var/bs = fg.soil_moisture_at(5, 2)
+	var/list/bw = fg.wind_at(5, 2)
+	smoke_check(bt > 10 && bt < 30 && bp > 1000 && bp < 1020 && bs > 0.2 && bs < 0.8 && islist(bw) && bw["x"] > 2 && bw["x"] < 10, "env_field_grid bilinear readers interpolate smoothly between cells")
+
+	// wrap_x = TRUE periodic boundary wrap vs wrap_x = FALSE clamped edge.
+	fg.wrap_x = FALSE
+	var/t_edge_clamp = fg.temp_at(1, 2)
+	fg.wrap_x = TRUE
+	var/t_edge_wrap = fg.temp_at(1, 2)
+	smoke_check(abs(t_edge_clamp - 10) < 0.5 && t_edge_wrap > t_edge_clamp + 5, "env_field_grid wrap_x periodically wraps across east/west boundary")
+	fg.wrap_x = FALSE
+
+	// Soil moisture rain wetting + warm/sunny drying curve clamped 0..1.
+	var/sm_idx = fg.index(1, 1)
+	fg.soil_moisture[sm_idx] = 0.1
+	eh.weather_target_val = list(
+		"temp_c" = 14,
+		"dew_c" = 13,
+		"pressure_hpa" = 1002,
+		"cloud" = 0.9,
+		"wind_x" = 3,
+		"wind_y" = 0,
+		"precip_rate" = 1.0,
+		"precip_kind" = ENV_PRECIP_RAIN,
+		"water_frac" = 0,
+		"elevation" = 0,
+	)
+	for (var/rw in 1 to 6)
+		fg.step_slice(2, 64)
+	var/sm_wet = fg.soil_moisture[sm_idx]
+	for (var/rw2 in 1 to 20)
+		fg.step_slice(4, 64)
+	var/sm_max = fg.soil_moisture[sm_idx]
+	eh.weather_target_val = list(
+		"temp_c" = 36,
+		"dew_c" = 5,
+		"pressure_hpa" = 1022,
+		"cloud" = 0,
+		"wind_x" = 10,
+		"wind_y" = 0,
+		"precip_rate" = 0,
+		"precip_kind" = ENV_PRECIP_NONE,
+		"water_frac" = 0,
+		"elevation" = 0,
+	)
+	for (var/rd in 1 to 6)
+		fg.step_slice(2, 64)
+	var/sm_drying = fg.soil_moisture[sm_idx]
+	for (var/rd2 in 1 to 80)
+		fg.step_slice(5, 64)
+	var/sm_min = fg.soil_moisture[sm_idx]
+	smoke_check(sm_wet > 0.1 && sm_max <= 1 && sm_drying < sm_max && sm_min >= 0 && sm_min < sm_drying, "env_field_grid soil_moisture wets in rain, dries in warm sun, and clamps 0..1")
+
+	// Pure-scalar JSON to_list()/from_list() exact roundtrip.
+	fg.soil_moisture[sm_idx] = 0.42
+	var/list/fg_saved = fg.to_list()
+	var/fg_json = json_encode(fg_saved)
+	smoke_check(istext(fg_json) && length(fg_json) > 20, "env_field_grid to_list produces JSON-safe scalar payload")
+	var/datum/env_field_grid/fg_copy = new
+	smoke_check(fg_copy.from_list(json_decode(fg_json)), "env_field_grid from_list restores serialized state")
+	var/fg_rt_ok = (fg_copy.cols == fg.cols && fg_copy.rows == fg.rows && fg_copy.cell_size == fg.cell_size)
+	fg_rt_ok = fg_rt_ok && (abs(fg_copy.temp_c[sm_idx] - fg.temp_c[sm_idx]) < 0.001)
+	fg_rt_ok = fg_rt_ok && (abs(fg_copy.pressure_hpa[sm_idx] - fg.pressure_hpa[sm_idx]) < 0.001)
+	fg_rt_ok = fg_rt_ok && (abs(fg_copy.soil_moisture[sm_idx] - fg.soil_moisture[sm_idx]) < 0.001)
+	smoke_check(fg_rt_ok, "env_field_grid to_list/from_list preserves exact weather fields")
+	qdel(fg_copy)
+	qdel(fg)
+
+	// Live exterior env_portal _step_zone_to_ambient() pressure & temperature coupling into SSenv_atmos.
+	for (var/x in 1 to 4)
+		for (var/y in 1 to 4)
+			if (x == 1 || x == 4 || y == 1 || y == 4)
+				eh.sealed_cells["[x],[y],2"] = TRUE
+	eh.sealed_cells -= "1,1,2"
+	eh.exterior_cells["1,1,2"] = TRUE
+	eh.default_ambient_id = ENV_AMBIENT_EARTH
+	eh.weather_enabled = TRUE
+	eh.weather_target_val = list(
+		"temp_c" = -15,
+		"dew_c" = -20,
+		"pressure_hpa" = 920,
+		"cloud" = 0.8,
+		"wind_x" = 15,
+		"wind_y" = 0,
+		"precip_rate" = 0.5,
+		"precip_kind" = ENV_PRECIP_SNOW,
+		"water_frac" = 0,
+		"elevation" = 0,
+	)
+	var/datum/env_field_grid/live_fg = env_weather_grid_for(2, TRUE)
+	for (var/ws_live in 1 to 30)
+		SSw.step_once(4)
+	var/turf/r_sw = locate(2, 2, 2)
+	var/turf/hull_e = locate(4, 3, 2)
+	var/datum/env_zone/Z_live = env_zone_at(r_sw, 0, TRUE)
+	Z_live.remove_water(Z_live.water_tiles)
+	Z_live.remove_gas(Z_live.total_moles())
+	Z_live.add_gas(87.3, 328.4, 0, 0, ENV_T20C)
+	var/p_before = Z_live.pressure_kpa()
+	var/t_before = Z_live.temp_k
+	var/datum/env_portal/ext_portal = new(Z_live, null, env_ambient_profile(ENV_AMBIENT_EARTH), hull_e, 0, ENV_PORTAL_OPEN, 1.0)
+	var/datum/subsystem/env_atmos/SSa = env_atmos_ss()
+	for (var/as_i in 1 to 15)
+		SSa.step_once(1)
+	smoke_check(istype(live_fg) && Z_live.pressure_kpa() < p_before - 4 && Z_live.temp_k < t_before - 5, "SSenv_weather live exterior pressure and temperature couple into SSenv_atmos via env_portal")
+	qdel(ext_portal)
+	eh.weather_enabled = FALSE
+	SSw.unregister_grid(2)
+	qdel(live_fg)
+
 	core_hooks_instance = prev_hooks
 	qdel(eh)
 
