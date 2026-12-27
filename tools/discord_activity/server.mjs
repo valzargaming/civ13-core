@@ -228,6 +228,7 @@ export function checkConfig(raw, defaults = {}) {
   if (typeof defaultGameName !== 'string' || !defaultGameName.trim() || defaultGameName.length > 64) throw new Error('default_game_name must be a short string');
   const defaultGameDescription = checkMetaText(c.default_game_description ?? defaults.defaultGameDescription ?? '', 240, 'default_game_description');
   const defaultGameCategory = checkMetaText(c.default_game_category ?? defaults.defaultGameCategory ?? '', 40, 'default_game_category');
+  const defaultGameJoinUrl = checkJoinUrl(c.default_game_join_url ?? defaults.defaultGameJoinUrl ?? null, 'default_game_join_url');
   const hotelName = c.hotel_name ?? defaults.hotelName ?? 'Social Lounge';
   if (typeof hotelName !== 'string' || !hotelName.trim() || hotelName.length > 64) throw new Error('hotel_name must be a short string');
   const hotelDescription = checkMetaText(c.hotel_description ?? defaults.hotelDescription ?? '', 240, 'hotel_description');
@@ -238,6 +239,7 @@ export function checkConfig(raw, defaults = {}) {
   c.default_game_name = defaultGameName;
   c.default_game_description = defaultGameDescription;
   c.default_game_category = defaultGameCategory;
+  c.default_game_join_url = defaultGameJoinUrl;
   c.hotel_name = hotelName;
   c.hotel_description = hotelDescription;
   c.hotel_category = hotelCategory;
@@ -253,6 +255,7 @@ export function checkConfig(raw, defaults = {}) {
         name: defaultGameName,
         description: defaultGameDescription,
         category: defaultGameCategory,
+        ...(defaultGameJoinUrl && { join_url: defaultGameJoinUrl }),
         group_root: c.group_root,
         ...(c.repo_root && { repo_root: c.repo_root }),
         tgui_dir: defaultTguiDir,
@@ -271,6 +274,7 @@ export function checkConfig(raw, defaults = {}) {
       if (id === defaultGameId) {
         if (!parsed.description && defaultGameDescription) parsed.description = defaultGameDescription;
         if (!parsed.category && defaultGameCategory) parsed.category = defaultGameCategory;
+        if (!parsed.join_url && defaultGameJoinUrl) parsed.join_url = defaultGameJoinUrl;
       }
       normalized[id] = parsed;
     }
@@ -400,7 +404,9 @@ const INPUTS = {
   walk: ['dir'], say: ['text'], emote: ['text'], press: ['key'], answer: ['ask', 'value'], close: ['window'], link: ['window', 'href'],
   click: ['id', 'x', 'y', 'button', 'shift', 'ctrl', 'alt', 'ix', 'iy', 'sx', 'sy'], double: ['id', 'x', 'y', 'button', 'ix', 'iy', 'sx', 'sy'],
   drag: ['id', 'x', 'y', 'to', 'tx', 'ty'], verb: ['verb', 'id', 'x', 'y', 'own', 'onto'],
+  voice_talk: ['held'], voice_team: ['held'], voice_radio: ['held'],
 };
+const VOICE_KEY = /^[A-Za-z0-9_-]{32,64}$/;
 /** What a body is cut along when its limbs move (public/limbs.js). */
 const MASKS = 'icons/effects/dance_masks.dmi';
 const WALLS = 'icons/effects/tilt_walls.dmi'; // what raised walls are built of, for the tilted view
@@ -413,6 +419,19 @@ function pick(from, keys) {
   return out;
 }
 
+function voiceUrlFor(joinUrl, land) {
+  const port = Number.isInteger(land?.port) && land.port >= 1 && land.port <= 65535 ? land.port : null;
+  if (typeof joinUrl === 'string' && /^byond:\/\/[^/\s]+:\d+$/i.test(joinUrl)) {
+    try {
+      const u = new URL(joinUrl);
+      const fallbackPort = Number(u.port);
+      const chosenPort = port ?? (Number.isInteger(fallbackPort) && fallbackPort >= 1 && fallbackPort <= 65535 ? fallbackPort : null);
+      if (u.hostname && chosenPort) return `byond://${u.hostname}:${chosenPort}`;
+    } catch { /* fall through */ }
+  }
+  return port ? `byond://127.0.0.1:${port}` : null;
+}
+
 /** The world's arguments for what a player sent, or null when it isn't a play request. */
 export function playRequest(body) {
   const { op, inputs } = body ?? {};
@@ -420,7 +439,11 @@ export function playRequest(body) {
     if (body?.job !== undefined && (typeof body.job !== 'string' || !body.job.trim() || body.job.length > 64)) return null;
     return body?.job ? { op, job: body.job.trim() } : { op };
   }
-  if (['start', 'stop', 'setup', 'commands'].includes(op)) return { op };
+  if (['start', 'stop', 'setup', 'commands', 'voice_detach'].includes(op)) return { op };
+  if (op === 'voice_attach') {
+    if (typeof body?.key !== 'string' || !VOICE_KEY.test(body.key) || body?.age !== 1) return null;
+    return { op, key: body.key, age: 1 };
+  }
   if (op === 'menu') { const at = pick(body, ['id', 'x', 'y']); return at && { op, ...at }; }
   if (op !== 'input' || !Array.isArray(inputs) || !inputs.length || inputs.length > 12) return null;
   const rows = inputs.map(row => {
@@ -1150,7 +1173,12 @@ export async function createApp(raw, options = {}) {
       const viewer = viewerFor(user, body.view);
       if (!viewer) return send(req, res, 410, { error: 'ended', message: 'This view was opened somewhere else or timed out.' });
       try {
-        return send(req, res, 200, await viewer.play(ask));
+        const answer = await viewer.play(ask);
+        if (ask.op === 'voice_attach' && answer && !answer.error) {
+          const voiceUrl = voiceUrlFor(viewer.gameConfig.join_url, viewer.land);
+          return send(req, res, 200, { ...answer, ...(voiceUrl && { voice_url: voiceUrl }) });
+        }
+        return send(req, res, 200, answer);
       } catch (error) {
         if (!(error instanceof GameError)) throw error;
         return send(req, res, 200, { error: error.code, message: SAID.has(error.code) && error.message || MESSAGES[error.code] || MESSAGES.offline });
@@ -1253,6 +1281,7 @@ export function parseCliArgs(argv) {
   const port = value('--port'); if (port !== null) overrides.port = Number(port);
   const gameId = value('--game-id'); if (gameId) overrides.default_game_id = gameId;
   const gameName = value('--game-name'); if (gameName) overrides.default_game_name = gameName;
+  const gameJoinUrl = value('--game-join-url'); if (gameJoinUrl) overrides.default_game_join_url = gameJoinUrl;
   const appName = value('--app-name'); if (appName) overrides.app_name = appName;
   const tguiDir = value('--tgui-dir'); if (tguiDir) overrides.default_tgui_dir = tguiDir;
   const tguiRegex = value('--tgui-regex'); if (tguiRegex) overrides.default_tgui_regex = tguiRegex;

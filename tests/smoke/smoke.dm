@@ -2653,6 +2653,31 @@ var/global/smoke_failed = FALSE
 	smoke_check(cvc.set_mode("[voice_key]a", "whisper") && cvc.mob_speak_range(vc_m1) == DISCORD_VOICE_WHISPER_RANGE && cvc.set_mode("[voice_key]a", "shout") && cvc.mob_speak_range(vc_m1) == DISCORD_VOICE_SHOUT_RANGE && !cvc.set_mode("[voice_key]a", "yell"), "discord_voice mode controls update speak ranges and reject unknown modes")
 	smoke_check(cvc.set_self_mute("[voice_key]a", TRUE) && cvc.is_self_muted("[voice_key]a") && cvc.set_self_deaf("[voice_key]a", TRUE) && cvc.is_self_deafened("[voice_key]a"), "discord_voice tracks self_mute and self_deaf")
 	smoke_check(cvc.set_in_game_volume("[voice_key]a", 250) && cvc.volume_of("[voice_key]a") == 200 && cvc.set_in_game_volume("[voice_key]a", -10) && cvc.volume_of("[voice_key]a") == 0 && cvc.set_in_game_volume("[voice_key]a", 135) && cvc.volume_of("[voice_key]a") == 135, "discord_voice clamps in_game_volume to 0..200")
+	// Virtual (web-client) mob voice attachment, PTT state, speaker_id, roster, and cleanup.
+	var/datum/discord_voice/vvc = new
+	vvc.enable_voice_controls = TRUE
+	vvc.enable_voice_matrix = TRUE
+	var/mob/smoke_traveller/vmob1 = new(locate(2, 2, 1))
+	var/mob/smoke_traveller/vmob2 = new(locate(3, 2, 1))
+	var/vkey1 = "[voice_key]v1"
+	var/vkey2 = "[voice_key]v2"
+	smoke_check(!vvc.attach_mob(vmob1, "bad!ckey", vkey1, TRUE) && !vvc.attach_mob(vmob1, "guest123", vkey1, TRUE) && !vvc.attach_mob(vmob1, "d12345678901234567", "short", TRUE), "attach_mob rejects malformed ckey, guest accounts, and short keys")
+	smoke_check(vvc.attach_mob(vmob1, "d12345678901234567", vkey1, TRUE) && vvc.attach_mob(vmob2, "alice", vkey2, TRUE) && !vvc.attach_mob(vmob2, "bob", vkey1, TRUE), "attach_mob links distinct web mobs and rejects duplicate keys")
+	vvc.take_ids(json_encode(list("ids" = list("d12345678901234567" = "123456789012345678", "alice" = "123456789012345679"))))
+	smoke_check(vvc.speaker_id(vmob1) == "123456789012345678" && vvc.speaker_id(vmob2) == "123456789012345679", "speaker_id resolves virtual web mobs")
+	smoke_check(vvc.set_mob_holding(vmob1, "talk", TRUE) && vvc.set_mob_holding(vmob1, "team_talk", TRUE) && !vvc.set_mob_holding(vmob1, "nope", TRUE), "set_mob_holding updates talk/team_talk flags and rejects unknown actions")
+	var/list/vstate = json_decode(vvc.state(vkey1))
+	smoke_check(vstate["me"] == "123456789012345678" && vstate["talk"] == 1 && vstate["hear"]["123456789012345679"] == 100, "virtual web mob state includes talk and nearby speakers")
+	var/list/vroster = vvc.roster()
+	smoke_check(length(vroster) == 2 && vroster[1]["age"] == 1 && length(vvc.voice_matrix()) == 2, "virtual web mobs appear in voice roster and pairwise routing matrix")
+	vvc.detach_mob(vmob1)
+	vvc.detach_mob(vmob2)
+	smoke_check(!vvc.virtual_by_key && !vvc.virtual_keys_by_mob && !vvc.poll_ids, "detach_mob clears virtual voice tables cleanly")
+	if (vvc.roster_timer)
+		deltimer(vvc.roster_timer)
+		vvc.roster_timer = null
+	qdel(vmob1)
+	qdel(vmob2)
 	var/obj/smoke_item/vc_wall = new(locate(2, 1, 1))
 	vc_wall.opacity = 1
 	cvc.muffle_pct = 65

@@ -204,9 +204,9 @@ var/global/datum/agent_api/agent_api_instance = null
 #endif
 #ifdef CORE_HAS_DISCORD_VOICE
 	if (istype(target, /datum/discord_voice))
-		return name in list("roster_key", "last_roster", "clients_by_key", "keys_by_client", "poll_ids", "poll_next", "answers", "generations")
+		return name in list("roster_key", "last_roster", "clients_by_key", "keys_by_client", "virtual_by_key", "virtual_keys_by_mob", "poll_ids", "poll_next", "answers", "generations")
 #else
-	if (name in list("roster_key", "last_roster", "clients_by_key", "keys_by_client", "poll_ids", "poll_next", "answers", "generations"))
+	if (name in list("roster_key", "last_roster", "clients_by_key", "keys_by_client", "virtual_by_key", "virtual_keys_by_mob", "poll_ids", "poll_next", "answers", "generations"))
 		var/voice_type = text2path("/datum/discord_voice")
 		if (voice_type && istype(target, voice_type))
 			return TRUE

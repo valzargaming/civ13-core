@@ -786,3 +786,101 @@ test('serves safe /sprite/ PNGs with direction fallback, music volume UI, and fo
   assert.match(playJs, /aim_cross/);
   assert.match(playJs, /music-volume/);
 });
+
+test('supports launcher voice_attach, voice_detach, push-to-talk inputs, and launcher WebView2 bridge', async () => {
+  const validKey = 'abcdefghijklmnopqrstuvwxyz0123456789ABCD';
+  assert.deepEqual(playRequest({ op: 'voice_attach', key: validKey, age: 1 }), { op: 'voice_attach', key: validKey, age: 1 });
+  assert.deepEqual(playRequest({ op: 'voice_detach' }), { op: 'voice_detach' });
+  assert.equal(playRequest({ op: 'voice_attach', key: 'short', age: 1 }), null);
+  assert.equal(playRequest({ op: 'voice_attach', key: validKey, age: 0 }), null);
+  assert.equal(playRequest({ op: 'voice_attach', key: `${validKey}!`, age: 1 }), null);
+  assert.deepEqual(
+    playRequest({ op: 'input', inputs: [{ do: 'voice_talk', held: 1 }, { do: 'voice_team', held: 0 }, { do: 'voice_radio', held: 1 }] }),
+    { op: 'input', inputs: [{ do: 'voice_talk', held: 1 }, { do: 'voice_team', held: 0 }, { do: 'voice_radio', held: 1 }] },
+  );
+  assert.equal(
+    parseCliArgs(['--config', 'c.json', '--game-join-url', 'byond://play.valzargaming.com:1714']).overrides.default_game_join_url,
+    'byond://play.valzargaming.com:1714',
+  );
+
+  const plays = [];
+  const fakeGame = {
+    async lands() { return [{ id: 'asia', port: 1716 }]; },
+    async frame() {
+      return {
+        watch: 9,
+        frame: { reset: true, icons: [], appearances: [], name: 'Tester', playing: true, lobby: false, screen: [], overlay: [] },
+      };
+    },
+    async play(port, args) {
+      plays.push({ port, args });
+      return { ok: true, voice: args.op === 'voice_attach' ? 1 : 0 };
+    },
+  };
+  const voiceRoot = await mkdtemp(path.join(os.tmpdir(), 'da-voice-'));
+  const app = await createApp({
+    port: 0,
+    application_id: APP,
+    public_key: PUBLIC,
+    everyone: true,
+    group_root: voiceRoot,
+    default_game_join_url: 'byond://play.valzargaming.com:1714',
+  }, { game: fakeGame, decodeDmi: mockDecodeDmi, ingameRender: '// stub', planners: false, hotel: false });
+  try {
+    const base = await listenApp(app);
+    const headers = signedHeaders();
+    const modesRes = await fetch(`${base}/api/modes`, { headers });
+    assert.equal(modesRes.status, 200);
+    const modesBody = await modesRes.json();
+    assert.equal(modesBody.modes[0].join_url, 'byond://play.valzargaming.com:1714');
+
+    const watchRes = await fetch(`${base}/api/watch`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: '{}' });
+    const { view } = await watchRes.json();
+    const frameRes = await fetch(`${base}/api/frame?view=${view}&got=0`, { headers });
+    assert.equal(frameRes.status, 200);
+
+    const attachRes = await fetch(`${base}/api/play`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ view, op: 'voice_attach', key: validKey, age: 1 }),
+    });
+    assert.equal(attachRes.status, 200);
+    const attached = await attachRes.json();
+    assert.equal(attached.voice, 1);
+    // Uses public host from join_url combined with the active land's actual port (1716, not 1714).
+    assert.equal(attached.voice_url, 'byond://play.valzargaming.com:1716');
+    assert.equal(plays.at(-1).port, 1716);
+    assert.equal(plays.at(-1).args.op, 'voice_attach');
+    assert.equal(plays.at(-1).args.key, validKey);
+    assert.equal(plays.at(-1).args.age, 1);
+
+    const badAttach = await fetch(`${base}/api/play`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ view, op: 'voice_attach', key: validKey, age: 0 }),
+    });
+    assert.equal(badAttach.status, 400);
+
+    const detachRes = await fetch(`${base}/api/play`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ view, op: 'voice_detach' }),
+    });
+    assert.equal(detachRes.status, 200);
+    assert.equal((await detachRes.json()).voice, 0);
+
+    const html = await (await fetch(`${base}/`)).text();
+    assert.match(html, /id="voice-talk"/);
+    assert.match(html, /id="voice-team"/);
+  } finally {
+    await closeApp(app);
+    await rm(voiceRoot, { recursive: true, force: true });
+  }
+
+  const appJs = await readFile(new URL('./public/app.js', import.meta.url), 'utf8');
+  assert.match(appJs, /launcher_hello/);
+  assert.match(appJs, /voice_state/);
+  const playJs2 = await readFile(new URL('./public/play.js', import.meta.url), 'utf8');
+  assert.match(playJs2, /setLauncherVoice/);
+  assert.match(playJs2, /voice_talk/);
+});

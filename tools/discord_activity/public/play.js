@@ -18,8 +18,10 @@ const el = (tag, props = {}, ...inside) => { const e = Object.assign(document.cr
 const sounds = new Sounds();
 let loops = {}, land = '', soundScope = ''; // what goes on and on where the character is
 let aimCross = null, aimUrl = '', aimPointer = null; // dynamic gun aiming cross, positioned client-side
-let link = null; // {scene, post(body), note(text)}, from app.js
+let link = null; // {scene, post(body), note(text), onState?()}, from app.js
 let playing = false, asleep = false, sending = false;
+let launcherVoice = false;
+const voiceHeld = { talk: false, team: false };
 let line = []; // what the player did that isn't sent yet
 let recentCommands = []; // in-memory last 6 executed commands for the self context menu
 let lastStatus = null; // latest play.status snapshot from frames
@@ -181,7 +183,44 @@ function walk() {
   clearInterval(steps);
   if (d) steps = setInterval(() => send({ do: 'walk', dir: going }), WALK_MS);
 }
-function stand() { if (held.size) { held.clear(); walk(); } }
+function stand() {
+  if (held.size) { held.clear(); walk(); }
+  releaseVoice();
+}
+function setVoiceHeld(kind, on) {
+  const next = Boolean(on && playing && launcherVoice);
+  if (voiceHeld[kind] === next) return;
+  voiceHeld[kind] = next;
+  const btn = $(kind === 'talk' ? 'voice-talk' : 'voice-team');
+  if (btn) btn.setAttribute('aria-pressed', String(next));
+  if (playing) send({ do: kind === 'talk' ? 'voice_talk' : 'voice_team', held: next ? 1 : 0 });
+}
+function releaseVoice() {
+  setVoiceHeld('talk', false);
+  setVoiceHeld('team', false);
+}
+export function setLauncherVoice(active) {
+  launcherVoice = Boolean(active);
+  if (!launcherVoice) releaseVoice();
+  const talkBtn = $('voice-talk'), teamBtn = $('voice-team');
+  const show = launcherVoice && playing;
+  if (talkBtn) talkBtn.hidden = !show;
+  if (teamBtn) teamBtn.hidden = !show;
+}
+for (const [id, kind] of [['voice-talk', 'talk'], ['voice-team', 'team']]) {
+  const btn = $(id);
+  if (!btn) continue;
+  btn.addEventListener('pointerdown', event => {
+    if (event.button > 0 || !playing || !launcherVoice) return;
+    event.preventDefault();
+    try { btn.setPointerCapture(event.pointerId); } catch { /* synthetic */ }
+    setVoiceHeld(kind, true);
+  });
+  const end = () => setVoiceHeld(kind, false);
+  btn.addEventListener('pointerup', end);
+  btn.addEventListener('pointercancel', end);
+  btn.addEventListener('lostpointercapture', end);
+}
 
 /** Closes the thing on top. Returns false when nothing was open. */
 function back() {
@@ -204,6 +243,11 @@ function talk(how) {
 }
 addEventListener('keydown', event => {
   if (!playing || $('live').hidden) return;
+  if (launcherVoice && !typing(event.target) && (event.key === 'F5' || event.key === 'F6')) {
+    event.preventDefault();
+    if (!event.repeat) setVoiceHeld(event.key === 'F5' ? 'talk' : 'team', true);
+    return;
+  }
   if (!$('menu').hidden && $('menu').contains(event.target)) return;
   if (chooseByKey(event)) { event.preventDefault(); return; }
   if (document.querySelector('dialog[open]')) return;
@@ -223,7 +267,11 @@ addEventListener('keydown', event => {
   else if (what.page === 'keys') openKeys();
   else talk(what.page);
 });
-addEventListener('keyup', event => { if (held.delete(event.code)) walk(); });
+addEventListener('keyup', event => {
+  if (event.key === 'F5') setVoiceHeld('talk', false);
+  if (event.key === 'F6') setVoiceHeld('team', false);
+  if (held.delete(event.code)) walk();
+});
 addEventListener('blur', stand);
 document.addEventListener('visibilitychange', stand);
 
@@ -1198,17 +1246,25 @@ function read(scene) {
 function buttons() {
   $('wake').hidden = !playing || !asleep;
   document.body.classList.toggle('playing', playing);
-  if (!playing) openTop(false);
+  const showVoice = launcherVoice && playing;
+  if ($('voice-talk')) $('voice-talk').hidden = !showVoice;
+  if ($('voice-team')) $('voice-team').hidden = !showVoice;
+  if (!playing) {
+    releaseVoice();
+    openTop(false);
+  }
 }
 /** Takes the play part of a frame. */
 export function hear(frame) {
   if (frame.ended) tell(frame.ended);
+  const prevPlaying = playing, prevLand = land;
   if (Boolean(frame.playing) !== playing) {
     playing = Boolean(frame.playing);
     if (!playing) quiet();
   }
   asleep = Boolean(frame.asleep);
   land = frame.land;
+  if (playing !== prevPlaying || land !== prevLand) link?.onState?.({ playing, land });
   soundScope = frame.game ? `${frame.game}/${frame.land}` : frame.land;
   if ('aim_cross' in frame) setAimCross(frame.aim_cross);
   buttons();
@@ -1239,6 +1295,7 @@ export function hear(frame) {
 }
 /** Puts away everything that belongs to playing. */
 export function quiet() {
+  const wasPlaying = playing;
   playing = false;
   line = [];
   known = null;
@@ -1270,6 +1327,7 @@ export function quiet() {
   for (const name of [...panels.keys()]) shut(name);
   if ($('choose').open) $('choose').close();
   buttons();
+  if (wasPlaying) link?.onState?.({ playing: false, land });
 }
 export const isPlaying = () => playing;
 export const hearing = () => sounds.state; // for the tests
