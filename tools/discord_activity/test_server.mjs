@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
+import { registerHooks } from 'node:module';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -543,6 +544,63 @@ test('sends the pictures of a walk, and cuts moving limbs from pictures of any s
     const [a, b, c, d, e, f] = limbs.affine('head', 0), m = size / 2;
     assert.deepEqual([a * m + b * m + c, d * m + e * m + f], [m, m]); // a turn leaves the middle of the picture where it is
   }
+});
+
+test('plays a state once over what a thing looks like, and gives off its particles', async () => {
+  // The page gets ingame-render.js from byond-devtools; what the scene needs of it here is little.
+  const stub = `export const colorMatrix = c => c ? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, parseInt(c.slice(7, 9) || 'ff', 16) / 255, 0, 0, 0, 0] : null;
+    export const composeMatrix = (a, b) => !a ? b : !b ? a : a.map((v, i) => i === 15 ? v * b[15] : v);
+    export const maptextLines = null, parseScreenLoc = null, viewSize = null;`;
+  registerHooks({ resolve: (name, context, next) => name === './ingame-render.js' ? { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true } : next(name, context) });
+  const { Scene, shown } = await import('./public/scene.js');
+  const sprite = (icon, state, steps, extra = {}) => ({ icon, state, width: 32, height: 32, dirs: { 2: [...Array(steps).keys()] }, delays: Array(steps).fill(100), loop: 0, pixels: Array(steps).fill(new Uint8Array(32 * 32 * 4)), ...extra });
+  const look = state => ({ icon: 1, icon_state: state, dir: 2, layer: 3, plane: 0, overlays: [], underlays: [], alpha: 255 });
+  const frame = more => ({ region: [1, 1, 15, 15, 1], center: [8, 8], me: 0, see_invisible: 0, delta: 1, flat: 1, sprites: [], appearances: [], cells: [], gone: [], plane_masters: [], ...more });
+  const scene = new Scene(), row = app => [8, 8, 0, 0, app, 0, 0, 7, 0], states = now => scene.list(now).filter(item => !item.cloud).map(item => [shown(item, now)[0].state, shown(item, now)[1]]);
+  scene.apply(frame({ reset: 1, sprites: [sprite(1, 'shut', 1, { walk: sprite(1, 'shut', 2) }), sprite(1, 'open', 1)], appearances: [look('shut'), look('open')], cells: [row(1)] }), 1000);
+  assert.deepEqual(states(1000), [['shut', 1000]]);
+  assert.equal(scene.moving(1000), false);
+  // The gate is open at once, and its opening is seen over that for as long as it lasts.
+  scene.apply(frame({ sprites: [sprite(1, 'opening', 3)], appearances: [look('opening')], cells: [row(2)], flicks: [[7, 3, 1]] }), 2000);
+  assert.deepEqual(states(2050), [['opening', 1900]]);
+  assert.equal(scene.moving(2150), true);
+  assert.deepEqual(states(2200), [['open', 2000]]);
+  assert.equal(scene.moving(2200), false);
+  scene.apply(frame({ flicks: [[7, 9, 0]] }), 2300); // a look the page never got
+  assert.deepEqual(states(2300), [['open', 2000]]);
+
+  // Playing what it looks like anyway ends what it was playing.
+  scene.apply(frame({ flicks: [[7, 3, 0]] }), 2400);
+  scene.apply(frame({ flicks: [[7, 2, 0]] }), 2500);
+  assert.deepEqual(states(2550), [['open', 2500]]);
+
+  // Smoke: starts empty over a thing that was there, rises, and fades when the fire is out.
+  const smoke = { count: 20, spawning: 1, lifespan: 5, fade: 2, bound1: -1000, bound2: [1000, 1000, 1000], gravity: [0, 1], position: [0, 4], velocity: { of: [[0, 1], [0, 1]] }, icons: [[2, 1]], states: [['puff', 1]], color: '#80808080' };
+  scene.apply(frame({ sprites: [sprite(2, 'puff', 1)], particles: [smoke], giving_off: { 7: 1 } }), 3000);
+  const puffs = now => scene.list(now).filter(item => item.cloud).flatMap(item => scene.puffs(item, now));
+  assert.equal(puffs(3000).length, 0);
+  assert.equal(scene.moving(3300), true);
+  const three = puffs(3300);
+  assert.equal(three.length, 3);
+  assert.equal(three[0].draw.sprite.state, 'puff');
+  assert.deepEqual([three[0].x, three[0].y], [8 * 32 - 8 * 32 + 16, 16]); // from the middle of the thing's picture
+  assert.deepEqual(three.map(item => item.draw.affine[5] + 16), [6, 4, 4]); // on a tick, where the one before it ended
+  assert.deepEqual(puffs(3399).map(item => Math.round(item.draw.affine[5] + 16)), [9, 6, 4]);
+  assert.equal(three[0].draw.matrix[15], 128 / 255);
+  assert.equal(puffs(4000).length, 5); // five ticks each
+  assert.equal(scene.under(7 * 32 + 16, 7 * 32 + 30, 4000), null); // nobody points at smoke
+  scene.apply(frame({ giving_off: {} }), 4000);
+  assert.ok(puffs(4200).length < 5 && puffs(4200).length > 0);
+  assert.equal(scene.moving(4900), false);
+  assert.equal(scene.clouds.size, 0);
+  // Coming into view of a fire that burns, its smoke already hangs in the air.
+  scene.apply(frame({ cells: [[9, 8, 0, 0, 2, 0, 0, 8, 0]], giving_off: { 8: 1 } }), 5000);
+  assert.equal(puffs(5000).length, 5);
+  // On a tilted screen what stands lifts its smoke with it, and the smoke rises straight up.
+  scene.apply(frame({ kinds: { 8: 3 } }), 5000);
+  const [stood, puff] = [scene.list(5000).find(item => !item.cloud && item.thing?.id === 8), puffs(5000)[0]];
+  assert.deepEqual([puff.up, puff.plane, puff.deep, puff.y], [stood.up + 16, stood.plane, stood.deep, stood.y]);
+  assert.deepEqual(scene.shape(puff, 5000), puff.draw.affine);
 });
 
 test('forwards profile proxy safely when profile_origin is configured', async () => {

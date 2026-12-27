@@ -717,11 +717,13 @@ class Viewer {
     if (frame.reset) { this.icons = []; this.sent.clear(); this.sentMaskSets.clear(); }
     const roots = await this.#assetRoots(), sprites = [];
     for (const row of frame.icons) this.icons.push(await this.#loadIcon(roots, row));
-    for (const a of frame.appearances) {
-      const icon = a?.icon && this.icons[a.icon - 1], key = `${a?.icon}\n${a?.icon_state}`;
+    const wanted = frame.appearances.map(a => [a?.icon, a?.icon_state]);
+    for (const set of frame.particles ?? []) for (const [icon] of set.icons ?? []) for (const [state] of set.states ?? []) wanted.push([icon, state]);
+    for (const [number, state] of wanted) {
+      const icon = number && this.icons[number - 1], key = `${number}\n${state}`;
       if (!icon || this.sent.has(key)) continue;
       this.sent.add(key);
-      const sprite = spriteOf(icon, a.icon, a.icon_state);
+      const sprite = spriteOf(icon, number, state);
       if (sprite) sprites.push(sprite);
     }
     if (frame.reset) { this.masked = this.built = false; this.maskSource = null; }

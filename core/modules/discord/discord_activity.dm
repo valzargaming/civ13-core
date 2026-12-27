@@ -8,6 +8,8 @@
 //   frame chunking, thing ID registry with recent-frame grace window, ring-buffered chat lines,
 //   sound/loop event serials, modal prompt ask/answer queue, virtual window registry (classic
 //   HTML, modern/TGUI payloads, and asset pictures), and held-walk stepper.
+// - Movements: show_flick(state, thing) plays an icon state once, in the game and on the page, and
+//   whatever has particles gives them off on the page too.
 // - /datum/discord_activity: singleton coordinator (/proc/discord_activity()) exposing direct
 //   handle_watch(A, req) and handle_play(A, req) entrypoints plus virtual hooks for games.
 // - /datum/agent_action/discord_watch and /datum/agent_action/discord_play, registered only when
@@ -16,6 +18,7 @@
 #define CORE_HAS_DISCORD_ACTIVITY 1
 #define CORE_HAS_DISCORD_WINDOW_CALLS 1
 #define CORE_HAS_DISCORD_RADIO_MUSIC 1
+#define CORE_HAS_DISCORD_MOVEMENTS 1
 
 #define DISCORD_ACTIVITY_RADIUS 7
 #define DISCORD_ACTIVITY_PART 24000
@@ -38,6 +41,9 @@
 #define DISCORD_ACTIVITY_LINE_LEN 6000
 #define DISCORD_ACTIVITY_SOUNDS 24
 #define DISCORD_ACTIVITY_SOUND_AGE 15
+#define DISCORD_ACTIVITY_FLICKS 40
+#define DISCORD_ACTIVITY_FLICK_AGE 10
+#define DISCORD_ACTIVITY_SAMPLES 24
 #define DISCORD_ACTIVITY_MENU 40
 #define DISCORD_ACTIVITY_ANSWER 1200
 #define DISCORD_ACTIVITY_WINDOWS 6
@@ -72,6 +78,11 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	if (!discord_activity_instance)
 		discord_activity_instance = new discord_activity_type
 	return discord_activity_instance
+
+/// Plays an icon state of thing once, as flick() does, and shows it to those who watch in a browser too.
+/proc/show_flick(state, atom/movable/thing)
+	flick(state, thing)
+	discord_activity_instance?.note_flick(thing, state)
 
 /// Exports a runtime or non-standard icon as base64 DMI bytes via savefile text export.
 /proc/discord_icon_base64(icon/I, max_bytes = DISCORD_ACTIVITY_MAX_ICON_BYTES)
@@ -128,6 +139,10 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/list/app_by_appearance = null
 	var/list/slide_free_apps = null
 	var/list/app_by_key = null
+	var/list/particle_rows = null
+	/// What a particle set was like when last seen -> its number; and what it says -> its number.
+	var/list/particles_by_set = null
+	var/list/particles_by_key = null
 	var/list/blocked_planes = null
 	var/runtime_icons = 0
 	var/skipped_icons = 0
@@ -139,6 +154,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/standard_icon_prefix = null
 	var/sent_icons = 0
 	var/sent_appearances = 0
+	var/sent_particles = 0
 
 /datum/discord_appearance_table/New()
 	..()
@@ -152,10 +168,14 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	app_by_appearance = alist()
 	slide_free_apps = alist()
 	app_by_key = alist()
+	particle_rows = list()
+	particles_by_set = alist()
+	particles_by_key = alist()
 	runtime_icons = 0
 	skipped_icons = 0
 	sent_icons = 0
 	sent_appearances = 0
+	sent_particles = 0
 
 /// TRUE when runtime icon or appearance counts exceed configured caps and require a reset.
 /datum/discord_appearance_table/proc/needs_reset()
@@ -293,6 +313,69 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		cache[key] = app_id
 	return app_id
 
+/// One value of a particle set for the page: a number, a colour or a list of numbers as it is, and a generator
+/// as list("of" = some of the values it gives), from which the page picks.
+/datum/discord_appearance_table/proc/particle_value(value)
+	if (istype(value, /generator))
+		var/generator/G = value
+		var/list/given = list()
+		for (var/i in 1 to DISCORD_ACTIVITY_SAMPLES)
+			given += list(particle_value(G.Rand()))
+		return list("of" = given)
+	if (istype(value, /vector))
+		var/vector/V = value
+		return list(round(V.x, 0.001), round(V.y, 0.001))
+	if (islist(value))
+		. = list()
+		for (var/part in value)
+			. += isnum(part) ? round(part, 0.001) : part
+		return
+	return isnum(value) ? round(value, 0.0001) : value
+
+/// A weighted choice of a particle set, list(a = 3, b = 1), list(a, b) or just a, as list(list(a, 3), list(b, 1)).
+/datum/discord_appearance_table/proc/particle_choice(value, icons = FALSE)
+	. = list()
+	for (var/one in islist(value) ? value : list(value))
+		var/weight = islist(value) && !isnum(one) ? value[one] : null
+		. += list(list(icons ? icon_index(one) : "[one]", isnum(weight) ? weight : 1))
+
+/// Returns the 1-based number of particle set P, adding it when new. Sets that say the same share one.
+/// Gradients, a transform of the whole set and the third dimension aren't told.
+/datum/discord_appearance_table/proc/particle_index(particles/P)
+	var/seen = "[DISCORD_ACTIVITY_REF(P)] [P.type] [P.spawning] [P.count] [P.lifespan] [isnum(P.color) ? null : P.color]"
+	. = particles_by_set[seen]
+	if (.)
+		return
+	var/list/row = list("count" = P.count, "spawning" = P.spawning)
+	// What a generator gives differs each time, so two sets of a type are told apart by the rest.
+	var/list/fixed = list("[P.type == /particles ? DISCORD_ACTIVITY_REF(P) : P.type]", P.count, P.spawning)
+	var/list/told = list("lifespan" = P.lifespan, "fade" = P.fade, "fadein" = P.fadein, "gravity" = P.gravity,
+		"position" = P.position, "velocity" = P.velocity, "drift" = P.drift, "friction" = P.friction, "scale" = P.scale,
+		"grow" = P.grow, "rotation" = P.rotation, "spin" = P.spin, "color" = isnum(P.color) ? null : P.color,
+		"bound1" = P.bound1, "bound2" = P.bound2)
+	for (var/name in told)
+		var/value = told[name]
+		if (isnull(value))
+			continue
+		var/plain = particle_value(value)
+		row[name] = plain
+		fixed += list(name, istype(value, /generator) ? "any" : plain)
+	if (P.icon)
+		row["icons"] = particle_choice(P.icon, TRUE)
+		row["states"] = particle_choice(P.icon_state)
+		fixed += list(row["icons"], row["states"])
+	var/key = json_encode(fixed)
+	. = particles_by_key[key]
+	if (!.)
+		particle_rows += list(row)
+		. = particle_rows.len
+		particles_by_key[key] = .
+	particles_by_set[seen] = .
+
+/// Returns particle rows added since the last mark_sent().
+/datum/discord_appearance_table/proc/unsent_particles()
+	return particle_rows.Copy(sent_particles + 1)
+
 /// Returns icon rows added since the last mark_sent().
 /datum/discord_appearance_table/proc/unsent_icons()
 	return icon_rows.Copy(sent_icons + 1)
@@ -309,6 +392,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		app_rows[i] = null
 	sent_icons = icon_rows.len
 	sent_appearances = app_rows.len
+	sent_particles = particle_rows.len
 
 // ---------------------------------------------------------------------------
 // Per-watcher session state
@@ -354,6 +438,11 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/list/shown_at = null
 	var/tmp/list/near = null
 	var/tmp/list/near_hud = null
+
+	/// What played once since the last frame: list(world.time, ref of the thing, state).
+	var/list/flicks = null
+	/// Who gives off which particles, as last told.
+	var/giving_off_told = null
 
 	// Incremental play state
 	var/serial = 0
@@ -432,6 +521,9 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	near = null
 	near_hud = null
 
+	flicks = list()
+	giving_off_told = null
+
 	told_state = null
 	LAZYINITLIST(lines)
 	LAZYINITLIST(heard)
@@ -501,6 +593,13 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	lines += list(list(++serial, html))
 	if (lines.len > max_lines)
 		lines.Cut(1, 2)
+
+/// Records that thing plays state once. The frame after it looks at every tile, for what changed with it.
+/datum/discord_watch/proc/note_flick(atom/movable/thing, state)
+	flicks += list(list(world.time, DISCORD_ACTIVITY_REF(thing), state))
+	if (flicks.len > DISCORD_ACTIVITY_FLICKS)
+		flicks.Cut(1, 2)
+	next_whole = 0
 
 /// Records a sound effect or looping sound channel for the client.
 /datum/discord_watch/proc/hear_file(sound/S, default_falloff = 7)
@@ -955,6 +1054,62 @@ var/global/datum/discord_activity/discord_activity_instance = null
 /// Returns plane master rows for the frame: list(list("type" = ..., "appearance" = ...), ...).
 /datum/discord_activity/proc/plane_masters(datum/discord_watch/W, mob/M)
 	return list()
+
+/// The particle set AM gives off now, or null.
+/datum/discord_activity/proc/atom_particles(atom/movable/AM)
+	return AM.particles
+
+/// How AM looks while it plays state once.
+/datum/discord_activity/proc/flick_look(atom/movable/AM, state)
+	var/image/look = new(AM)
+	look.icon_state = state
+	return look
+
+/// Tells everybody who watches near thing that it plays state once. Games call show_flick(), which does this.
+/datum/discord_activity/proc/note_flick(atom/movable/thing, state)
+	if (!thing || !length(watches))
+		return
+	var/turf/T = get_step(thing, 0) // none for what only hangs on another thing: whoever sees it is told
+	for (var/discord_id in watches)
+		var/datum/discord_watch/W = watches[discord_id]
+		var/mob/M = W?.target_mob()
+		var/turf/center = M && get_step(M, 0)
+		if (center && (!T || (T.z == center.z && max(abs(T.x - center.x), abs(T.y - center.y)) <= view_radius)))
+			W.note_flick(thing, state)
+
+/// Notes what AM gives off while a frame looks at every tile. giving: thing number -> number of the particles.
+/datum/discord_activity/proc/note_particles(datum/discord_watch/W, atom/movable/AM, tid, list/giving)
+	var/particles/P = atom_particles(AM)
+	if (P && P.spawning > 0)
+		giving["[tid]"] = W.dump.particle_index(P)
+
+/// Adds what played once and what gives off particles to a frame, before its appearances and icons are taken.
+/// giving: what note_particles() filled, or null when the frame didn't look at every tile. TRUE when there is news.
+/datum/discord_activity/proc/add_movements(datum/discord_watch/W, list/out, list/giving)
+	. = FALSE
+	var/list/once = list()
+	for (var/list/row in W.flicks)
+		var/atom/movable/AM = world.time - row[1] <= DISCORD_ACTIVITY_FLICK_AGE ? W.resolve_thing(W.atom_to_id[row[2]]) : null
+		if (!istype(AM))
+			continue
+		var/app = W.dump.app_index(flick_look(AM, row[3]), null, atom_step_slide(W, AM))
+		if (app)
+			once += list(list(W.atom_to_id[row[2]], app, world.time - row[1]))
+	W.flicks.Cut()
+	if (once.len)
+		out["flicks"] = once
+		. = TRUE
+	if (!giving)
+		return
+	var/told = json_encode(giving)
+	if (told == W.giving_off_told || (isnull(W.giving_off_told) && !giving.len))
+		return
+	W.giving_off_told = told
+	out["giving_off"] = giving
+	var/list/rows = W.dump.unsent_particles()
+	if (rows.len)
+		out["particles"] = rows
+	return TRUE
 
 /// Allows game subtypes to attach extra frame fields (e.g. wet/limbs/tilt) and return TRUE if changed.
 /datum/discord_activity/proc/extra_frame_fields(datum/discord_watch/W, mob/M, list/out, list/new_cells)
@@ -1453,6 +1608,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/list/view_cells = alist()
 	var/list/new_mob_tiles = alist()
 	var/list/areas = alist()
+	var/list/giving = W.whole ? alist() : null
 	var/use_area = include_area_appearance()
 	if (center)
 		var/list/scan = tiles || block(locate(x1, y1, z), locate(x2, y2, z))
@@ -1493,6 +1649,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 					W.new_names[id_key] = aname
 				if (ismob(AM))
 					new_mob_tiles[T] = TRUE
+				if (giving)
+					note_particles(W, AM, tid, giving)
 				var/glide = atom_glide_ds(W, AM, M)
 				row += list(obj_app, AM.step_x || 0, AM.step_y || 0, tid, glide)
 			view_cells[T] = row
@@ -1591,6 +1749,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		out["turf_names"] = W.new_turf_names
 		W.new_turf_names = list()
 	if (extra_frame_fields(W, M, out, new_cells))
+		changed = TRUE
+	if (add_movements(W, out, giving))
 		changed = TRUE
 
 	if (!changed)
@@ -1968,6 +2128,9 @@ var/global/datum/discord_activity/discord_activity_instance = null
 #undef DISCORD_ACTIVITY_IDLE
 #undef DISCORD_ACTIVITY_SWEEP
 #undef DISCORD_ACTIVITY_WHOLE
+#undef DISCORD_ACTIVITY_FLICKS
+#undef DISCORD_ACTIVITY_FLICK_AGE
+#undef DISCORD_ACTIVITY_SAMPLES
 #undef DISCORD_ACTIVITY_HOLD
 #undef DISCORD_ACTIVITY_LINES
 #undef DISCORD_ACTIVITY_LINE_LEN
