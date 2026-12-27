@@ -111,35 +111,49 @@ export class Game {
   /** Requests a second a land last said it can take, or undefined before it said. */
   rate(port) { return this.#pace.get(port)?.said; }
 
-  /** Awake lands and oceans: [{id, port}], in the group's order. */
-  async lands(now = Date.now() / 1000) {
+  async #readStatus(now = Date.now() / 1000) {
     let status;
     try { status = JSON.parse(await readFile(path.join(this.root, 'launcher-host-status.json'), 'utf8')); } catch (error) {
-      if (error?.code === 'ENOENT' && this.singleWorld && /^[a-z0-9_-]{1,24}$/.test(this.singleWorld.id) &&
-        Number.isInteger(this.singleWorld.port) && this.singleWorld.port > 0 && this.singleWorld.port < 65536) {
-        return [{ id: this.singleWorld.id, port: this.singleWorld.port }];
-      }
-      return [];
+      return { missing: error?.code === 'ENOENT', status: null };
     }
     const age = now - status?.sampled_at;
-    if (status?.schema !== 1 || !(age <= STATUS_MAX_AGE_S && age >= -60)) return [];
+    if (status?.schema !== 1 || !(age <= STATUS_MAX_AGE_S && age >= -60)) return { missing: false, status: null };
+    return { missing: false, status };
+  }
+
+  #singleWorldLand() {
+    if (this.singleWorld && /^[a-z0-9_-]{1,24}$/.test(this.singleWorld.id) &&
+      Number.isInteger(this.singleWorld.port) && this.singleWorld.port > 0 && this.singleWorld.port < 65536) {
+      return [{ id: this.singleWorld.id, port: this.singleWorld.port }];
+    }
+    return [];
+  }
+
+  /** Awake lands and oceans: [{id, port, kind?}], in the group's order. */
+  async lands(now = Date.now() / 1000) {
+    const { missing, status } = await this.#readStatus(now);
+    if (!status) return missing ? this.#singleWorldLand() : [];
     return Object.entries(status.status?.regions ?? {})
       .filter(([id, r]) => /^[a-z0-9_-]{1,24}$/.test(id) && r?.state === 'awake' && !r.keep_down && Number.isInteger(r.port) && r.port > 0 && r.port < 65536)
-      .map(([id, r]) => ({ id, port: r.port }));
+      .map(([id, r]) => ({ id, port: r.port, ...(typeof r.kind === 'string' && r.kind ? { kind: r.kind } : {}) }));
+  }
+
+  /** All declared non-keep_down lands with valid loopback ports (including slots still booting). */
+  async allLands(now = Date.now() / 1000) {
+    const { missing, status } = await this.#readStatus(now);
+    if (!status) return missing ? this.#singleWorldLand() : [];
+    return Object.entries(status.status?.regions ?? {})
+      .filter(([id, r]) => /^[a-z0-9_-]{1,24}$/.test(id) && r && !r.keep_down && Number.isInteger(r.port) && r.port > 0 && r.port < 65536)
+      .map(([id, r]) => ({ id, port: r.port, state: r.state ?? null, ...(typeof r.kind === 'string' && r.kind ? { kind: r.kind } : {}) }));
   }
 
   /** Read-only status summary for the modes hub: status, world counts, and reported player total. */
   async summary(now = Date.now() / 1000) {
-    let status;
-    try { status = JSON.parse(await readFile(path.join(this.root, 'launcher-host-status.json'), 'utf8')); } catch (error) {
-      if (error?.code === 'ENOENT' && this.singleWorld && /^[a-z0-9_-]{1,24}$/.test(this.singleWorld.id) &&
-        Number.isInteger(this.singleWorld.port) && this.singleWorld.port > 0 && this.singleWorld.port < 65536) {
+    const { missing, status } = await this.#readStatus(now);
+    if (!status) {
+      if (missing && this.#singleWorldLand().length) {
         return { status: 'awake', worlds: 1, awake_worlds: 1, players: null };
       }
-      return { status: 'unknown', worlds: 0, awake_worlds: 0, players: null };
-    }
-    const age = now - status?.sampled_at;
-    if (status?.schema !== 1 || !(age <= STATUS_MAX_AGE_S && age >= -60)) {
       return { status: 'unknown', worlds: 0, awake_worlds: 0, players: null };
     }
     let worlds = 0, awake = 0, asleep = 0, playerSum = 0, sawPlayers = false;
@@ -148,7 +162,9 @@ export class Game {
       worlds++;
       if (r.state === 'awake') awake++;
       else if (r.state === 'asleep') asleep++;
-      const count = r.region_view?.players;
+      const count = Number.isInteger(r.region_view?.players)
+        ? r.region_view.players
+        : (r.state === 'awake' && Number.isInteger(r.world?.clients) ? r.world.clients : null);
       if (Number.isInteger(count) && count >= 0) {
         playerSum += count;
         sawPlayers = true;

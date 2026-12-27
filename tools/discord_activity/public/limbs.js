@@ -50,7 +50,7 @@ class Piece {
 
 /** Somebody whose limbs move. */
 export class Limbs {
-  constructor() { Object.assign(this, { moves: new Map(), pieces: [], look: null, facing: SOUTH, spot: [0, 0, 0] }); }
+  constructor() { Object.assign(this, { moves: new Map(), pieces: [], look: null, masks: null, facing: SOUTH, spot: [0, 0, 0] }); }
 
   /** Takes what the land told of them; tracks: every movement it has sent. */
   apply(row, tracks, now) {
@@ -61,6 +61,7 @@ export class Limbs {
       if (!seq?.length) continue;
       this.#move(part).to(seq, now - ago * 100, time * 100, kind, phase);
     }
+    if (typeof row.masks === 'string') this.masks = row.masks || null;
     if (!row.pieces) return;
     this.facing = row.facing;
     this.look = row.look ?? null;

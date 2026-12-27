@@ -58,6 +58,7 @@ export class Scene {
     this.tracks = []; // the movements of limbs the land has sent
     this.outfits = new Map(); // a look seen from one side -> its pieces as sprites
     this.masks = null; // state -> sprite, what a body is cut along
+    this.maskSets = {}; // optional named mask sets for multi-species limbs
     this.masters = new Map();
     this.camera = null;
     this.center = null;
@@ -105,6 +106,11 @@ export class Scene {
     if (frame.kinds || frame.walls) this.bricks ??= { '': this.#blank() };
     for (const sprite of frame.bricks ?? []) this.bricks[sprite.state] = sprite;
     if (frame.masks) this.masks = Object.fromEntries(frame.masks.map(sprite => [sprite.state, sprite]));
+    if (frame.mask_sets) {
+      for (const [setKey, list] of Object.entries(frame.mask_sets)) {
+        this.maskSets[setKey] = Object.fromEntries(list.map(sprite => [sprite.state, sprite]));
+      }
+    }
     for (const track of frame.tracks ?? []) this.tracks.push(track);
     for (const [id, row] of Object.entries(frame.limbs ?? {})) {
       if (!row) { this.limbs.delete(Number(id)); continue; }
@@ -134,6 +140,7 @@ export class Scene {
     yield* this.sprites.values();
     if (this.fovSprite) yield this.fovSprite;
     yield* Object.values(this.masks ?? {});
+    for (const set of Object.values(this.maskSets ?? {})) yield* Object.values(set);
     yield* Object.values(this.bricks ?? {});
     for (const cut of this.outfits.values()) yield* Object.values(cut);
   }
@@ -192,10 +199,11 @@ export class Scene {
   }
 
   /** The pieces of what somebody wears, seen from one side: {part: sprite}. New ones go to `cuts` for the painter. */
-  #outfit([look, bare, hem, wide], facing) {
-    const key = `${look} ${bare} ${hem} ${wide} ${facing}`;
+  #outfit([look, bare, hem, wide], facing, maskKey = '') {
+    const key = `${maskKey} ${look} ${bare} ${hem} ${wide} ${facing}`;
     if (this.outfits.has(key)) return this.outfits.get(key);
-    const pixels = (sprite, dir) => sprite.pixels[pictureAt(sprite, dir, sprite.since)], mask = part => pixels(this.masks[part], facing);
+    const activeMasks = (maskKey && this.maskSets[maskKey]) || this.masks;
+    const pixels = (sprite, dir) => sprite.pixels[pictureAt(sprite, dir, sprite.since)], mask = part => pixels(activeMasks[part], facing);
     const all = this.tree(look, facing);
     // What goes with the head lies under the body in the look the land sends (/datum/limb_outfit).
     const head = all.filter(d => d.under), worn = all.filter(d => !d.under);
@@ -209,12 +217,14 @@ export class Scene {
 
   /** Adds the pieces of somebody whose limbs move, in place of their own see-through picture. */
   #limbs(limbs, id, add) {
+    const activeMasks = (limbs.masks && this.maskSets[limbs.masks]) || this.masks;
+    if (!activeMasks) return;
     const a = this.appearances[id - 1], base = { plane: a.plane, layer: limbs.layer, dir: 2, blend: 1, group: null, width: TILE, height: TILE };
     // How the body itself lies or leans, about the middle of its tile.
     const t = a.transform ?? [1, 0, 0, 0, 1, 0], m = TILE / 2, ox = (a.pixel_x || 0) + (a.pixel_w || 0), oy = (a.pixel_y || 0) + (a.pixel_z || 0);
     const own = [t[0], t[1], m + ox + t[2] - (t[0] + t[1]) * m, t[3], t[4], m + oy + t[5] - (t[3] + t[4]) * m];
-    if (limbs.high && this.masks.shadow) add({ ...base, sprite: this.masks.shadow, matrix: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 90 / 255, 0, 0, 0, 0], affine: own });
-    const cut = limbs.look ? this.#outfit(limbs.look, limbs.facing) : {};
+    if (limbs.high && activeMasks.shadow) add({ ...base, sprite: activeMasks.shadow, matrix: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 90 / 255, 0, 0, 0, 0], affine: own });
+    const cut = limbs.look ? this.#outfit(limbs.look, limbs.facing, limbs.masks ?? '') : {};
     for (const [part, , color, app, dir] of limbs.pieces) {
       const tint = colorMatrix(color) || null, at = inner => now => chain(inner ? chain(inner, limbs.affine(part, now)) : limbs.affine(part, now), own);
       if (app) for (const draw of this.tree(app, dir)) add({ ...base, ...draw, plane: base.plane, layer: base.layer, group: null, matrix: composeMatrix(draw.matrix, tint), at: at(draw.affine) });
@@ -259,7 +269,7 @@ export class Scene {
         if (draw.group) { if (!group.has(draw.group)) group.set(draw.group, { blend: draw.group.blend }); own = group.get(draw.group); }
         out.push({ draw, place, x, y, row, thing: mine, group: own, wet, since, seq: out.length });
       }
-      const limbs = thing && !thing.hud && this.masks && this.limbs.get(thing.id);
+      const limbs = thing && !thing.hud && (this.masks || Object.keys(this.maskSets).length) && this.limbs.get(thing.id);
       // Seen, never pointed at: the still picture under them is what a click finds.
       if (limbs) this.#limbs(limbs, id, draw => out.push({ draw, place, x, y, row, thing: { ...mine, opacity: 0 }, group: null, wet, seq: out.length }));
       if (this.bricks && thing?.id && !thing.hud) {

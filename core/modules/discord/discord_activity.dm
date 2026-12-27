@@ -133,7 +133,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/max_icon_bytes = DISCORD_ACTIVITY_MAX_ICON_BYTES
 	var/max_appearances = DISCORD_ACTIVITY_MAX_APPEARANCES
 	var/overlay_depth = DISCORD_ACTIVITY_OVERLAY_DEPTH
-	/// Optional prefix (e.g. "icons/") required for file-path icons to be emitted as source paths.
+	/// Optional prefix string (e.g. "icons/") or list of prefixes required for file-path icons to be emitted as source paths.
 	var/standard_icon_prefix = null
 	var/sent_icons = 0
 	var/sent_appearances = 0
@@ -145,11 +145,11 @@ var/global/datum/discord_activity/discord_activity_instance = null
 /// Clears all recorded icons, appearances, and delta cursors.
 /datum/discord_appearance_table/proc/reset()
 	icon_rows = list()
-	icon_map = list()
+	icon_map = alist()
 	app_rows = list()
-	app_by_appearance = list()
-	slide_free_apps = list()
-	app_by_key = list()
+	app_by_appearance = alist()
+	slide_free_apps = alist()
+	app_by_key = alist()
 	runtime_icons = 0
 	skipped_icons = 0
 	sent_icons = 0
@@ -181,7 +181,17 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	if (key in icon_map)
 		return icon_map[key]
 	var/path_text = named ? replacetext("[icon_ref]", "\\", "/") : ""
-	var/is_standard = named && (!standard_icon_prefix || findtext(path_text, standard_icon_prefix) == 1)
+	var/is_standard = FALSE
+	if (named)
+		if (!standard_icon_prefix)
+			is_standard = TRUE
+		else if (islist(standard_icon_prefix))
+			for (var/prefix in standard_icon_prefix)
+				if (istext(prefix) && length(prefix) && findtext(path_text, prefix) == 1)
+					is_standard = TRUE
+					break
+		else if (findtext(path_text, standard_icon_prefix) == 1)
+			is_standard = TRUE
 	var/list/row
 	if (is_standard)
 		row = list("source" = path_text)
@@ -390,19 +400,19 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		dump = new
 	else
 		dump.reset()
-	cells = list()
+	cells = alist()
 	whole = TRUE
 	next_whole = 0
 	stood = null
 	saw = 0
-	mob_tiles = list()
+	mob_tiles = alist()
 	last_head = null
 	masters = null
 	last_screen = null
 	hud_things = list()
-	names_told = list()
+	names_told = alist()
 	new_names = list()
-	turf_names_told = list()
+	turf_names_told = alist()
 	new_turf_names = list()
 	names_z = 0
 	busy = FALSE
@@ -411,7 +421,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	last_chunks_size = 0
 
 	thing_refs = list()
-	atom_to_id = list()
+	atom_to_id = alist()
 	shown_at = list()
 	near = null
 	near_hud = null
@@ -815,7 +825,11 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/datum/discord_appearance_table/T = new
 	if (islist(blocked_planes))
 		T.blocked_planes = blocked_planes.Copy()
-	T.standard_icon_prefix = standard_icon_prefix
+	if (islist(standard_icon_prefix))
+		var/list/prefixes = standard_icon_prefix
+		T.standard_icon_prefix = prefixes.Copy()
+	else
+		T.standard_icon_prefix = standard_icon_prefix
 	return T
 
 /// Creates a new watch datum. Games with custom watch fields override this.
@@ -1326,7 +1340,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/see = M.see_invisible
 
 	if (W.names_z != z || W.turf_names_told.len > 2000)
-		W.turf_names_told = list()
+		W.turf_names_told = alist()
 		W.new_turf_names = list()
 		W.names_z = z
 
@@ -1340,11 +1354,11 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/list/hidden = center ? hidden_atoms(W, M, center, see) : null
 	var/list/tiles = force_whole_scan(W, M, center) ? null : W.lively_tiles(M, center, see, view_radius)
 	W.whole = !tiles
-	var/list/numbers = W.near || list()
-	var/list/next_near = W.whole ? list() : numbers
-	var/list/view_cells = list()
-	var/list/new_mob_tiles = list()
-	var/list/areas = list()
+	var/list/numbers = W.near || alist()
+	var/list/next_near = W.whole ? alist() : numbers
+	var/list/view_cells = alist()
+	var/list/new_mob_tiles = alist()
+	var/list/areas = alist()
 	var/use_area = include_area_appearance()
 	if (center)
 		var/list/scan = tiles || block(locate(x1, y1, z), locate(x2, y2, z))
@@ -1439,8 +1453,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	else if (W.playing)
 		W.busy = FALSE
 		var/list/screen_rows = list()
-		var/list/next_hud = list()
-		var/list/old_hud = W.near_hud || list()
+		var/list/next_hud = alist()
+		var/list/old_hud = W.near_hud || alist()
 		W.hud_things = list()
 		for (var/atom/movable/S as anything in collect_hud_objects(W, M))
 			if (!S || !S.screen_loc || S.invisibility > see)

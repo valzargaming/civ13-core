@@ -164,7 +164,8 @@ function applyFov(body) {
 function take(body) {
   autoHubOnAbsent = false;
   if (body.reset) painter?.clear();
-  for (const sprite of [...body.sprites, ...(body.masks ?? []), ...(body.bricks ?? [])]) { unpack(sprite); painter?.add(sprite); }
+  const maskSetSprites = body.mask_sets ? Object.values(body.mask_sets).flat() : [];
+  for (const sprite of [...body.sprites, ...(body.masks ?? []), ...maskSetSprites, ...(body.bricks ?? [])]) { unpack(sprite); painter?.add(sprite); }
   if (drawer) news.push({ reset: body.reset, sprites: body.sprites, appearances: body.appearances });
   scene.apply(body, performance.now());
   applyFov(body);

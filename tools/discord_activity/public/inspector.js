@@ -122,7 +122,13 @@ export function formatStatusSnapshot(status) {
   const activeSide = status.active_side === 'Left' ? 'Left' : 'Right';
   const inactiveSide = activeSide === 'Left' ? 'Right' : 'Left';
   const rows = [];
+  if (status.world) rows.push({ label: 'World', value: String(status.world) });
+  const storeyVal = status.storey_name ?? status.storey;
+  if (storeyVal !== undefined && storeyVal !== null && storeyVal !== '') rows.push({ label: 'Storey', value: String(storeyVal) });
   if (status.area) rows.push({ label: 'Area', value: String(status.area) });
+  const roleVal = status.role || status.profession;
+  if (roleVal) rows.push({ label: 'Role', value: String(roleVal) });
+  if (status.mood) rows.push({ label: 'Mood', value: String(status.mood) });
   if (status.intent) rows.push({ label: 'Intent', value: titleCase(status.intent) });
   if (status.zone) rows.push({ label: 'Target', value: titleCase(status.zone) });
   if (status.stance || status.speed) {

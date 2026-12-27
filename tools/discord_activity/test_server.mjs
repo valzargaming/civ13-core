@@ -884,3 +884,310 @@ test('supports launcher voice_attach, voice_detach, push-to-talk inputs, and lau
   assert.match(playJs2, /setLauncherVoice/);
   assert.match(playJs2, /voice_talk/);
 });
+
+test('supports multi-dir icon_dirs/sound_dirs, custom limb_masks/mask_sets, TGUI 5 iframe bootstrap, and lobby<->slot elsewhere handoff', async () => {
+  const { formatStatusSnapshot } = await import('./public/inspector.js');
+  const statusView = formatStatusSnapshot({
+    name: 'Urist',
+    stat: 0,
+    world: 'Copperdelve',
+    storey: -1,
+    storey_name: 'Caverns (-1)',
+    area: 'Great Hall',
+    profession: 'Miner',
+    mood: 'Content',
+    active_side: 'Right',
+    active_hand: 'Iron Pickaxe',
+  });
+  assert.deepEqual(
+    statusView.rows.slice(0, 5),
+    [
+      { label: 'World', value: 'Copperdelve' },
+      { label: 'Storey', value: 'Caverns (-1)' },
+      { label: 'Area', value: 'Great Hall' },
+      { label: 'Role', value: 'Miner' },
+      { label: 'Mood', value: 'Content' },
+    ],
+  );
+
+  // pageForFrame patches TGUI 5 tgui.html hostname guard for opaque-origin iframes
+  const tguiHtml = "<head><script type='text/javascript'>var isByond = window.cef_to_byond && location.hostname === '127.0.0.1';</script></head><body></body>";
+  const framed = pageForFrame(tguiHtml, '/window/fortress/lobby/', '/game-page.js');
+  assert.match(framed, /\(location\.hostname === '127\.0\.0\.1' \|\| Boolean\(window\.cef_to_byond\)\)/);
+  assert.match(framed, /<script type="text\/game">/);
+
+  // Game-page bridge resolves Byond.winget callbacks so TGUI 5 awaits never hang
+  const gamePageJs = await readFile(new URL('./public/game-page.js', import.meta.url), 'utf8');
+  assert.match(gamePageJs, /byond:\\\/\\\/winget\\\?/);
+
+  const fortRoot = await mkdtemp(path.join(os.tmpdir(), 'civ13-core-fortress-'));
+  const fortSockets = new Set();
+  const makeTopicServer = handler => {
+    const asked = [];
+    const srv = net.createServer(socket => {
+      fortSockets.add(socket);
+      let buffer = Buffer.alloc(0);
+      socket.on('close', () => fortSockets.delete(socket));
+      socket.on('data', chunk => {
+        buffer = Buffer.concat([buffer, chunk]);
+        while (buffer.length >= 4) {
+          const len = buffer.readUInt16BE(2);
+          if (buffer.length < 4 + len) break;
+          const query = buffer.toString('latin1', 9, 4 + len - 1);
+          buffer = buffer.subarray(4 + len);
+          const params = new URLSearchParams(query);
+          const action = params.get('action');
+          const args = JSON.parse(params.get('args'));
+          asked.push({ action, args });
+          socket.write(encodeReply(handler(args, action)));
+        }
+      });
+    });
+    return { srv, asked };
+  };
+
+  let lobbyMode = 'lobby';
+  let fort1Mode = 'absent';
+  let fort1Server, lobbyServer;
+  const lobbyRpc = makeTopicServer((args, action) => {
+    if (action !== 'discord_watch') return { ok: 1, result: { ok: 1 } };
+    if (lobbyMode === 'redirect_fort1') {
+      lobbyMode = 'lobby';
+      return { ok: 0, error: 'elsewhere', detail: String(fort1Server.address().port) };
+    }
+    if (lobbyMode === 'redirect_dead') {
+      return { ok: 0, error: 'elsewhere', detail: '65432' };
+    }
+    return {
+      ok: 1,
+      result: {
+        watch: 11,
+        frame: 1,
+        part: 1,
+        parts: 1,
+        text: JSON.stringify({
+          region: [1, 1, 1, 1, 1],
+          center: [1, 1],
+          cells: [[1, 1, 0, 1]],
+          name: 'Lobby Urist',
+          reset: 1,
+          playing: 1,
+          icons: [{ source: 'dwarfs/icons/dwarf.dmi' }],
+          appearances: [{ icon: 1, icon_state: 'idle' }],
+          limb_masks: 'dwarfs/icons/effects/limb_masks_dwarf.dmi',
+          mask_sets: { goblin: 'dwarfs/icons/effects/limb_masks_goblin.dmi' },
+          limbs: { 1: { layer: 4, spot: [0, 0, 0], moves: [] } },
+        }),
+      },
+    };
+  });
+  const fort1Rpc = makeTopicServer((args, action) => {
+    if (action !== 'discord_watch') return { ok: 1, result: { ok: 1 } };
+    if (fort1Mode === 'absent' && !args.transfer) return { ok: 0, error: 'absent' };
+    if (fort1Mode === 'return_lobby') {
+      fort1Mode = 'absent';
+      return { ok: 0, error: 'elsewhere', detail: String(lobbyServer.address().port) };
+    }
+    return {
+      ok: 1,
+      result: {
+        watch: 22,
+        frame: 1,
+        part: 1,
+        parts: 1,
+        text: JSON.stringify({
+          region: [1, 1, 1, 1, 1],
+          center: [1, 1],
+          cells: [[1, 1, 0, 1]],
+          name: 'Fortress Urist',
+          reset: 1,
+          playing: 1,
+          icons: [{ source: 'dwarfs/icons/dwarf.dmi' }],
+          appearances: [{ icon: 1, icon_state: 'idle' }],
+        }),
+      },
+    };
+  });
+  lobbyServer = lobbyRpc.srv;
+  fort1Server = fort1Rpc.srv;
+
+  try {
+    await new Promise(resolve => lobbyServer.listen(0, '127.0.0.1', resolve));
+    await new Promise(resolve => fort1Server.listen(0, '127.0.0.1', resolve));
+    const lobbyPort = lobbyServer.address().port;
+    const fort1Port = fort1Server.address().port;
+
+    await mkdir(path.join(fortRoot, 'lobby', 'icons'), { recursive: true });
+    await mkdir(path.join(fortRoot, 'lobby', 'dwarfs', 'icons', 'effects'), { recursive: true });
+    await mkdir(path.join(fortRoot, 'lobby', 'sound', 'effects'), { recursive: true });
+    await mkdir(path.join(fortRoot, 'lobby', 'dwarfs', 'sounds', 'tools'), { recursive: true });
+    await mkdir(path.join(fortRoot, 'lobby', 'tgui', 'public'), { recursive: true });
+    await mkdir(path.join(fortRoot, 'fort1', 'dwarfs', 'icons'), { recursive: true });
+    await writeFile(path.join(fortRoot, 'lobby', 'icons', 'base.dmi'), 'x');
+    await writeFile(path.join(fortRoot, 'lobby', 'dwarfs', 'icons', 'dwarf.dmi'), 'x');
+    await writeFile(path.join(fortRoot, 'lobby', 'dwarfs', 'icons', 'effects', 'limb_masks_dwarf.dmi'), 'x');
+    await writeFile(path.join(fortRoot, 'lobby', 'dwarfs', 'icons', 'effects', 'limb_masks_goblin.dmi'), 'x');
+    await writeFile(path.join(fortRoot, 'fort1', 'dwarfs', 'icons', 'dwarf.dmi'), 'x');
+    await writeFile(path.join(fortRoot, 'lobby', 'sound', 'effects', 'hit.ogg'), 'OggS-hit');
+    await writeFile(path.join(fortRoot, 'lobby', 'dwarfs', 'sounds', 'tools', 'axe.ogg'), 'OggS-axe');
+    await writeFile(path.join(fortRoot, 'lobby', 'tgui', 'public', 'tgui.bundle.js'), '// tgui5');
+    await writeFile(path.join(fortRoot, 'lobby', 'tgui', 'public', 'tgui-say.bundle.css'), 'body{}');
+    await writeFile(path.join(fortRoot, 'lobby', 'tgui', 'public', 'tgui-polyfill.min.js'), '// poly');
+    await writeFile(path.join(fortRoot, 'outside.dmi'), 'x');
+    await writeFile(path.join(fortRoot, 'outside.ogg'), 'x');
+    await symlink(path.join(fortRoot, 'outside.dmi'), path.join(fortRoot, 'lobby', 'dwarfs', 'icons', 'escape.dmi'));
+    await symlink(path.join(fortRoot, 'outside.ogg'), path.join(fortRoot, 'lobby', 'dwarfs', 'sounds', 'escape.ogg'));
+    await writeFile(path.join(fortRoot, 'discordplay-token.txt'), `${TOKEN}\n`);
+
+    const now = Date.now() / 1000;
+    const statusJson = {
+      schema: 1,
+      sampled_at: now,
+      status: {
+        regions: {
+          lobby: { state: 'awake', port: lobbyPort, kind: 'PS13_LOBBY', world: { ready: 1, clients: 2 } },
+          fort1: { state: 'stopped', port: fort1Port, kind: 'PS13_FORT' },
+          fort2: { state: 'stopped', port: 65432, kind: 'PS13_FORT' },
+        },
+      },
+    };
+    await writeFile(path.join(fortRoot, 'launcher-host-status.json'), JSON.stringify(statusJson));
+
+    // Verify topic.mjs summary() falls back to world.clients, lands() returns kind, and allLands() includes stopped slots
+    const g = new Game(fortRoot);
+    assert.deepEqual(await g.summary(now), { status: 'awake', worlds: 3, awake_worlds: 1, players: 2 });
+    assert.deepEqual(await g.lands(now), [{ id: 'lobby', port: lobbyPort, kind: 'PS13_LOBBY' }]);
+    assert.equal((await g.allLands(now)).length, 3);
+
+    // Verify iconPath() multi-dir + symlink safety
+    const lobbyDir = path.join(fortRoot, 'lobby');
+    assert.equal(await iconPath(lobbyDir, 'dwarfs/icons/dwarf.dmi'), null);
+    assert.ok(await iconPath(lobbyDir, 'dwarfs/icons/dwarf.dmi', ['icons', 'dwarfs/icons']));
+    assert.ok(await iconPath(lobbyDir, 'icons/base.dmi', ['icons', 'dwarfs/icons']));
+    assert.equal(await iconPath(lobbyDir, 'dwarfs/icons/escape.dmi', ['icons', 'dwarfs/icons']), null);
+    assert.equal(await iconPath(lobbyDir, 'dwarfs/icons/../../outside.dmi', ['icons', 'dwarfs/icons']), null);
+
+    const maskDecode = () => ({
+      width: 2,
+      height: 2,
+      sheet: { width: 2, height: 2 },
+      findState: name => ({ name, frames: 1, dirs: 1 }),
+      frameIndex: (_state, dir) => (dir === 2 ? 0 : -1),
+      frame: () => new Uint8Array([255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255]),
+    });
+
+    const app = await createApp(
+      {
+        port: 0,
+        application_id: APP,
+        public_key: PUBLIC,
+        servers: [SERVER],
+        games: {
+          fortress: {
+            name: 'Fortress Mode',
+            group_root: fortRoot,
+            tgui_dir: 'tgui/public',
+            tgui_regex: '^(tgui(?:-common|-panel|-say)?\\.bundle|tgui-polyfill\\.min)\\.(js|css)$',
+            icon_dirs: ['icons', 'dwarfs/icons'],
+            sound_dirs: ['sound', 'dwarfs/sounds'],
+            lobby_land: 'lobby',
+            slots: [],
+            planners: false,
+          },
+        },
+      },
+      { decodeDmi: maskDecode, ingameRender: 'export {};', profileOrigin: null },
+    );
+    const base = await listenApp(app);
+    try {
+      // Multi-dir /sprite/ & /sound/ & TGUI /window/ checks
+      assert.equal((await fetch(`${base}/sprite/fortress/lobby?source=${encodeURIComponent('dwarfs/icons/dwarf.dmi')}&state=idle`)).status, 200);
+      assert.equal((await fetch(`${base}/sprite/fortress/lobby?source=${encodeURIComponent('icons/base.dmi')}&state=idle`)).status, 200);
+      assert.equal((await fetch(`${base}/sprite/fortress/lobby?source=${encodeURIComponent('dwarfs/icons/escape.dmi')}&state=idle`)).status, 404);
+      assert.equal((await fetch(`${base}/sound/fortress/lobby/effects/hit.ogg`)).status, 200);
+      assert.equal((await fetch(`${base}/sound/fortress/lobby/dwarfs/sounds/tools/axe.ogg`)).status, 200);
+      assert.equal((await fetch(`${base}/sound/fortress/lobby/dwarfs/sounds/escape.ogg`)).status, 404);
+      assert.equal((await fetch(`${base}/sound/fortress/lobby/dwarfs/sounds/../../outside.ogg`)).status, 404);
+      assert.equal((await fetch(`${base}/window/fortress/lobby/tgui.bundle.js`)).status, 200);
+      assert.equal((await fetch(`${base}/window/fortress/lobby/tgui-say.bundle.css`)).status, 200);
+      assert.equal((await fetch(`${base}/window/fortress/lobby/tgui-polyfill.min.js`)).status, 200);
+      assert.equal((await fetch(`${base}/window/fortress/lobby/evil.js`)).status, 404);
+
+      // 1. Fresh connect lands on lobby, receives dwarfs/icons sprite + custom limb_masks + mask_sets
+      const w = await (await fetch(`${base}/api/watch`, {
+        method: 'POST',
+        headers: signedHeaders(),
+        body: JSON.stringify({ game: 'fortress' }),
+      })).json();
+      const f1 = await (await fetch(`${base}/api/frame?view=${w.view}&got=0`, { headers: signedHeaders() })).json();
+      assert.equal(f1.land, 'lobby');
+      assert.equal(f1.name, 'Lobby Urist');
+      assert.equal(f1.sprites.length, 1);
+      assert.ok(Array.isArray(f1.masks) && f1.masks.length > 0);
+      assert.ok(Array.isArray(f1.mask_sets?.goblin) && f1.mask_sets.goblin.length > 0);
+
+      // 2. Lobby redirects via elsewhere -> fort1 port EVEN BEFORE status file flips fort1 from 'stopped' to 'awake'
+      lobbyMode = 'redirect_fort1';
+      const f2 = await (await fetch(`${base}/api/frame?view=${w.view}&got=${f1.number}`, { headers: signedHeaders() })).json();
+      assert.equal(f2.land, 'fort1');
+      assert.equal(f2.name, 'Fortress Urist');
+      assert.equal(fort1Rpc.asked.at(-1).args.transfer, 1);
+
+      // 3. Fort1 redirects back via elsewhere -> lobby port
+      fort1Mode = 'return_lobby';
+      const f3 = await (await fetch(`${base}/api/frame?view=${w.view}&got=${f2.number}`, { headers: signedHeaders() })).json();
+      assert.equal(f3.land, 'lobby');
+      assert.equal(f3.name, 'Lobby Urist');
+      assert.equal(lobbyRpc.asked.at(-1).args.transfer, 1);
+
+      // 4. When both lobby and fort1 are awake and player has active dwarf in fort1, non-lobby fort1 is probed first
+      fort1Mode = 'active';
+      statusJson.status.regions.fort1.state = 'awake';
+      statusJson.sampled_at = Date.now() / 1000;
+      await writeFile(path.join(fortRoot, 'launcher-host-status.json'), JSON.stringify(statusJson));
+      const w2 = await (await fetch(`${base}/api/watch`, {
+        method: 'POST',
+        headers: signedHeaders(),
+        body: JSON.stringify({ game: 'fortress' }),
+      })).json();
+      const f4 = await (await fetch(`${base}/api/frame?view=${w2.view}&got=0`, { headers: signedHeaders() })).json();
+      assert.equal(f4.land, 'fort1');
+      assert.equal(f4.name, 'Fortress Urist');
+
+      // 5. Redirecting to a declared slot whose port is not listening yet yields waiting='waking'
+      fort1Mode = 'absent';
+      lobbyMode = 'redirect_dead';
+      const w3 = await (await fetch(`${base}/api/watch`, {
+        method: 'POST',
+        headers: signedHeaders(),
+        body: JSON.stringify({ game: 'fortress' }),
+      })).json();
+      const f5 = await (await fetch(`${base}/api/frame?view=${w3.view}&got=0`, { headers: signedHeaders() })).json();
+      assert.equal(f5.waiting, 'waking');
+      assert.match(f5.message, /starting up/i);
+
+      // 6. Fresh-character #enter() receiving elsewhere to an asleep/stopped world reports 'asleep' without probing its port
+      const w4 = await (await fetch(`${base}/api/watch`, {
+        method: 'POST',
+        headers: signedHeaders(),
+        body: JSON.stringify({ game: 'fortress', fresh: true }),
+      })).json();
+      const f6 = await (await fetch(`${base}/api/frame?view=${w4.view}&got=0`, { headers: signedHeaders() })).json();
+      assert.equal(f6.waiting, 'asleep');
+      assert.match(f6.message, /asleep now/i);
+
+      // Config validation rejects unsafe icon_dirs, sound_dirs, and lobby_land
+      const baseCfg = { application_id: APP, public_key: PUBLIC, devtools: 'b' };
+      assert.throws(() => checkConfig({ ...baseCfg, games: { g: { group_root: fortRoot, icon_dirs: ['../evil'] } } }));
+      assert.throws(() => checkConfig({ ...baseCfg, games: { g: { group_root: fortRoot, sound_dirs: [] } } }));
+      assert.throws(() => checkConfig({ ...baseCfg, games: { g: { group_root: fortRoot, lobby_land: 'BAD!' } } }));
+    } finally {
+      await closeApp(app);
+    }
+  } finally {
+    for (const s of fortSockets) s.destroy();
+    lobbyServer?.close();
+    fort1Server?.close();
+    await rm(fortRoot, { recursive: true, force: true });
+  }
+});

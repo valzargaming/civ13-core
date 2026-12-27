@@ -34,6 +34,8 @@ export const DEFAULT_GAME_ID = process.env.DISCORD_ACTIVITY_GAME_ID || 'civ13';
 export const DEFAULT_GAME_NAME = process.env.DISCORD_ACTIVITY_GAME_NAME || 'Civ13';
 export const DEFAULT_TGUI_DIR = process.env.DISCORD_ACTIVITY_TGUI_DIR || 'UI/tgui';
 export const DEFAULT_TGUI_REGEX = process.env.DISCORD_ACTIVITY_TGUI_REGEX || '^(civ13-tgui(?:-bootstrap)?)(?:\\.[0-9a-f]{1,32})?\\.(js|css)$';
+export const DEFAULT_ICON_DIRS = ['icons'];
+export const DEFAULT_SOUND_DIRS = ['sound'];
 const REJOIN_MS = 10000;  // how often a view of a saved character looks for one being played
 const MAX_BODY = 1024, MAX_DESIGN = 32768, MAX_PLAY = 32768;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
@@ -49,6 +51,7 @@ const MESSAGES = {
   absent_new: 'No world that is awake takes new characters now. Try again later.',
   not_found: 'Discord did not say who you are. Close this and open it again.',
   asleep: 'Your next character starts in a world that is asleep now. Try again later.',
+  waking: 'That world is starting up. Connecting shortly...',
   offline: "The game isn't answering right now.",
   no_reply: "The game isn't answering right now.",
   unconfigured: "The game isn't set up for Discord yet.",
@@ -83,22 +86,39 @@ const escapeHtml = text => String(text).replace(/[&<>"']/g, ch => ({ '&': '&amp;
  * to the bridge, neutralizes inline scripts for CSP via page-shim.js, and sets `<base>`.
  */
 export function pageForFrame(html, base, script) {
-  const page = html.replace(/\b(?:window\.)?location(?:\.href)?\s*=(?!=)/g, 'civ13.go=');
+  const page = html
+    .replace(/\b(?:window\.)?location(?:\.href)?\s*=(?!=)/g, 'civ13.go=')
+    .replace(/\blocation\.hostname\s*===?\s*(['"])127\.0\.0\.1\1/g, '(location.hostname === $1127.0.0.1$1 || Boolean(window.cef_to_byond))');
   // Discord runs no script written inside a page, so page-shim.js runs these.
   const still = page.replace(/<script(?:\s+type=(['"])text\/javascript\1)?\s*>/gi, '<script type="text/game">');
   const head = `<head><base href="${base}"><script src="/page-shim.js"></script><script src="${script}"></script>`;
   return /<head>/i.test(still) ? still.replace(/<head>/i, () => head) : `${head}</head>${still}`;
 }
 
-function checkTguiDir(dir) {
+function checkRelativeDir(dir, label) {
   if (typeof dir !== 'string' || !dir || dir.includes('\0') || path.isAbsolute(dir) || /^[A-Za-z]:/.test(dir)) {
-    throw new Error('tgui_dir must be a relative folder inside the game root');
+    throw new Error(`${label} must be a relative folder inside the game root`);
   }
   const parts = dir.replace(/[\\/]+$/, '').split(/[\\/]+/);
   if (parts.some(part => !part || part === '.' || part === '..')) {
-    throw new Error('tgui_dir must be a relative folder without .. segments');
+    throw new Error(`${label} must be a relative folder without .. segments`);
   }
   return parts.join('/');
+}
+
+const checkTguiDir = dir => checkRelativeDir(dir, 'tgui_dir');
+
+function checkDirList(value, fallback, label) {
+  if (value === undefined) return [...fallback];
+  if (!Array.isArray(value) || !value.length || value.length > 16) {
+    throw new Error(`${label} must be a non-empty list of relative folders`);
+  }
+  const seen = new Set(), out = [];
+  for (const dir of value) {
+    const clean = checkRelativeDir(dir, label);
+    if (!seen.has(clean)) { seen.add(clean); out.push(clean); }
+  }
+  return out;
 }
 
 function checkTguiRegex(pattern) {
@@ -145,6 +165,12 @@ function checkGameEntry(id, entry, { defaultTguiDir = DEFAULT_TGUI_DIR, defaultT
   }
   const tguiDir = checkTguiDir(entry.tgui_dir ?? defaultTguiDir);
   const tguiRegex = checkTguiRegex(entry.tgui_regex ?? defaultTguiRegex);
+  const iconDirs = checkDirList(entry.icon_dirs, DEFAULT_ICON_DIRS, `games.${id}.icon_dirs`);
+  const soundDirs = checkDirList(entry.sound_dirs, DEFAULT_SOUND_DIRS, `games.${id}.sound_dirs`);
+  const lobbyLand = entry.lobby_land ?? null;
+  if (lobbyLand !== null && (typeof lobbyLand !== 'string' || !GAME_ID.test(lobbyLand))) {
+    throw new Error(`games.${id}.lobby_land must match ${GAME_ID}`);
+  }
   const slots = entry.slots === undefined ? [...SLOTS] : entry.slots;
   if (!Array.isArray(slots) || !slots.every(s => Number.isInteger(s) && s >= 1 && s <= 16)) {
     throw new Error(`games.${id}.slots must be a list of slot numbers (1-16)`);
@@ -162,7 +188,7 @@ function checkGameEntry(id, entry, { defaultTguiDir = DEFAULT_TGUI_DIR, defaultT
   const description = checkMetaText(entry.description, 240, `games.${id}.description`);
   const category = checkMetaText(entry.category, 40, `games.${id}.category`);
   const joinUrl = checkJoinUrl(entry.join_url, `games.${id}.join_url`);
-  return { name, description, category, join_url: joinUrl, group_root: entry.group_root, token_file: tokenFile, repo_root: repoRoot, tgui_dir: tguiDir, tgui_regex: tguiRegex, slots: [...slots], planners, single_world: singleWorld };
+  return { name, description, category, join_url: joinUrl, group_root: entry.group_root, token_file: tokenFile, repo_root: repoRoot, tgui_dir: tguiDir, tgui_regex: tguiRegex, icon_dirs: iconDirs, sound_dirs: soundDirs, lobby_land: lobbyLand, slots: [...slots], planners, single_world: singleWorld };
 }
 
 function checkModeEntry(id, entry, defaults = {}) {
@@ -484,21 +510,67 @@ class Viewer {
     // The world keeps one watch for each person, so their last view has to finish first.
     Object.assign(this, { app, gameId: gameEntry.id, gameConfig: gameEntry.config, game: gameEntry.game,
       before: before?.ran, ran: null, user, slot, device, fresh, tilt, asks: ask, at: slot, tried: 0, id: randomBytes(16).toString('hex'), number: 0, unread: new Map(), waiting: [], running: false,
-      playing: false, moved: Date.now(), land: null, watch: null, icons: [], sent: new Set(), polled: 0, used: Date.now(), closed: false });
+      playing: false, moved: Date.now(), land: null, watch: null, icons: [], sent: new Set(), maskSource: null, sentMaskSets: new Set(), polled: 0, used: Date.now(), closed: false });
+  }
+
+  /** Orders awake lands so active gameplay worlds are probed ahead of a lobby land. */
+  #orderedLands(lands) {
+    const lobbyId = this.gameConfig.lobby_land;
+    const isLobby = l => (lobbyId && l.id === lobbyId) || (typeof l.kind === 'string' && /_LOBBY$/i.test(l.kind));
+    const front = [], back = [];
+    for (const land of lands) (isLobby(land) ? back : front).push(land);
+    return back.length ? [...front, ...back] : lands;
+  }
+
+  /** Resolves an `elsewhere` target (region id or loopback port) against awake or declared group lands. */
+  async #resolveRedirect(dest, awake, tried) {
+    if (dest === null || dest === undefined) return null;
+    const wanted = String(dest).trim();
+    if (!wanted) return null;
+    const match = l => !tried.has(l.id) && (l.id === wanted || String(l.port) === wanted);
+    const live = awake.find(match);
+    if (live) return live;
+    if (typeof this.game.allLands === 'function') {
+      const all = await this.game.allLands();
+      return all.find(match) ?? null;
+    }
+    return null;
   }
 
   /** The character in one slot, or with none the one being played, in whichever land holds them. */
-  async #look(slot) {
-    const args = { discord: this.user, ...(this.device && { device: this.device }), ...(slot ? { slot } : {}), ...(this.tilt && { tilt: 1 }) };
+  async #look(slot, prefer = null) {
+    const baseArgs = { discord: this.user, ...(this.device && { device: this.device }), ...(slot ? { slot } : {}), ...(this.tilt && { tilt: 1 }) };
+    const awake = this.#orderedLands(await this.game.lands()), tried = new Set();
     let last = new GameError('absent');
-    for (const land of await this.game.lands()) {
-      if (this.closed) break;
+    let target = null, transfer = false, idx = 0;
+    if (prefer !== null) {
+      target = await this.#resolveRedirect(prefer, awake, tried);
+      if (!target) throw new GameError('waking');
+      transfer = true;
+    }
+    while (!this.closed) {
+      let land = target;
+      target = null;
+      if (!land) {
+        transfer = false;
+        while (idx < awake.length && tried.has(awake[idx].id)) idx++;
+        if (idx >= awake.length) break;
+        land = awake[idx++];
+      }
+      tried.add(land.id);
+      const args = transfer ? { ...baseArgs, transfer: 1 } : baseArgs;
       try {
         const got = await this.game.frame(land.port, args);
         this.land = land; this.watch = got.watch; this.at = slot;
         return got.frame;
       } catch (error) {
         if (['not_found', 'unconfigured', 'banned'].includes(error.code)) throw error;
+        if (error.code === 'elsewhere') {
+          const next = await this.#resolveRedirect(error.message, awake, tried);
+          if (next) { target = next; transfer = true; continue; }
+          throw new GameError('waking');
+        }
+        if (transfer && ['offline', 'no_reply'].includes(error.code)) throw new GameError('waking');
         // One land that doesn't answer must not hide a character who is in another.
         if (error.code !== 'absent' && last.code === 'absent') last = error;
       }
@@ -507,10 +579,16 @@ class Viewer {
   }
 
   /** Character setup for a new character, in the land the world directory names for it. */
-  async #enter() {
+  async #enter(prefer = null) {
     const args = { discord: this.user, new: 1, ...(this.device && { device: this.device }), ...(this.asks && { ask: 1 }) };
     const lands = await this.game.lands(), tried = new Set();
-    let last = new GameError('offline'), next = lands[0];
+    const matchAwake = dest => {
+      const wanted = String(dest ?? '').trim();
+      return wanted ? lands.find(l => !tried.has(l.id) && (l.id === wanted || String(l.port) === wanted)) : null;
+    };
+    let last = new GameError('offline');
+    let next = prefer ? matchAwake(prefer) : lands[0];
+    if (prefer && !next) throw new GameError('asleep');
     while (next && !this.closed) {
       tried.add(next.id);
       const land = next;
@@ -521,7 +599,7 @@ class Viewer {
         return got.frame;
       } catch (error) {
         if (error.code === 'elsewhere') {
-          next = lands.find(l => l.id === error.message && !tried.has(l.id));
+          next = matchAwake(error.message);
           last = new GameError('asleep');
         } else if (SAID.has(error.code) || error.code === 'unconfigured') throw error;
         else if (error.code !== 'absent' || last.code === 'offline') last = error;
@@ -531,14 +609,15 @@ class Viewer {
   }
 
   /** The slot that was picked. With none, the character being played, or else the first saved one. */
-  async #find() {
+  async #find(prefer = null) {
     this.tried = Date.now();
-    if (this.slot) return this.#look(this.slot);
+    if (this.slot) return this.#look(this.slot, prefer);
+    if (prefer !== null) return this.#look(null, prefer);
     let last = new GameError('absent');
     const slots = this.gameConfig.slots.length ? [null, ...this.gameConfig.slots] : [null];
     for (const slot of slots) {
       try { return await this.#look(slot); } catch (error) {
-        if (['not_found', 'unconfigured', 'banned'].includes(error.code)) throw error;
+        if (['not_found', 'unconfigured', 'banned', 'waking'].includes(error.code)) throw error;
         if (last.code === 'absent') last = error;
       }
     }
@@ -567,6 +646,9 @@ class Viewer {
     } catch (error) {
       // Travelled, logged off, or the land restarted: look for them again.
       this.land = this.watch = null;
+      if (error.code === 'elsewhere') {
+        return this.fresh ? this.#enter(error.message) : this.#find(error.message);
+      }
       if (this.fresh) throw error;
       // Another of their characters takes the view. With none left, the page says who died.
       return this.#find().catch(e => { throw error.code === 'died' && e.code === 'absent' ? error : e; });
@@ -580,10 +662,28 @@ class Viewer {
     return this.gameConfig.group_root;
   }
 
+  async #assetRoots() {
+    const primary = await this.#landRoot();
+    const fallbackRoot = this.gameConfig.repo_root ?? (this.gameId === this.app.defaultGameId ? this.app.repoRoot : null);
+    const out = [primary];
+    if (this.gameConfig.single_world && !out.includes(this.gameConfig.group_root)) out.push(this.gameConfig.group_root);
+    if (fallbackRoot && !out.includes(fallbackRoot)) out.push(fallbackRoot);
+    return out;
+  }
+
+  async #loadIcon(roots, row) {
+    if (row?.base64) return this.app.files.load(roots[0], row, this.gameConfig.icon_dirs);
+    for (const root of roots) {
+      const icon = await this.app.files.load(root, row, this.gameConfig.icon_dirs);
+      if (icon) return icon;
+    }
+    return null;
+  }
+
   async #answer(frame) {
-    if (frame.reset) { this.icons = []; this.sent.clear(); }
-    const root = await this.#landRoot(), sprites = [];
-    for (const row of frame.icons) this.icons.push(await this.app.files.load(root, row));
+    if (frame.reset) { this.icons = []; this.sent.clear(); this.sentMaskSets.clear(); }
+    const roots = await this.#assetRoots(), sprites = [];
+    for (const row of frame.icons) this.icons.push(await this.#loadIcon(roots, row));
     for (const a of frame.appearances) {
       const icon = a?.icon && this.icons[a.icon - 1], key = `${a?.icon}\n${a?.icon_state}`;
       if (!icon || this.sent.has(key)) continue;
@@ -591,27 +691,42 @@ class Viewer {
       const sprite = spriteOf(icon, a.icon, a.icon_state);
       if (sprite) sprites.push(sprite);
     }
-    if (frame.reset) this.masked = this.built = false;
+    if (frame.reset) { this.masked = this.built = false; this.maskSource = null; }
     let masks;
-    if (frame.limbs && !this.masked) {
-      const icon = await this.app.files.load(root, { source: MASKS });
+    const wantMaskSource = typeof frame.limb_masks === 'string' && frame.limb_masks ? frame.limb_masks : MASKS;
+    if (frame.limbs && (!this.masked || this.maskSource !== wantMaskSource)) {
+      const icon = await this.#loadIcon(roots, { source: wantMaskSource });
       this.masked = true;
+      this.maskSource = wantMaskSource;
       if (icon) masks = MASK_STATES.map(state => icon.findState(state) && spriteOf(icon, 0, state)).filter(Boolean);
+    }
+    let maskSets;
+    if (frame.mask_sets && typeof frame.mask_sets === 'object' && !Array.isArray(frame.mask_sets)) {
+      for (const [setKey, source] of Object.entries(frame.mask_sets)) {
+        if (this.sentMaskSets.has(setKey) || typeof source !== 'string' || !source) continue;
+        const icon = await this.#loadIcon(roots, { source });
+        this.sentMaskSets.add(setKey);
+        if (!icon) continue;
+        const list = MASK_STATES.map(state => icon.findState(state) && spriteOf(icon, 0, state)).filter(Boolean);
+        if (list.length) (maskSets ??= {})[setKey] = list;
+      }
     }
     let bricks;
     if (frame.walls && !this.built) {
-      const icon = await this.app.files.load(root, { source: WALLS });
+      const icon = await this.#loadIcon(roots, { source: WALLS });
       this.built = true;
       if (icon) bricks = icon.states.map(({ name }) => spriteOf(icon, 0, name)).filter(Boolean);
     }
-    const { icons, ...scene } = frame, { play } = scene, land = this.land.id;
+    const { icons, limb_masks: _lm, mask_sets: _ms, ...scene } = frame, { play } = scene, land = this.land.id;
     this.playing = Boolean(frame.playing);
     if (!frame.lobby) this.fresh = false; // the character is made: from now on it is watched like any other
-    for (const [name, [source, state]] of Object.entries(play?.pictures ?? {})) this.app.pictures.set(`${this.gameId}/${land}/${name}`, { root, source, state });
+    for (const [name, [source, state]] of Object.entries(play?.pictures ?? {})) {
+      this.app.pictures.set(`${this.gameId}/${land}/${name}`, { roots, source, state, iconDirs: this.gameConfig.icon_dirs });
+    }
     delete play?.pictures;
     const windowBase = this.gameId === this.app.defaultGameId ? `/window/${land}/` : `/window/${this.gameId}/${land}/`;
     for (const page of Object.values(play?.pages ?? {})) page.html = pageForFrame(page.html, windowBase, '/game-page.js');
-    return { number: ++this.number, game: this.gameId, land, ...scene, sprites, ...(masks && { masks }), ...(bricks && { bricks }) };
+    return { number: ++this.number, game: this.gameId, land, ...scene, sprites, ...(masks && { masks }), ...(maskSets && { mask_sets: maskSets }), ...(bricks && { bricks }) };
   }
 
   /** Reads frames for as long as a request waits for one. */
@@ -760,9 +875,9 @@ export async function createApp(raw, options = {}) {
   const defaultGameId = Object.keys(config.games)[0];
   const defaultEntry = games.get(defaultGameId);
   const appTitle = config.app_name ?? defaultEntry.config.name ?? DEFAULT_GAME_NAME;
-  const app = { config, games, modes, defaultGameId, game: defaultEntry.game, files: new IconFiles(decodeDmi),
+  const app = { config, games, modes, defaultGameId, repoRoot, game: defaultEntry.game, files: new IconFiles(decodeDmi),
     viewers: new Map(), // `${user}:${gameId}` -> their one view for that game
-    pictures: new Map() }; // `${gameId}/${land}/${name}` -> {root, source, state}
+    pictures: new Map() }; // `${gameId}/${land}/${name}` -> {roots, source, state, iconDirs}
   const { viewers } = app;
   const viewerKey = (user, gameId) => `${user}:${gameId}`;
   const viewerFor = (user, viewId) => {
@@ -1041,8 +1156,11 @@ export async function createApp(raw, options = {}) {
     if (!gameEntry) return null;
     const picture = app.pictures.get(`${gameId}/${land}/${name}`);
     if (picture) {
-      const icon = await app.files.load(picture.root, { source: picture.source });
-      return icon && { body: pngOf(icon, picture.state), type: 'image/png' };
+      for (const root of picture.roots) {
+        const icon = await app.files.load(root, { source: picture.source }, picture.iconDirs);
+        if (icon) return { body: pngOf(icon, picture.state), type: 'image/png' };
+      }
+      return null;
     }
     const match = gameEntry.tguiRegex.exec(name);
     if (!match) return null;
@@ -1078,13 +1196,17 @@ export async function createApp(raw, options = {}) {
     const two = useThree ? null : /^\/sprite\/([a-z0-9_-]{1,24})$/.exec(pathname);
     const gameId = useThree ? three[1] : two ? defaultGameId : null;
     const land = useThree ? three[2] : two ? two[1] : null;
-    const source = searchParams.get('source') ?? '';
+    const source = (searchParams.get('source') ?? '').replaceAll('\\', '/');
     const state = searchParams.get('state') ?? '';
     const rawDir = Number(searchParams.get('dir') ?? 2);
     const dir = SPRITE_DIRS.has(rawDir) ? rawDir : 2;
-    if (!gameId || !land || !/^icons\/[^\\\0]{1,160}\.(?:dmi|png)$/i.test(source) || state.length > 64) return null;
+    if (!gameId || !land || !source || source.length > 160 || source.includes('\0') || !/\.(?:dmi|png)$/i.test(source) || state.length > 64) return null;
+    if (source.startsWith('/') || /^[A-Za-z]:/.test(source) || source.split('/').some(part => !part || part === '.' || part === '..')) return null;
     const gameEntry = games.get(gameId);
     if (!gameEntry) return null;
+    const lowerSource = source.toLowerCase();
+    const allowedIcon = gameEntry.config.icon_dirs.some(prefix => lowerSource.startsWith(`${prefix.toLowerCase()}/`));
+    if (!allowedIcon) return null;
     const fallbackRoot = gameEntry.config.repo_root ?? (gameId === defaultGameId ? repoRoot : null);
     const roots = [
       path.join(gameEntry.config.group_root, land),
@@ -1092,7 +1214,7 @@ export async function createApp(raw, options = {}) {
       ...(fallbackRoot ? [fallbackRoot] : []),
     ];
     for (const root of roots) {
-      const icon = await app.files.load(root, { source });
+      const icon = await app.files.load(root, { source }, gameEntry.config.icon_dirs);
       if (!icon) continue;
       const body = pngOf(icon, state, dir);
       if (body) return { body, type: 'image/png' };
@@ -1110,7 +1232,7 @@ export async function createApp(raw, options = {}) {
     const gameId = useThree ? three[1] : two ? defaultGameId : null;
     const land = useThree ? three[2] : two ? two[1] : null;
     const file = useThree ? three[3] : two ? two[2] : null;
-    if (!gameId || !land || !file) return null;
+    if (!gameId || !land || !file || file.startsWith('/') || /^[A-Za-z]:/.test(file) || file.split('/').some(part => !part || part === '.' || part === '..')) return null;
     const gameEntry = games.get(gameId);
     if (!gameEntry) return null;
     const type = SOUND_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
@@ -1120,11 +1242,18 @@ export async function createApp(raw, options = {}) {
       ...(gameEntry.config.single_world ? [gameEntry.config.group_root] : []),
       ...(fallbackRoot ? [fallbackRoot] : []),
     ];
+    const soundDirs = gameEntry.config.sound_dirs;
+    const lowerFile = file.toLowerCase();
     for (const root of roots) {
-      try {
-        const base = await realpath(path.join(root, 'sound')), at = await realpath(path.join(base, file));
-        if (at.startsWith(base + path.sep)) return { body: await readFile(at), type };
-      } catch { /* not kept there */ }
+      for (const dir of soundDirs) {
+        const prefix = `${dir.toLowerCase()}/`;
+        const rel = lowerFile.startsWith(prefix) ? file.slice(prefix.length) : file;
+        if (!rel) continue;
+        try {
+          const base = await realpath(path.join(root, ...dir.split('/'))), at = await realpath(path.join(base, rel));
+          if (at.startsWith(base + path.sep)) return { body: await readFile(at), type };
+        } catch { /* not kept there */ }
+      }
     }
     return null;
   }
