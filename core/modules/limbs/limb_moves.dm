@@ -4,8 +4,8 @@
 // walking in limb_ways.dm. What plays them is limb_person.dm.
 //
 // A movement is written once: for the right hand, facing east for side on and south for the front. Turning to face west
-// mirrors the lean and the head, and the left hand swaps the arms. A move is list(time, easing, pose side on, pose from
-// the front, pose from behind when that differs).
+// mirrors the lean, the head and a step aside, and the left hand swaps the arms. A move is list(time, easing, pose side
+// on, pose from the front, pose from behind when that differs).
 
 /// Act, facing and hand = its moves, worked out once each.
 var/global/list/limb_act_cache = null
@@ -47,13 +47,14 @@ var/global/list/limb_act_cache = null
 			P["lean"] = -P["lean"]
 			P["head"] = -P["head"]
 			P["spin"] = -P["spin"]
+			P["x"] = -P["x"]
 		return left ? limb_pose_other_hand(P) : P
 	P = way == NORTH && behind ? behind : front
 	P = P.Copy()
 	limb_knees_ahead(P)
 	if (way == NORTH)
 		// Seen from behind, left and right of the screen change places; limbs are told by side, leans by the screen.
-		for (var/k in list("lean", "head", "hip"))
+		for (var/k in list("lean", "head", "hip", "x"))
 			P[k] = -P[k]
 	return left ? limb_pose_mirrored(P) : P
 
