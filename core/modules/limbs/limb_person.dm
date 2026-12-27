@@ -25,8 +25,6 @@
 	/// The kind of work going on, and whether the timed action it shows has ended.
 	var/tmp/work_kind = null
 	var/tmp/work_over = FALSE
-	/// How a sitter sits when the arms are doing nothing else.
-	var/tmp/list/seat_pose = null
 	/// When the arms are down again after an act or a stance.
 	var/tmp/lowered = 0
 
@@ -54,7 +52,7 @@
 
 /// TRUE while the owner sits, so that only the trunk, the head and the arms move.
 /obj/effect/limb_rig/person/proc/seated()
-	return mode == LIMBS_SITTING
+	return mode == LIMBS_SITTING || !!low
 
 /// TRUE while a stance still has its reason. The time it was given is looked at besides.
 /obj/effect/limb_rig/person/proc/stance_ok()
@@ -351,6 +349,7 @@
 		if (!ready())
 			return FALSE
 		start(LIMBS_SITTING)
+	leave_floor()
 	if (facing != limb_facing(owner.dir))
 		face_all(limb_facing(owner.dir))
 	for (var/obj/effect/limb_rig/person/R in rigs())
@@ -360,14 +359,16 @@
 
 /// Remembers how the sitter sits, for when the arms are done with something else.
 /obj/effect/limb_rig/person/proc/keep_seat()
+	if (low)
+		return // settle_down() says how they rest, also while they are still on the way there
 	for (var/obj/effect/limb_rig/person/R in rigs())
 		R.seat_pose = R.pose
 
 // ---- Held things ----
 
-/// Returns TRUE while something moves what is in a hand, until the arms are down again.
+/// Returns TRUE while something moves what is in a hand, until the arms are down again, and for whoever rests on the ground, whose body hides other parts of it.
 /obj/effect/limb_rig/person/proc/held_moving(s)
-	return owner && (acting || stance || world.time < lowered || (mode == LIMBS_WORKING && !work_over)) && !(s in strapped)
+	return owner && (acting || stance || on_ground || world.time < lowered || (mode == LIMBS_WORKING && !work_over)) && !(s in strapped)
 
 // In-hand pictures are cut away where a standing body hides them: most of a sword seen from behind, the middle of a
 // rifle in the far hand. A thing on the move shows the picture from the other side instead, turned over left to right.
