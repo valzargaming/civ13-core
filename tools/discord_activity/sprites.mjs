@@ -71,16 +71,17 @@ function run(state) {
  */
 export function spriteOf(icon, number, name) {
   // As in the game: a state the icon doesn't have shows its unnamed one, which is all a blended body has.
-  const state = icon.findState(name) ?? icon.findState('');
-  if (!state) return null;
   const moving = icon.findState(name, { movement: true });
-  return { icon: number, state: name, width: icon.width, height: icon.height, ...picturesOf(icon, state), ...(moving && { walk: picturesOf(icon, moving) }) };
+  // Some snakes have only a walk; they stand on its first picture.
+  const state = icon.findState(name) ?? moving ?? icon.findState('');
+  if (!state) return null;
+  return { icon: number, state: name, width: icon.width, height: icon.height, ...picturesOf(icon, state, state === moving), ...(moving && { walk: picturesOf(icon, moving) }) };
 }
 
-function picturesOf(icon, state) {
+function picturesOf(icon, state, still = false) {
   const facing = DIRS.filter(dir => icon.frameIndex(state, dir, 1, { display: true }) >= 0);
   let steps = run(state);
-  if ((state.frames ?? 1) * (state.dirs ?? 1) * icon.width * icon.height * 4 > MOVING_BYTES) steps = steps.slice(0, 1);
+  if (still || (state.frames ?? 1) * (state.dirs ?? 1) * icon.width * icon.height * 4 > MOVING_BYTES) steps = steps.slice(0, 1);
   const seen = new Map(), pictures = [], dirs = {};
   for (const dir of facing) {
     dirs[dir] = steps.map(([f]) => {
