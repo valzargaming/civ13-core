@@ -404,7 +404,7 @@
 	var/shape = held_shape(s)
 	var/kind = (shape & LIMB_HELD_GUN) ? "gun" : ((shape & LIMB_HELD_HAFT) ? "haft" : null)
 	var/over = held_over(s) ? -1 : 1
-	var/list/read = limb_held_axis(I, held_look(s), list(over * hold[1], hold[2]), kind)
+	var/list/read = limb_held_axis(I, held_look(s), list(over * hold[1], hold[2]), kind, joints.icon_size)
 	var/axis = over * read[1]
 	var/to_way
 	// The side of the thing that comes first as the angle goes down, as it does in every stroke: 1 clockwise, -1 the other.

@@ -100,7 +100,7 @@ The movements are lists of poses, shared by every game and named in these files:
 
 | File | Movements |
 | --- | --- |
-| `limb_moves_fight.dm` | `slash`, `chop`, `thrust`, `stab`, `jab`, `kick`, `shove`, `shield bash`, `shield up`, `parry`, `hit front`, `hit back` and more. A name with ` both` uses both hands |
+| `limb_moves_fight.dm` | `slash`, `chop`, `thrust`, `stab`, `jab`, `kick`, `shove`, `shield bash`, `shield up`, `parry`, `hit front`, `hit back` and more. Blows that belong to one kind of weapon: `great cut` (great sword), `rising cut` (sabre, or a blade on a pole), `lunge` (rapier), `cleave` (battle axe), `smash` (war hammer), `bash` (mace, club), `rap` (baton, cane), `flail`, `hook` (halberd), `mow` (scythe), `staff`, `overhand` (a spear in one hand), `spike` (pick), `crack` (whip), `round punch` (knuckles). A name with ` both` uses both hands |
 | `limb_moves_shoot.dm` | `level`, `pistol`, `bow drawn`, `sling`, each with a ` shot`, and `bolt`, `cock`, `magazine`, `round` |
 | `limb_moves_everyday.dm` | Gestures, and handling things: `throw`, `pick up`, `eat`, `open door`, `pull lever` |
 | `limb_moves_furniture.dm` | Drawers, shelves, ovens, `weave`, `spin thread`, `pump handle` |
