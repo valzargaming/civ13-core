@@ -3705,6 +3705,18 @@ var/global/smoke_failed = FALSE
 	smoke_check(fv.leaving[fv_fade_out] && !fv_fade_out.override && fv_fade_in.override, "swap_pieces leaves the hiding of a wall to the picture that fades in")
 	fv.leaving = list()
 	fv.fades = list()
+	var/fv_wide = world.maxx
+	world.maxx = 20
+	for (var/fv_x = 6 to 18)
+		var/turf/fv_pane = locate(fv_x, 3, 1)
+		fv.scanned[fv_pane] = world.time + 600
+		fv.sites[fv_pane] = list(list(), list("0" = fv_box), list(), 0, null, null, list())
+	var/obj/fv_far_wall = new(locate(19, 3, 1))
+	fv_far_wall.density = TRUE
+	fv_far_wall.opacity = TRUE
+	smoke_check(fv.wall_along(locate(6, 3, 1), 0) == fv_far_wall && isnull(fv.wall_along(locate(6, 3, 1), 1)), "wall_along finds the wall at the far end of a long row of windows")
+	del(fv_far_wall)
+	world.maxx = fv_wide
 	fv.scanned = list()
 	fv.sites = list()
 	var/datum/smoke_picture_owner/fv_far = new
