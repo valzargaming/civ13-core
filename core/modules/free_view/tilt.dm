@@ -485,6 +485,10 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 /datum/free_view/proc/fv_roof_style(turf/T, atom/roof)
 	return null
 
+/// Returns what a raised floor made of A looks like: A itself, or a stand-in with its icon, icon_state, dir and color where the game colours A's own icon as it draws it.
+/datum/free_view/proc/fv_floor_look(atom/A)
+	return A
+
 /datum/free_view/proc/fv_wall_texture(atom/A)
 	return null
 
@@ -522,6 +526,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	return null
 
 /// Default game-neutral tile_parts(): list(walls, openings, floors, top_storey, roof, ground).
+/// A wall that is nowhere (no loc) stands for solid ground, such as rock round a cave; fv_wall_style() colours it.
 /datum/free_view/proc/fv_tile_parts(turf/T)
 	var/list/walls = list()
 	var/list/openings = list()
@@ -2157,9 +2162,10 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		var/list/style = fv_wall_style(T, wall)
 		var/colour = style ? style[2] : free_view_avg_colour(wall)
 		var/texture = style ? style[1] : fv_wall_texture(wall)
-		var/atom/hung = s || lintel ? base : (opening || wall)
+		var/ground = !opening && !isturf(wall) && !wall.loc // a stand-in for solid ground that no atom stands for: it hangs on the tile and hides nothing
+		var/atom/hung = s || lintel || ground ? base : (opening || wall)
 		var/buried_top = !stub && !lintel && ((s < max_s && walls["[s + 1]"]) || (s == top && has_roof))
-		var/need_over = !s && !lintel
+		var/need_over = !s && !lintel && !ground
 		// A door, window or built wall is hidden by a picture of its own: the game may hide it too, from a storey over it, and of the pictures that hide one thing a client draws only the newest.
 		if (need_over && !isturf(hung))
 			. += list(blank_piece(hung))
@@ -2225,20 +2231,21 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	for (var/obj/C in T) // any storey
 		if (floor_up(C) && fv_storey_of(C) == s)
 			top = C
+	var/atom/look = fv_floor_look(top)
 	. = raised_piece(fv_carrier(T), null, "#ffffff", "laid", up, 0, TILT_TOP, s)
 	var/image/free_view_picture/I = .[1]
-	var/icon/fpic = tilt_floor_picture(top, fv_tiles_ic)
+	var/icon/fpic = tilt_floor_picture(look, fv_tiles_ic)
 	if (fv_tile_has_lighting(T))
-		I.floor_info = list(fpic, top.color)
+		I.floor_info = list(fpic, look.color)
 		var/flat = tilt_uniform_rgb(I.color)
 		if (flat)
 			I.icon = fpic
 			I.icon_state = ""
-			I.color = tilt_lit(top.color, flat)
+			I.color = tilt_lit(look.color, flat)
 			return
 	var/mutable_appearance/M = new
 	M.icon = fpic
-	M.color = top.color
+	M.color = look.color
 	M.appearance_flags = RESET_COLOR
 	M.blend_mode = BLEND_MULTIPLY
 	M.plane = FLOAT_PLANE
