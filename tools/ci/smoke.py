@@ -343,15 +343,21 @@ def main():
         )
         (work / 'smoke_ext_probe.dm').write_text(EXTRACTED_PROBE_DM, encoding='utf-8')
         (work / 'smoke_ext.dme').write_text(core_dme + '\n#include "smoke_ext_probe.dm"\n', encoding='utf-8')
-        for name in ('core_timers.dme', 'core_base.dme', 'core_env_sim.dme', 'core_assembly.dme'):
+        for name in ('core_timers.dme', 'core_base.dme', 'core_env_sim.dme', 'core_assembly.dme', 'core_assets.dme'):
             shutil.copy2(root / name, work)
         shutil.copytree(root / 'core', work / 'core')
         shutil.copytree(root / 'tests', work / 'tests')
+
+        (work / 'smoke_assets_standalone.dme').write_text(
+            '#include "core_base.dme"\n#include "core_assets.dme"\n',
+            encoding='utf-8',
+        )
 
         compiler = args.byond_bin / ('dm.exe' if os.name == 'nt' else 'DreamMaker')
         daemon = args.byond_bin / ('dd.exe' if os.name == 'nt' else 'DreamDaemon')
         run_compile(work, compiler, 'core_base.dme', 'core_base.dme')
         run_compile(work, compiler, 'core_timers.dme', 'core_timers.dme')
+        run_compile(work, compiler, 'smoke_assets_standalone.dme', 'core_base.dme + core_assets.dme')
         run_build_and_boot(work, compiler, daemon, 'smoke.dme', 'smoke.dmb', 'smoke_result.txt', 'runtime.log', 'Smoke test')
         run_build_and_boot(
             work, compiler, daemon, 'smoke_storey.dme', 'smoke_storey.dmb',

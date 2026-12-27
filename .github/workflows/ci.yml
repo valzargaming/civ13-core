@@ -61,9 +61,9 @@ jobs:
           python3 tools/refs/test_check_refs.py
           python3 tools/refs/test_ci_review.py
 
-      - name: Storage, build, and local-CI tool tests
+      - name: Storage, build, asset, and local-CI tool tests
         run: |
-          python3 -m unittest tools/storage/test_unloaded_store_gateway.py tools/build/test_rigmesh_build_sync.py tools/ci/test_local_ci_attest.py
+          python3 -m unittest tools/storage/test_unloaded_store_gateway.py tools/build/test_rigmesh_build_sync.py tools/assets/test_build_packs.py tools/ci/test_local_ci_attest.py
 
       - name: Savestream C and Python tests
         run: |

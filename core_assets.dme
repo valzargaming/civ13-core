@@ -1,0 +1,9 @@
+// Asset streaming core: manifest validation, pluggable UI asset delivery (lazy browse_rsc or
+// CDN/webroot content-hashed URLs), dynamic preload_rsc zip pack switching, and throttled
+// predictive load_resource() prefetching. Include after core_base.dme or core_timers.dme (or use core.dme).
+// BEGIN_INCLUDE
+#include "core\__defines\assets.dm"
+#include "core\modules\assets\asset_manifest.dm"
+#include "core\modules\assets\asset_ui.dm"
+#include "core\modules\assets\asset_stream.dm"
+// END_INCLUDE
