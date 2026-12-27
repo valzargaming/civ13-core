@@ -955,6 +955,11 @@ var/global/smoke_tracks_watched = FALSE
 
 var/global/smoke_failed = FALSE
 
+/// Stands in for a client where a test only needs its list of images.
+/datum/smoke_picture_owner
+	var/list/images = null
+	var/view_squash = 1
+
 /proc/smoke_check(condition, message)
 	if (!condition && !smoke_failed)
 		smoke_failed = TRUE
@@ -3520,6 +3525,41 @@ var/global/smoke_failed = FALSE
 	var/list/fv_dw_gone = list()
 	fv.door_wall_anew(fv_box, fv_dw_gone)
 	smoke_check(!fv.raised[fv_turf] && isnull(fv.raised_from) && fv_dw_gone.len == 1, "door_wall_anew drops existing wall on shut door turf so wall redraws after door blank")
+	var/fv_later = world.time + 600
+	fv.scanned = list()
+	fv.scanned[fv_turf] = fv_later
+	fv.raised_from = fv_turf
+	fv.tile_changed(fv_turf)
+	var/fv_tc_bare = fv.scanned[fv_turf] < fv_later && fv.raised_from == fv_turf
+	fv.scanned[fv_turf] = fv_later
+	fv.sites[fv_turf] = list(list(), list(), list(), 0, null, list())
+	fv.tile_changed(fv_turf)
+	smoke_check(fv_tc_bare && fv.scanned[fv_turf] <= world.time && isnull(fv.raised_from), "tile_changed has a tile with something raised drawn at the next look, and bare ground only read again")
+	fv.scanned = list()
+	fv.sites = list()
+	var/datum/smoke_picture_owner/fv_far = new
+	var/image/free_view_picture/fv_far_a = new
+	var/image/free_view_picture/fv_far_b = new
+	var/image/fv_far_other = image('core/icons/free_view_tiles.dmi', fv_box)
+	fv_far_a.loc = fv_box
+	fv_far_b.loc = fv_box
+	fv_far.images = list(fv_far_a, fv_far_b, fv_far_other)
+	fv.owner = fv_far
+	fv.fades[fv_far_b] = TRUE
+	fv.tip_time = 0
+	fv.late = list(world.time + 600)
+	var/fv_late_early = !fv.send_late() && fv_far.images[1] == fv_far_a && fv.late.len == 1
+	fv.late = list(world.time)
+	var/fv_late_sent = !fv.send_late() && fv_far.images[1] == fv_far_b && fv_far.images[3] == fv_far_a && !fv.late.len
+	fv.late = list(world.time)
+	fv.turn_start = world.time
+	fv.turn_time = 5
+	var/fv_late_waits = !fv.send_late() && fv.late.len == 1
+	fv.turn_time = 600
+	smoke_check(fv_late_early && fv_late_sent && fv_late_waits && fv.send_late(), "send_late sends the pictures of things once more after a jump, never a fading one, and has them made afresh in a long turn")
+	fv.turn_time = 0
+	fv.fades = list()
+	fv.owner = null
 
 	// Free-view PR 3 opt-in sub-modules: hills, climb, rising, lying, swinging, carried, follow, filming.
 	var/matrix/fv_hm = tilt_hill_matrix(12, 6, 0, 0, 0, 1, 0, TILT_SQUASH, 1)
@@ -3528,6 +3568,8 @@ var/global/smoke_failed = FALSE
 	fv.ground_base = 0
 	var/list/fv_hp = fv.hill_pieces(fv_turf, list(0, 12, 0, 12))
 	smoke_check(fv_hp.len == 1 && istype(fv_hp[1][1], /image/free_view_picture), "hills.dm hill_pieces builds heightmap ramp images")
+	var/image/fv_hpi = fv_hp[1][1]
+	smoke_check(fv_hpi.appearance_flags & NO_CLIENT_COLOR, "hills.dm a tinted screen leaves the ramps' heights alone")
 	fv.ground_base = null
 	var/icon/fv_wdg = tilt_wedge('core/icons/free_view_tiles.dmi')
 	smoke_check(istype(fv_wdg) && isnull(fv_wdg.GetPixel(1, 32)) && !isnull(fv_wdg.GetPixel(32, 1)), "climb.dm tilt_wedge creates lower-right triangular ramp wedge")
