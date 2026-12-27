@@ -3562,6 +3562,18 @@ var/global/smoke_failed = FALSE
 	fv.sites[fv_turf] = list(list(), list(), list(), 0, null, list())
 	fv.tile_changed(fv_turf)
 	smoke_check(fv_tc_bare && fv.scanned[fv_turf] <= world.time && isnull(fv.raised_from), "tile_changed has a tile with something raised drawn at the next look, and bare ground only read again")
+	fv.sites[fv_turf] = list(list("0" = fv_box), list(), list(), 0, null, null, list())
+	var/fv_hides = 0
+	var/fv_shows = 0
+	for (var/list/fv_face in fv.raised_pieces(fv_turf, 99))
+		var/image/fv_face_image = fv_face[1]
+		if (fv_face_image.loc != fv_box)
+			continue
+		if (fv_face_image.override)
+			fv_hides += fv_face_image.icon || fv_face_image.overlays.len ? 100 : 1
+		else
+			fv_shows++
+	smoke_check(fv_hides == 1 && fv_shows, "raised_pieces hides a built wall, door or window by an empty picture of its own ([fv_hides] hide, [fv_shows] show)")
 	fv.scanned = list()
 	fv.sites = list()
 	var/datum/smoke_picture_owner/fv_far = new
