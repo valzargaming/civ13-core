@@ -892,6 +892,8 @@ var/global/list/limb_cuts_kept = null
 	for (var/obj/effect/limb_rig/R in rigs())
 		if (settled || new_dir != facing)
 			R.face_due = null
+		if (R.low && turn(new_dir, R.by) != R.facing)
+			R.seat_to(turn(new_dir, R.by))
 		R.face(turn(new_dir, R.by))
 		if (settled)
 			R.settle()

@@ -1025,6 +1025,12 @@ var/global/smoke_failed = FALSE
 	smoke_check(hands.act("eat") || hands.act("slash"), "the arms are free")
 	sleep(2)
 	smoke_check(hands.pose["r_leg"] == hands.seat_pose["r_leg"], "the legs stay as they are meanwhile")
+	var/sewing = hands.work("sew", null)
+	worker.dir = EAST
+	sleep(12)
+	smoke_check(hands.mode == LIMBS_WORKING && hands.facing == EAST && hands.pose["r_leg"] == limb_floor_pose("cross-legged", EAST, hands.joints)["r_leg"], "whoever turns at work on the ground sits the other way")
+	hands.work_ended(sewing)
+	sleep(5)
 	hands.settle_down("on the back")
 	sleep(30)
 	smoke_check(hands.low == "on the back" && hands.pose["spin"], "they lie down")

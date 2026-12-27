@@ -219,6 +219,13 @@
 	for (var/obj/effect/limb_rig/R in rigs())
 		R.seat_pose = limb_floor_pose(low, R.facing, R.joints, full)
 
+/// Lays the legs of somebody on the ground out for another way they face, while their arms are at something.
+/obj/effect/limb_rig/proc/seat_to(new_dir)
+	seat_pose = limb_floor_pose(low, new_dir, joints, hands_full())
+	pose = limb_over_seat(pose, seat_pose)
+	pose_key = null
+	pose_key_for = null
+
 /// The mode of a rig that rests on the ground.
 /obj/effect/limb_rig/proc/floor_mode()
 	return LIMBS_SITTING

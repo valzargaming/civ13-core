@@ -52,7 +52,7 @@
 
 /// TRUE while the owner sits, so that only the trunk, the head and the arms move.
 /obj/effect/limb_rig/person/proc/seated()
-	return mode == LIMBS_SITTING
+	return mode == LIMBS_SITTING || !!low
 
 /// TRUE while a stance still has its reason. The time it was given is looked at besides.
 /obj/effect/limb_rig/person/proc/stance_ok()
