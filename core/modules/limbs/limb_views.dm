@@ -403,6 +403,11 @@
 			pose = move[4] || pose
 		pose_key = null
 		pose_key_for = null
+	if (low)
+		pose = seat_pose // drawn for the way this side shows
+		from = pose
+		pose_key = null
+		pose_key_for = null
 	if (mode != LIMBS_GAIT)
 		pixel_w = pose["x"] || 0
 		pixel_z = pose["y"] || 0

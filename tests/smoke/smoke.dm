@@ -1034,6 +1034,8 @@ var/global/smoke_failed = FALSE
 	hands.settle_down("on the back")
 	sleep(30)
 	smoke_check(hands.low == "on the back" && hands.pose["spin"], "they lie down")
+	var/obj/effect/limb_rig/beside = hands.seen_from(90)
+	smoke_check(beside != hands && beside.low && beside.pose == limb_floor_pose("on the back", turn(hands.facing, 90), hands.joints), "a player whose map is turned sees them lie from another side")
 	hands.get_up()
 	smoke_check(!hands.low && hands.on_ground, "they get up")
 	sleep(30)

@@ -230,6 +230,10 @@
 /obj/effect/limb_rig/proc/floor_mode()
 	return LIMBS_SITTING
 
+/// Returns TRUE for a mode that whoever rests on the ground goes on resting through.
+/obj/effect/limb_rig/proc/stays_on_ground(new_mode, datum/limb_routine/what)
+	return new_mode == floor_mode() || new_mode == LIMBS_WORKING || what?.on_ground
+
 /// Hides what hangs below the ground while the owner rests on it, such as the tails of a coat, or shows it again.
 /obj/effect/limb_rig/proc/ground_line(on)
 	for (var/obj/effect/limb_rig/R in rigs())

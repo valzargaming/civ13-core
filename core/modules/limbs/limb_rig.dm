@@ -1762,7 +1762,7 @@ var/global/list/limb_tracks_moving = null
 /obj/effect/limb_rig/proc/start(new_mode, hold = 1, new_wrist = null, datum/limb_routine/what = null)
 	. = ++run
 	end_routine()
-	if (on_ground && new_mode != floor_mode() && new_mode != LIMBS_WORKING && !what?.on_ground)
+	if (on_ground && !stays_on_ground(new_mode, what))
 		leave_floor() // jumped up to do something else
 	routine = what
 	mode = new_mode
