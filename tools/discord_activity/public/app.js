@@ -77,7 +77,7 @@ const coarse = matchMedia('(pointer: coarse)');
 const scene = new Scene(name => coarse.matches && spare(name));
 const fovCache = new Map(); // url -> decoded sprite
 let fovKey = '';
-let painter = null, drawer = null, news = [], changed = false;
+let painter = null, drawer = null, news = [], changed = false, still = false; // still: nothing moved when it was last drawn
 try { painter = new Painter(canvas); painter.onRestored = () => { for (const sprite of scene.pictures()) painter.add(sprite); changed = true; }; }
 catch {
   // No graphics chip to draw with: a worker draws each picture whole.
@@ -119,7 +119,10 @@ function draw(now) {
     drawer.postMessage({ news, dump: asDump(scene, now) });
     news = [];
   } else {
-    if (!changed && !scene.moving(now)) return;
+    // Once more after the last movement, so that whoever arrived stands still there.
+    const moves = scene.moving(now);
+    if (!changed && !moves && still) return;
+    still = !moves;
     const began = performance.now();
     painter.paint(scene, now, VIEW * fineness(now));
     count.ms += performance.now() - began;

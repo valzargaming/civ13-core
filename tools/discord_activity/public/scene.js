@@ -9,6 +9,7 @@ export const TILES = 15, TILE = 32, VIEW = TILES * TILE;
 const FLOAT_PLANE = -32767, RESET_COLOR = 2, RESET_TRANSFORM = 8, KEEP_TOGETHER = 32;
 const STEP_MS = 60; // how long a thing that moved is seen moving when the world doesn't say
 const MIDDLE = 24; // on a tilted screen the character stands this much under the middle, since walls reach up
+const WALK_GAP_MS = 200; // steps closer together than this are one walk
 const LEAVE_MS = 400; // tiles that scrolled out are kept until the view has caught up
 const BLENDS = { 0: 1, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5 }; // 1 overlay, 2 add, 3 subtract, 4 multiply, 5 inset
 /** The plane of the light: what is drawn there darkens what is under it. */
@@ -19,7 +20,7 @@ const tint = a => Array.isArray(a.color) ? colorMatrix(a.color) || null : compos
 
 /** A place that moves: it goes from where it is seen to where it is told over `ms`. */
 class Place {
-  constructor(x, y) { Object.assign(this, { x, y, fromX: x, fromY: y, start: 0, ms: 0 }); }
+  constructor(x, y) { Object.assign(this, { x, y, fromX: x, fromY: y, start: 0, ms: 0, walking: 0 }); }
   at(now) {
     const t = this.ms ? Math.min(1, (now - this.start) / this.ms) : 1;
     return [this.fromX + (this.x - this.fromX) * t, this.fromY + (this.y - this.fromY) * t];
@@ -27,6 +28,7 @@ class Place {
   go(x, y, now, ms) {
     if (x === this.x && y === this.y) return;
     const [seenX, seenY] = this.at(now), near = Math.max(Math.abs(x - this.x), Math.abs(y - this.y)) <= TILE * 1.5;
+    if (now - this.start > this.ms + WALK_GAP_MS) this.walking = now; // or the walk it was on goes on
     Object.assign(this, { fromX: near ? seenX : x, fromY: near ? seenY : y, x, y, start: now, ms: near ? ms : 0 });
   }
   moving(now) { return this.ms > 0 && now - this.start < this.ms; }
@@ -199,17 +201,17 @@ export class Scene {
   }
 
   /** The pieces of what somebody wears, seen from one side: {part: sprite}. New ones go to `cuts` for the painter. */
-  #outfit([look, bare, hem, wide], facing, maskKey = '') {
-    const key = `${maskKey} ${look} ${bare} ${hem} ${wide} ${facing}`;
+  #outfit([look, bare, hem, wide], { facing, masks: maskKey, size, fill }) {
+    const key = `${maskKey ?? ''} ${look} ${bare} ${hem} ${wide} ${facing}`;
     if (this.outfits.has(key)) return this.outfits.get(key);
     const activeMasks = (maskKey && this.maskSets[maskKey]) || this.masks;
     const pixels = (sprite, dir) => sprite.pixels[pictureAt(sprite, dir, sprite.since)], mask = part => pixels(activeMasks[part], facing);
     const all = this.tree(look, facing);
     // What goes with the head lies under the body in the look the land sends (/datum/limb_outfit).
     const head = all.filter(d => d.under), worn = all.filter(d => !d.under);
-    const made = cut(flat(worn, pixels), bare ? flat(this.tree(bare, facing).filter(d => !d.under), pixels) : null, hem, facing, mask);
-    if (head.length) made.gear = flat(head, pixels);
-    const sprites = Object.fromEntries(Object.entries(made).map(([part, rgba]) => [part, { width: TILE, height: TILE, dirs: { 2: [0] }, delays: [100], loop: 0, since: 0, pixels: [rgba] }]));
+    const made = cut(flat(worn, pixels, size), bare ? flat(this.tree(bare, facing).filter(d => !d.under), pixels, size) : null, hem, facing, mask, size, fill);
+    if (head.length) made.gear = flat(head, pixels, size);
+    const sprites = Object.fromEntries(Object.entries(made).map(([part, rgba]) => [part, { width: size, height: size, dirs: { 2: [0] }, delays: [100], loop: 0, since: 0, pixels: [rgba] }]));
     this.cuts.push(...Object.values(sprites));
     this.outfits.set(key, sprites);
     return sprites;
@@ -219,12 +221,13 @@ export class Scene {
   #limbs(limbs, id, add) {
     const activeMasks = (limbs.masks && this.maskSets[limbs.masks]) || this.masks;
     if (!activeMasks) return;
-    const a = this.appearances[id - 1], base = { plane: a.plane, layer: limbs.layer, dir: 2, blend: 1, group: null, width: TILE, height: TILE };
-    // How the body itself lies or leans, about the middle of its tile.
-    const t = a.transform ?? [1, 0, 0, 0, 1, 0], m = TILE / 2, ox = (a.pixel_x || 0) + (a.pixel_w || 0), oy = (a.pixel_y || 0) + (a.pixel_z || 0);
+    const size = limbs.size = activeMasks.torso?.width ?? TILE; // a large creature is cut from a large picture
+    const a = this.appearances[id - 1], base = { plane: a.plane, layer: limbs.layer, dir: 2, blend: 1, group: null, width: size, height: size };
+    // How the body itself lies or leans, about the middle of its picture.
+    const t = a.transform ?? [1, 0, 0, 0, 1, 0], m = size / 2, ox = (a.pixel_x || 0) + (a.pixel_w || 0), oy = (a.pixel_y || 0) + (a.pixel_z || 0);
     const own = [t[0], t[1], m + ox + t[2] - (t[0] + t[1]) * m, t[3], t[4], m + oy + t[5] - (t[3] + t[4]) * m];
     if (limbs.high && activeMasks.shadow) add({ ...base, sprite: activeMasks.shadow, matrix: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 90 / 255, 0, 0, 0, 0], affine: own });
-    const cut = limbs.look ? this.#outfit(limbs.look, limbs.facing, limbs.masks ?? '') : {};
+    const cut = limbs.look ? this.#outfit(limbs.look, limbs) : {};
     for (const [part, , color, app, dir] of limbs.pieces) {
       const tint = colorMatrix(color) || null, at = inner => now => chain(inner ? chain(inner, limbs.affine(part, now)) : limbs.affine(part, now), own);
       if (app) for (const draw of this.tree(app, dir)) add({ ...base, ...draw, plane: base.plane, layer: base.layer, group: null, matrix: composeMatrix(draw.matrix, tint), at: at(draw.affine) });
@@ -385,6 +388,11 @@ export function pictureAt(sprite, dir, now, since = undefined) {
   t %= sprite.length;
   for (let i = 0; i < steps.length; i++) if ((t -= sprite.delays[i]) < 0) return steps[i];
   return steps.at(-1);
+}
+
+/** The run of pictures a thing shows now, and since when: its movement state while it is on its way, as in the game. */
+export function shown({ draw, place, since }, now) {
+  return draw.sprite.walk && place?.moving?.(now) ? [draw.sprite.walk, place.walking] : [draw.sprite, since];
 }
 
 /** The scene as the dump byond-devtools' renderer reads, for a device that can't use paint.js. */

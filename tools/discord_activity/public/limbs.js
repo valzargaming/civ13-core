@@ -1,7 +1,7 @@
 // Moving limbs as the page draws them (code/modules/agent_control/agent_discord_limbs.dm): somebody dressed is drawn into
 // one picture, cut into pieces along the game's masks, and every piece goes where the game sends it. No drawing here.
-const SIZE = 32, NORTH = 1, SOUTH = 2, EAST = 4, WEST = 8;
-const FILL = 4, WIDE_ROW = 21; // /datum/limb_joints: how far trunk is moved in behind the near arm, and the row under the hands
+const SIZE = 32, NORTH = 1, SOUTH = 2, EAST = 4, WEST = 8; // SIZE: of a body, unless its masks are larger
+const FILL = 4, WIDE_ROW = 21; // /datum/limb_joints: how far trunk is moved in behind the near arm (or as the row says), and the row under the hands
 /** The affine map `inner` then `outer`, each [a, b, c, d, e, f]: x' = ax + by + c, y' = dx + ey + f. */
 export const chain = (i, o) => [o[0] * i[0] + o[1] * i[3], o[0] * i[1] + o[1] * i[4], o[0] * i[2] + o[1] * i[5] + o[2],
   o[3] * i[0] + o[4] * i[3], o[3] * i[1] + o[4] * i[4], o[3] * i[2] + o[4] * i[5] + o[5]];
@@ -50,7 +50,7 @@ class Piece {
 
 /** Somebody whose limbs move. */
 export class Limbs {
-  constructor() { Object.assign(this, { moves: new Map(), pieces: [], look: null, masks: null, facing: SOUTH, spot: [0, 0, 0] }); }
+  constructor() { Object.assign(this, { moves: new Map(), pieces: [], look: null, masks: null, size: SIZE, fill: FILL, facing: SOUTH, spot: [0, 0, 0] }); }
 
   /** Takes what the land told of them; tracks: every movement it has sent. */
   apply(row, tracks, now) {
@@ -65,6 +65,7 @@ export class Limbs {
     if (!row.pieces) return;
     this.facing = row.facing;
     this.look = row.look ?? null;
+    this.fill = row.fill ?? FILL;
     this.pieces = [...row.pieces].sort((a, b) => a[1] - b[1]);
   }
 
@@ -73,11 +74,11 @@ export class Limbs {
     return this.moves.get(part);
   }
 
-  /** Where a piece's own points go, from the bottom left of the body's tile. */
+  /** Where a piece's own points go, from the bottom left of the body's picture. */
   affine(part, now) {
-    // Both turn about the middle of the tile.
+    // Both turn about the middle of the body's picture.
     const pm = this.moves.get(part)?.at(now) ?? REST, bm = this.moves.get('body')?.at(now) ?? REST;
-    const [a, b, c, d, e, f] = chain(pm, bm), m = SIZE / 2;
+    const [a, b, c, d, e, f] = chain(pm, bm), m = this.size / 2;
     return [a, b, m + c - (a + b) * m + this.spot[0], d, e, m + f - (d + e) * m + this.spot[1]];
   }
 
@@ -85,7 +86,7 @@ export class Limbs {
   moving(now) { for (const move of this.moves.values()) if (move.moving(now)) return true; return false; }
 }
 
-const blank = () => new Uint8Array(SIZE * SIZE * 4);
+const blank = size => new Uint8Array(size * size * 4);
 /** Lays one colour over the pixel at i. */
 function over(to, i, r, g, b, a) {
   if (!a) return;
@@ -96,18 +97,18 @@ function over(to, i, r, g, b, a) {
   to[i + 3] = all;
 }
 
-/** Draws pictures of an appearance (Scene.tree) that need no turn into one tile, the lowest layer first. first(sprite, dir) gives the pixels. */
-export function flat(draws, first) {
-  const out = blank();
+/** Draws pictures of an appearance (Scene.tree) that need no turn into one picture of `size`, the lowest layer first. first(sprite, dir) gives the pixels. */
+export function flat(draws, first, size = SIZE) {
+  const out = blank(size);
   for (const { sprite, dir, affine, matrix, width, height } of [...draws].sort((p, q) => p.layer - q.layer)) {
     const from = sprite && first(sprite, dir);
     if (!from) continue;
     const left = Math.round(affine[2]), low = Math.round(affine[5]);
-    const yBase = SIZE - low - height;
-    const y0 = Math.max(0, -yBase), y1 = Math.min(height, SIZE - yBase);
-    const x0 = Math.max(0, -left), x1 = Math.min(width, SIZE - left);
+    const yBase = size - low - height;
+    const y0 = Math.max(0, -yBase), y1 = Math.min(height, size - yBase);
+    const x0 = Math.max(0, -left), x1 = Math.min(width, size - left);
     for (let y = y0; y < y1; y++) {
-      const tyRow = (yBase + y) * SIZE, syRow = y * width;
+      const tyRow = (yBase + y) * size, syRow = y * width;
       for (let x = x0; x < x1; x++) {
         const k = (syRow + x) * 4, a0 = from[k + 3];
         if (!a0) continue;
@@ -132,14 +133,15 @@ export function flat(draws, first) {
 /**
  * The pieces of a body drawn into one picture, as /datum/limb_outfit cuts them: {part: pixels}. bare: the same without
  * what covers the hands, or null; hem: the first row under a skirt, 0 for none; masks(part) gives the pixels of a mask.
+ * fill: how far trunk is moved in behind the near arm.
  */
-export function cut(whole, bare, hem, facing, masks) {
+export function cut(whole, bare, hem, facing, masks, size = SIZE, fill = FILL) {
   const out = {}, side = facing === EAST ? 1 : facing === WEST ? -1 : 0;
-  const keep = (from, mask, y0 = 0, y1 = SIZE, shift = 0) => {
-    const to = blank();
-    const x0 = Math.max(0, -shift), x1 = Math.min(SIZE, SIZE - shift);
+  const keep = (from, mask, y0 = 0, y1 = size, shift = 0) => {
+    const to = blank(size);
+    const x0 = Math.max(0, -shift), x1 = Math.min(size, size - shift);
     for (let y = y0; y < y1; y++) {
-      const row = y * SIZE;
+      const row = y * size;
       for (let x = x0; x < x1; x++) {
         const at = (row + x) * 4, ma = mask[at + 3];
         if (!ma) continue;
@@ -152,27 +154,27 @@ export function cut(whole, bare, hem, facing, masks) {
     }
     return to;
   };
-  const legY0 = hem ? Math.max(0, Math.min(SIZE, hem)) : 0;
-  const trunkY1 = bare ? WIDE_ROW : SIZE;
+  const legY0 = hem ? Math.max(0, Math.min(size, hem)) : 0;
+  const trunkY1 = bare ? WIDE_ROW : size;
   for (const part of ['head', 'r_upper', 'l_upper']) out[part] = keep(whole, masks(part));
   for (const part of ['r_fore', 'l_fore']) out[part] = keep(bare ?? whole, masks(part));
-  for (const part of ['r_thigh', 'r_shin', 'l_thigh', 'l_shin']) out[part] = keep(whole, masks(part), legY0, SIZE);
+  for (const part of ['r_thigh', 'r_shin', 'l_thigh', 'l_shin']) out[part] = keep(whole, masks(part), legY0, size);
   out.torso = keep(whole, masks('torso'), 0, trunkY1);
-  if (hem) out.r_skirt = out.l_skirt = keep(whole, masks(bare ? 'lower_wide' : 'lower'), 0, Math.max(0, Math.min(SIZE, hem)));
-  out.fill = keep(whole, masks('fill'), 0, SIZE, side * FILL);
+  if (hem) out.r_skirt = out.l_skirt = keep(whole, masks(bare ? 'lower_wide' : 'lower'), 0, Math.max(0, Math.min(size, hem)));
+  out.fill = keep(whole, masks('fill'), 0, size, side * fill);
   if (side) {
     // At the near arm's own edge what hangs on the back stays there: a pack or a cloak.
-    const near = side > 0 ? 'r' : 'l', arm0 = masks(`${near}_upper`), arm1 = masks(`${near}_fore`), torso = out.torso, fill = out.fill, filled = blank();
-    const bx0 = Math.max(0, side), bx1 = Math.min(SIZE, SIZE + side);
-    for (let y = 0; y < SIZE; y++) {
-      const row = y * SIZE;
-      for (let x = 0; x < SIZE; x++) {
+    const near = side > 0 ? 'r' : 'l', arm0 = masks(`${near}_upper`), arm1 = masks(`${near}_fore`), torso = out.torso, behind = out.fill, filled = blank(size);
+    const bx0 = Math.max(0, side), bx1 = Math.min(size, size + side);
+    for (let y = 0; y < size; y++) {
+      const row = y * size;
+      for (let x = 0; x < size; x++) {
         const at = (row + x) * 4;
         if (x >= bx0 && x < bx1 && (arm0[at + 3] || arm1[at + 3])) {
           const k = (row + x - side) * 4;
           over(filled, at, torso[k], torso[k + 1], torso[k + 2], torso[k + 3]);
         }
-        over(filled, at, fill[at], fill[at + 1], fill[at + 2], fill[at + 3]);
+        over(filled, at, behind[at], behind[at + 1], behind[at + 2], behind[at + 3]);
       }
     }
     out.fill = filled;

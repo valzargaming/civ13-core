@@ -1,7 +1,7 @@
 // Draws a scene (scene.js) with the device's graphics chip, the way a game client composes its
 // map: planes, plane masters, blend modes and colour matrices. Everything is redrawn each time,
 // so a walk is seen sliding between two frames of the game.
-import { LIGHT, maptextLines, pictureAt, VIEW } from './scene.js';
+import { LIGHT, maptextLines, pictureAt, shown, VIEW } from './scene.js';
 import { RAISED } from './tilt.js';
 
 const SHEET = 1024, GAP = 1, FLOATS = 36, MOST = 12000;
@@ -48,7 +48,14 @@ void main() {
 const PLAIN = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0];
 
 /** The pictures of a sprite as RGBA bytes, kept for pointing at them too. */
-export const unpack = sprite => { sprite.pixels = sprite.pictures.map(text => Uint8Array.from(atob(text), c => c.charCodeAt(0))); sprite.pictures = null; };
+export const unpack = sprite => {
+  sprite.pixels = sprite.pictures.map(text => Uint8Array.from(atob(text), c => c.charCodeAt(0)));
+  sprite.pictures = null;
+  if (sprite.walk) unpack(sprite.walk);
+};
+
+/** Where the picture a thing shows now lies on the sheets. */
+const spotOf = (item, now) => { const [run, since] = shown(item, now); return run.spots?.[pictureAt(run, item.draw.dir, now, since)]; };
 
 export class Painter {
   /** Throws where the browser has no WebGL 2. */
@@ -139,7 +146,9 @@ export class Painter {
     return [row[1], row[2], row[0]];
   }
 
-  add(sprite) { sprite.spots = sprite.pixels.map(pixels => this.#put(sprite.width, sprite.height, pixels)); }
+  add(sprite) {
+    for (const run of [sprite, sprite.walk]) if (run) run.spots = run.pixels.map(pixels => this.#put(sprite.width, sprite.height, pixels));
+  }
 
   /** Words over a thing or on the HUD, drawn once and kept as a picture. */
   #text(draw) {
@@ -215,7 +224,7 @@ export class Painter {
     for (const sprite of scene.cuts.splice(0)) this.add(sprite);
     let n = 0, run = null;
     for (const item of list) {
-      const { draw } = item, spot = draw.text ? this.#text(draw) : draw.sprite.spots?.[pictureAt(draw.sprite, draw.dir, now, item.since)];
+      const { draw } = item, spot = draw.text ? this.#text(draw) : spotOf(item, now);
       if (!spot || n === MOST) continue;
       const [x, y] = scene.spot(item, corner, now), [a, b, c, d, e, f] = scene.shape(item, now), m = draw.matrix ?? PLAIN, o = n * FLOATS;
       const left = snap(x + c), low = snap(y + f), reach = draw.width + draw.height;

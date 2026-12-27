@@ -53,7 +53,7 @@ export class IconFiles {
   }
 }
 
-const MOVING_BYTES = 1024 * 1024; // a longer animation is shown as its first frame
+const MOVING_BYTES = 1280 * 1024; // a longer animation is shown as its first frame
 
 /** One run of a state: [[frame, milliseconds]], played back as well for a state that rewinds. */
 function run(state) {
@@ -66,12 +66,18 @@ function run(state) {
 
 /**
  * The pictures of one icon state: {icon, state, width, height, dirs: {dir: [picture number per step]},
- * delays: [milliseconds per step], loop, pictures: [base64 RGBA]}.
+ * delays: [milliseconds per step], loop, pictures: [base64 RGBA]}. walk: the same of its movement state, which
+ * shows while the thing is on its way from one tile to the next.
  */
 export function spriteOf(icon, number, name) {
   // As in the game: a state the icon doesn't have shows its unnamed one, which is all a blended body has.
   const state = icon.findState(name) ?? icon.findState('');
   if (!state) return null;
+  const moving = icon.findState(name, { movement: true });
+  return { icon: number, state: name, width: icon.width, height: icon.height, ...picturesOf(icon, state), ...(moving && { walk: picturesOf(icon, moving) }) };
+}
+
+function picturesOf(icon, state) {
   const facing = DIRS.filter(dir => icon.frameIndex(state, dir, 1, { display: true }) >= 0);
   let steps = run(state);
   if ((state.frames ?? 1) * (state.dirs ?? 1) * icon.width * icon.height * 4 > MOVING_BYTES) steps = steps.slice(0, 1);
@@ -83,7 +89,7 @@ export function spriteOf(icon, number, name) {
       return seen.get(at);
     });
   }
-  return { icon: number, state: name, width: icon.width, height: icon.height, dirs, delays: steps.map(([, ms]) => ms), loop: state.loop || 0, pictures };
+  return { dirs, delays: steps.map(([, ms]) => ms), loop: state.loop || 0, pictures };
 }
 
 /** The first picture of an icon state as a PNG file, or null. */
