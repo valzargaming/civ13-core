@@ -2744,10 +2744,58 @@ var/global/smoke_failed = FALSE
 	var/list/opt_state = json_decode(cvc.state("[voice_key]a"))
 	smoke_check(opt_state["mode"] == "shout" && opt_state["self_mute"] == 1 && opt_state["self_deaf"] == 1 && opt_state["in_game_volume"] == 135 && opt_state["radio_talk"] == 1 && opt_state["radio_freq"] == "145.9" && opt_state["muffle"]["123456789012345672"] == 65, "discord_voice emits opted-in control fields in state()")
 	var/list/mat_p = cvc.voice_matrix()
-	smoke_check(DISCORD_VOICE_MATRIX_MAX == 128 && mat_p["123456789012345671"]["123456789012345672"]["channel"] == "t" && mat_p["123456789012345672"]["123456789012345671"]["channel"] == "p", "voice_matrix distinguishes proximity and team_talk channels")
+	var/saw_prox_ba = FALSE
+	var/saw_team_ba = FALSE
+	var/saw_prox_ab = FALSE
+	var/saw_team_ab = FALSE
+	for (var/list/edge in mat_p)
+		if (edge["s"] == "bob" && edge["l"] == "alice" && edge["c"] == "p" && edge["m"] == 65 && edge["g"] > 0)
+			saw_prox_ba = TRUE
+		if (edge["s"] == "bob" && edge["l"] == "alice" && edge["c"] == "t" && edge["g"] == 100)
+			saw_team_ba = TRUE
+		if (edge["s"] == "alice" && edge["l"] == "bob" && edge["c"] == "p" && edge["m"] == 65 && edge["g"] > 0)
+			saw_prox_ab = TRUE
+		if (edge["s"] == "alice" && edge["l"] == "bob" && edge["c"] == "t" && edge["g"] == 100)
+			saw_team_ab = TRUE
+	smoke_check(DISCORD_VOICE_MATRIX_MAX == 128 && saw_prox_ba && saw_team_ba && saw_prox_ab && saw_team_ab, "voice_matrix emits flat ckey edges for proximity and team channels simultaneously without requiring held team_talk")
 	cvc.radio_map = list("123456789012345672" = 90)
-	var/list/mat_r = json_decode(cvc.roster_body())["matrix"]
-	smoke_check(mat_r["123456789012345671"]["123456789012345672"]["channel"] == "r", "voice_matrix routes radio_audible and roster_body includes matrix when opted in")
+	var/list/mat_body = json_decode(cvc.roster_body())
+	var/list/mat_r = mat_body["matrix"]
+	var/saw_radio_ba = FALSE
+	var/saw_prox_with_radio_ba = FALSE
+	for (var/list/edge in mat_r)
+		if (edge["s"] == "bob" && edge["l"] == "alice" && edge["c"] == "r" && edge["g"] == 90)
+			saw_radio_ba = TRUE
+		if (edge["s"] == "bob" && edge["l"] == "alice" && edge["c"] == "p" && edge["g"] > 0)
+			saw_prox_with_radio_ba = TRUE
+	smoke_check(mat_body["gen"] >= 1 && saw_radio_ba && saw_prox_with_radio_ba, "voice_matrix emits radio alongside proximity in flat ckey format and roster_body includes gen")
+	// Vehicle / container interior hearing via voice_turf().
+	var/obj/smoke_item/vc_pod = new(locate(1, 1, 1))
+	vc_m1.loc = vc_pod
+	var/list/pod_hear = cvc.audible_detailed(vc_m1)
+	smoke_check(pod_hear["hear"]["123456789012345672"] > 0, "audible_detailed resolves voice_turf for mobs inside vehicles or containers")
+	vc_m1.loc = locate(1, 1, 1)
+	qdel(vc_pod)
+	// Cross-world transfer carry_link + redirect response on detach.
+	cvc.attach(vc_c1, "[voice_key]a", TRUE)
+	var/carried_url = cvc.carry_link(vc_c1, "byond://play.example.org:1720?foo=1")
+	smoke_check(findtext(carried_url, "civ13_voice=[voice_key]a") && findtext(carried_url, "civ13_age=1"), "carry_link appends voice key and confirmed age to transfer URL")
+	cvc.detach(vc_c1)
+	var/list/redir_reply = json_decode(cvc.handle_topic(list("civ13_voice_state" = cvc.poll_id("[voice_key]a"))))
+	smoke_check(redir_reply["ready"] == 0 && islist(redir_reply["redirect"]) && redir_reply["redirect"]["host"] == "play.example.org" && redir_reply["redirect"]["port"] == 1720, "handle_topic returns redirect target after carry_link detach")
+	// Monotonic roster_gen on roster_tick() with coalescing of unchanged content.
+	cvc.posted_bodies = list()
+	cvc.roster_tick()
+	sleep(1)
+	var/first_gen = cvc.posted_bodies.len >= 1 ? json_decode(cvc.posted_bodies[1])["gen"] : 0
+	cvc.roster_tick()
+	sleep(1)
+	var/coalesced_count = cvc.posted_bodies.len
+	cvc.last_roster_at -= cvc.roster_keepalive
+	cvc.roster_tick()
+	sleep(1)
+	var/second_gen = cvc.posted_bodies.len >= 2 ? json_decode(cvc.posted_bodies[2])["gen"] : 0
+	smoke_check(coalesced_count == 1 && first_gen == 1 && second_gen == 2, "roster_tick sends strictly monotonic gen while coalescing unchanged rosters")
 	deltimer(cvc.roster_timer)
 	cvc.roster_timer = null
 	qdel(vc_wall)
@@ -4568,6 +4616,13 @@ var/global/smoke_failed = FALSE
 	var/list/held_actions = null
 	var/list/radio_map = null
 	var/muffle_pct = 0
+	var/list/posted_bodies = null
+
+/datum/discord_voice/smoke_controls/post(body)
+	if (islist(posted_bodies))
+		posted_bodies += body
+		return json_encode(list("ids" = list("alice" = "123456789012345671", "bob" = "123456789012345672")))
+	return ..()
 
 /datum/discord_voice/smoke_controls/speaker_id(mob/M)
 	if (istype(M, /mob/smoke_traveller))
