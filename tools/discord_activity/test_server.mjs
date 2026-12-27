@@ -1191,3 +1191,102 @@ test('supports multi-dir icon_dirs/sound_dirs, custom limb_masks/mask_sets, TGUI
     await rm(fortRoot, { recursive: true, force: true });
   }
 });
+
+test('proxies authenticated POST /api/translate to loopback translator_url with bounds checks', async () => {
+  const goodCfg = { application_id: APP, public_key: PUBLIC, group_root: 'a', devtools: 'b' };
+  assert.equal(checkConfig(goodCfg).translator_url, null);
+  assert.equal(checkConfig({ ...goodCfg, translator_url: 'http://127.0.0.1:45305/' }).translator_url, 'http://127.0.0.1:45305');
+  assert.equal(checkConfig({ ...goodCfg, translator_url: 'http://localhost:45306' }).translator_url, 'http://localhost:45306');
+  for (const bad of ['https://127.0.0.1:45305', 'http://example.com:45305', 'http://127.0.0.1', 'http://127.0.0.1:45305/translate', 'ftp://127.0.0.1:45305']) {
+    assert.throws(() => checkConfig({ ...goodCfg, translator_url: bad }), bad);
+  }
+  assert.deepEqual(parseCliArgs(['--config', 'c.json', '--translator-url', 'http://127.0.0.1:45305']).overrides, {
+    translator_url: 'http://127.0.0.1:45305',
+  });
+
+  // Unconfigured server returns 503 for authenticated callers and 401 for unauthenticated callers.
+  const offApp = await createApp(
+    { port: 0, application_id: APP, public_key: PUBLIC, group_root: tempRoot, servers: [SERVER] },
+    { decodeDmi: mockDecodeDmi, ingameRender: 'export {};', profileOrigin: null },
+  );
+  const offBase = await listenApp(offApp);
+  try {
+    assert.equal((await fetch(`${offBase}/api/translate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'hola', target: 'en' }),
+    })).status, 401);
+    const unconf = await fetch(`${offBase}/api/translate`, {
+      method: 'POST',
+      headers: { ...signedHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'hola', target: 'en' }),
+    });
+    assert.equal(unconf.status, 503);
+    assert.equal((await unconf.json()).error, 'unconfigured');
+  } finally {
+    await closeApp(offApp);
+  }
+
+  // Configured server proxies valid requests and enforces auth and size limits.
+  const seen = [];
+  const translatorSrv = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      seen.push({ method: req.method, url: req.url, body: JSON.parse(body || '{}') });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ source: 'es', translation: 'hello friends' }));
+    });
+  });
+  await new Promise(resolve => translatorSrv.listen(0, '127.0.0.1', resolve));
+  const onApp = await createApp(
+    {
+      port: 0,
+      application_id: APP,
+      public_key: PUBLIC,
+      group_root: tempRoot,
+      servers: [SERVER],
+      translator_url: `http://127.0.0.1:${translatorSrv.address().port}`,
+    },
+    { decodeDmi: mockDecodeDmi, ingameRender: 'export {};', profileOrigin: null },
+  );
+  const onBase = await listenApp(onApp);
+  try {
+    const ok = await fetch(`${onBase}/api/translate`, {
+      method: 'POST',
+      headers: { ...signedHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'hola amigos', source: 'es', target: 'en' }),
+    });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { source: 'es', translation: 'hello friends' });
+    assert.deepEqual(seen[0], { method: 'POST', url: '/translate', body: { text: 'hola amigos', target: 'en', source: 'es' } });
+
+    const tooLong = await fetch(`${onBase}/api/translate`, {
+      method: 'POST',
+      headers: { ...signedHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'a'.repeat(501), target: 'en' }),
+    });
+    assert.equal(tooLong.status, 413);
+
+    const tooBig = await fetch(`${onBase}/api/translate`, {
+      method: 'POST',
+      headers: { ...signedHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'a'.repeat(3000), target: 'en' }),
+    });
+    assert.equal(tooBig.status, 413);
+
+    const badLang = await fetch(`${onBase}/api/translate`, {
+      method: 'POST',
+      headers: { ...signedHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'hola', target: 'english' }),
+    });
+    assert.equal(badLang.status, 400);
+  } finally {
+    await closeApp(onApp);
+    translatorSrv.close();
+  }
+
+  const playJs = await readFile(new URL('./public/play.js', import.meta.url), 'utf8');
+  assert.match(playJs, /\/api\/translate/);
+  assert.match(playJs, /export async function translateText/);
+});

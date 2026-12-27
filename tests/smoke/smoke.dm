@@ -112,6 +112,19 @@
 /datum/core_hooks/smoke_http/http_request(method, url, body = "", list/headers = null)
 	return server ? server.handle(method, url, body, headers) : null
 
+/datum/core_hooks/smoke_bridge_post
+	var/posts = 0
+	var/last_url = null
+	var/last_body = null
+	var/list/last_headers = null
+
+/datum/core_hooks/smoke_bridge_post/http_post(url, body = "", list/headers = null)
+	posts++
+	last_url = url
+	last_body = body
+	last_headers = islist(headers) ? headers.Copy() : null
+	return "{\"ok\":true}"
+
 /datum/core_hooks/smoke_regions
 	var/list/alerts = list()
 	var/saving = FALSE
@@ -5683,3 +5696,42 @@ var/global/list/smoke_heap_log = null
 	qdel(ear)
 	qdel(pilot)
 	qdel(other_mob)
+
+	// 7. Unified bucket-wheel runechat scheduler (core/modules/chat/runechat.dm)
+	var/datum/runechat_wheel/rw = new(16, 2)
+	rw.max_per_speaker = 2
+	rw.max_total = 3
+	rw.wrap_cache_limit = 4
+	var/datum/smoke_entry/sp1 = new("sp1", "red")
+	var/datum/smoke_entry/sp2 = new("sp2", "blue")
+	var/datum/chat_caption/c1 = rw.add_caption(sp1, "hello world from the wheel", 4, "#FFFFFF", null, null, 100, 12)
+	var/datum/chat_caption/c2 = rw.add_caption(sp1, "hello world from the wheel", 6, "#EEEEEE", null, null, 100, 12)
+	smoke_check(istype(c1) && istype(c2) && rw.wrap_hits == 1 && rw.wrap_misses == 1 && findtext(c1.wrapped_text, "\n"), "runechat wheel wraps captions and reuses pre-wrapped text cache")
+	var/datum/chat_caption/c3 = rw.add_caption(sp1, "third line evicts first", 6, "#DDDDDD", null, null, 100, 20)
+	smoke_check(istype(c3) && rw.captions_for(sp1).len == 2 && rw.evicted_total == 1, "runechat wheel enforces per-speaker caption cap")
+	rw.add_caption(sp2, "speaker two first", 6, "#AAAAFF", null, null, 100, 20)
+	rw.add_caption(sp2, "speaker two second", 6, "#8888FF", null, null, 100, 20)
+	smoke_check(rw.active_count == 3 && rw.evicted_total == 2, "runechat wheel enforces global active caption cap")
+	var/list/exp1 = rw.tick(106)
+	smoke_check(exp1.len == 3 && rw.active_count == 0 && rw.expired_total == 3, "runechat wheel expires due captions without spawn coroutines")
+	rw.add_caption(sp1, "cleanup test", 10, "#FFFFFF", null, null, 110, 20)
+	smoke_check(rw.clear_speaker(sp1) == 1 && rw.active_count == 0, "runechat wheel clear_speaker removes speaker captions")
+	qdel(rw)
+	qdel(sp1)
+	qdel(sp2)
+
+	// 8. Discord bridge opt-in authenticated POST mode (core/modules/discord/discord_bridge.dm)
+	var/datum/core_hooks/prev_hooks = core_hooks_instance
+	var/datum/core_hooks/smoke_bridge_post/post_hooks = new
+	core_hooks_instance = post_hooks
+	var/datum/discord_bridge/pb = new
+	pb.use_post = TRUE
+	pb.configure("http://127.0.0.1:9999/webhook", "secret-key-123")
+	smoke_check(pb.send("chat_say", list("msg" = "hi")), "discord_bridge queues authenticated POST payload when use_post = TRUE")
+	sleep(1)
+	smoke_check(post_hooks.posts == 1 && post_hooks.last_url == "http://127.0.0.1:9999/webhook" && !findtext(post_hooks.last_url, "secret-key-123") && islist(post_hooks.last_headers) && post_hooks.last_headers["X-Webhook-Key"] == "secret-key-123" && post_hooks.last_headers["Content-Type"] == "application/json", "discord_bridge POST sends X-Webhook-Key header with no key in URL")
+	var/list/decoded_post = json_decode(post_hooks.last_body)
+	smoke_check(islist(decoded_post) && decoded_post["method"] == "chat_say" && decoded_post["data"]["msg"] == "hi", "discord_bridge POST body contains method and data JSON")
+	core_hooks_instance = prev_hooks
+	qdel(pb)
+	qdel(post_hooks)

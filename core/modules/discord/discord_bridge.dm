@@ -39,6 +39,8 @@ var/global/datum/discord_bridge/discord_bridge_instance = null
 /datum/discord_bridge
 	/// Folder of the bot's record files, ending in "/".
 	var/record_dir = "SQL/"
+	/// Opt-in authenticated POST mode: sends JSON payloads with X-Webhook-Key header instead of GET ?key=...
+	var/use_post = FALSE
 	var/tmp/address = null
 	var/tmp/key = null
 	var/tmp/list/queue = null
@@ -87,9 +89,13 @@ var/global/datum/discord_bridge/discord_bridge_instance = null
 	var/static/regex/name = regex(@"^[a-z0-9_]+$")
 	return name.Find(method) ? TRUE : FALSE
 
-/// The request text for method and data.
+/// The request text for method and data (legacy GET mode).
 /datum/discord_bridge/proc/query_for(method, list/data)
 	return "[address]?key=[url_encode(key)]&method=[method]&data=[url_encode(json_encode(data))]"
+
+/// The JSON payload list for method and data (authenticated POST mode).
+/datum/discord_bridge/proc/post_payload_for(method, list/data)
+	return list("method" = method, "data" = data)
 
 /// Queues one request to the bot. Does nothing while the bridge is off. TRUE when queued.
 /datum/discord_bridge/proc/send(method, list/data)
@@ -98,11 +104,16 @@ var/global/datum/discord_bridge/discord_bridge_instance = null
 	if (!islist(data))
 		data = list()
 	data = context(data, method)
+	if (use_post)
+		return enqueue(post_payload_for(method, data))
 	return enqueue(query_for(method, data))
 
 /// Adds a request to the queue, dropping the oldest when full. TRUE when queued.
-/datum/discord_bridge/proc/enqueue(query)
-	if (!istext(query) || !length(query))
+/datum/discord_bridge/proc/enqueue(request)
+	if (islist(request))
+		if (!length(request))
+			return FALSE
+	else if (!istext(request) || !length(request))
 		return FALSE
 	LAZYINITLIST(queue)
 	if (queue.len >= DISCORD_BRIDGE_QUEUE_LIMIT)
@@ -110,7 +121,7 @@ var/global/datum/discord_bridge/discord_bridge_instance = null
 		dropped++
 		if (dropped == 1 || !(dropped % 100))
 			core_hooks().log_core("Discord bridge: the bot is not keeping up; [dropped] requests dropped so far.")
-	queue += query
+	queue += list(request)
 	if (!running)
 		running = TRUE
 		drain()
@@ -160,8 +171,10 @@ var/global/datum/discord_bridge/discord_bridge_instance = null
 	running = FALSE
 
 /// Sends one request. TRUE when the bot answered. Sleeps.
-/datum/discord_bridge/proc/deliver(query)
-	return !isnull(core_hooks().http_get(query))
+/datum/discord_bridge/proc/deliver(request)
+	if (islist(request))
+		return !isnull(core_hooks().http_post(address, json_encode(request), list("X-Webhook-Key" = key, "Content-Type" = "application/json")))
+	return !isnull(core_hooks().http_get(request))
 
 /// One line for staff status panels.
 /datum/discord_bridge/proc/summary()

@@ -128,6 +128,11 @@ or environment variables:
 | Hotel static dir | `hotel_dir` | `--hotel-dir` | `DISCORD_ACTIVITY_HOTEL_DIR` | `<plugin_dir>/hotel` |
 | Extra static dirs | `public_dirs` | `--public-dir` | `DISCORD_ACTIVITY_PUBLIC_DIRS` | `[]` |
 | Fallback repo root | `repo_root` | `--repo-root` | - | `../..` |
+| Chat translator proxy | `translator_url` | `--translator-url` | - | `null` |
+
+When `translator_url` is set to a loopback HTTP URL (`http://127.0.0.1:<port>` or `http://localhost:<port>`),
+authenticated browser and Discord Activity sessions can call `POST /api/translate` with `{ text, source, target }`
+(bounded size and timeout) without routing translation through DreamDaemon `world/Topic`.
 
 `planners` and `hotel` are loaded dynamically at startup when configured; if the plugin modules
 or static folders are absent on disk, startup continues cleanly with those features disabled.

@@ -1040,6 +1040,54 @@ function chat(...lines) {
 }
 /** Something the app itself says. */
 const tell = text => { if (text) chat(el('span', { className: 'g-notice', textContent: text })); };
+// --- Browser chat translation proxy (/api/translate) ---
+let translateEnabled = false;
+export function setTranslateEnabled(on) { translateEnabled = Boolean(on); }
+export async function translateText(text, target = 'en', source = null) {
+  const cleanText = String(text ?? '').trim();
+  if (!cleanText) return { error: 'bad_request' };
+  const body = { text: cleanText, target: String(target ?? 'en').toLowerCase() };
+  if (source && source !== 'auto') body.source = String(source).toLowerCase();
+  const res = await fetch('/api/translate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return res.json();
+}
+function attachTranslateButton(row) {
+  if (!translateEnabled || !row) return;
+  const span = row.querySelector?.('.g-chat-tr');
+  if (!span || row.querySelector?.('.translate-btn')) return;
+  const btn = el('button', {
+    type: 'button',
+    className: 'link translate-btn',
+    textContent: 'Translate',
+    onclick: async () => {
+      const original = span.textContent ?? '';
+      if (!original.trim()) return;
+      btn.disabled = true;
+      try {
+        const answer = await translateText(original, (navigator.language || 'en').slice(0, 2).toLowerCase() || 'en');
+        if (answer?.error) { tell(answer.message || 'Translation failed.'); return; }
+        if (answer?.translation && answer.translation !== original) {
+          row.append(el('small', { className: 'g-translated', textContent: ` [${answer.source}: ${answer.translation}]` }));
+        }
+        btn.remove();
+      } catch {
+        tell('Translation failed.');
+      } finally {
+        btn.disabled = false;
+      }
+    },
+  });
+  row.append(' ', btn);
+}
+$('log')?.addEventListener?.('click', event => {
+  if (!translateEnabled) return;
+  const row = event.target?.closest?.('#log > div');
+  if (row) attachTranslateButton(row);
+});
 const said = () => {
   $('words').value = '';
   suggest();

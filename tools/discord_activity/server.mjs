@@ -38,6 +38,8 @@ export const DEFAULT_ICON_DIRS = ['icons'];
 export const DEFAULT_SOUND_DIRS = ['sound'];
 const REJOIN_MS = 10000;  // how often a view of a saved character looks for one being played
 const MAX_BODY = 1024, MAX_DESIGN = 32768, MAX_PLAY = 32768;
+const MAX_TRANSLATE_BODY = 2048, MAX_TRANSLATE_TEXT = 500, MAX_TRANSLATE_REPLY = 16384, TRANSLATE_TIMEOUT_MS = 5000;
+const LANG_CODE = /^[a-z]{2}$/;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 export const PROFILE_ORIGIN = process.env.DISCORD_ACTIVITY_PROFILE_ORIGIN !== undefined
   ? (process.env.DISCORD_ACTIVITY_PROFILE_ORIGIN || null)
@@ -229,6 +231,19 @@ function checkOrigin(value, label) {
   return url.origin;
 }
 
+function checkTranslatorUrl(value) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string') throw new Error('translator_url must be a loopback http URL');
+  let url;
+  try { url = new URL(value); } catch { throw new Error('translator_url must be a loopback http URL'); }
+  const port = Number(url.port);
+  const isLoopback = url.hostname === '127.0.0.1' || url.hostname === 'localhost';
+  if (url.protocol !== 'http:' || !isLoopback || !Number.isInteger(port) || port < 1 || port > 65535 || url.username || url.password || url.search || url.hash || (url.pathname !== '/' && url.pathname !== '')) {
+    throw new Error('translator_url must be http://127.0.0.1:<port> or http://localhost:<port>');
+  }
+  return url.origin;
+}
+
 function checkCookieName(value, label) {
   if (typeof value !== 'string' || !COOKIE_NAME.test(value)) throw new Error(`${label} must be a valid cookie name`);
   return value;
@@ -324,6 +339,7 @@ export function checkConfig(raw, defaults = {}) {
   if (c.hotel !== null && !(typeof c.hotel === 'string' && GAME_ID.test(c.hotel))) throw new Error('hotel must be the id of the land the hotel is in');
   if (c.hotel_root !== null && (typeof c.hotel_root !== 'string' || !c.hotel_root)) throw new Error('hotel_root must be a folder');
   c.public_url = c.public_url !== null ? checkOrigin(c.public_url, 'public_url') : null;
+  c.translator_url = checkTranslatorUrl(c.translator_url ?? defaults.translatorUrl ?? null);
   c.profile_origin = c.profile_origin !== undefined ? checkOrigin(c.profile_origin, 'profile_origin') : (defaults.profileOrigin !== undefined ? checkOrigin(defaults.profileOrigin, 'profile_origin') : PROFILE_ORIGIN);
   c.session_cookie = checkCookieName(c.session_cookie ?? defaults.sessionCookie ?? SESSION_COOKIE, 'session_cookie');
   c.state_cookie = checkCookieName(c.state_cookie ?? defaults.stateCookie ?? STATE_COOKIE, 'state_cookie');
@@ -1391,6 +1407,45 @@ export async function createApp(raw, options = {}) {
         return send(req, res, 200, { error: error.code, message: SAID.has(error.code) && error.message || MESSAGES.offline });
       } finally { if (name !== null) verifying.delete(user); }
     }
+    if (req.method === 'POST' && url.pathname === '/api/translate') {
+      if (!config.translator_url) return send(req, res, 503, { error: 'unconfigured', message: 'Translation is not configured for this server.' });
+      let rawText = '';
+      try {
+        for await (const chunk of req) {
+          rawText += chunk;
+          if (Buffer.byteLength(rawText, 'utf8') > MAX_TRANSLATE_BODY) return send(req, res, 413, { error: 'too_large', message: 'Translation request is too large.' });
+        }
+      } catch {
+        return send(req, res, 400, { error: 'bad_request' });
+      }
+      let body;
+      try { body = JSON.parse(rawText || '{}'); } catch { return send(req, res, 400, { error: 'bad_request' }); }
+      const text = typeof body?.text === 'string' ? body.text.trim() : '';
+      const target = typeof body?.target === 'string' ? body.target.trim().toLowerCase() : '';
+      const rawSource = typeof body?.source === 'string' ? body.source.trim().toLowerCase() : '';
+      if (!text || !LANG_CODE.test(target)) return send(req, res, 400, { error: 'bad_request' });
+      if (text.length > MAX_TRANSLATE_TEXT) return send(req, res, 413, { error: 'too_large', message: 'Text is too long to translate.' });
+      if (rawSource && rawSource !== 'auto' && !LANG_CODE.test(rawSource)) return send(req, res, 400, { error: 'bad_request' });
+      const payload = { text, target, ...(rawSource && rawSource !== 'auto' ? { source: rawSource } : {}) };
+      try {
+        const upstream = await fetch(`${config.translator_url}/translate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(TRANSLATE_TIMEOUT_MS),
+        });
+        if (!upstream.ok) return send(req, res, 502, { error: 'upstream', message: 'The translator service refused the request.' });
+        const replyText = await upstream.text();
+        if (replyText.length > MAX_TRANSLATE_REPLY) return send(req, res, 502, { error: 'upstream', message: 'The translator reply was too large.' });
+        let parsed;
+        try { parsed = JSON.parse(replyText); } catch { return send(req, res, 502, { error: 'upstream', message: 'Invalid translator reply.' }); }
+        if (!parsed || typeof parsed.translation !== 'string') return send(req, res, 502, { error: 'upstream', message: 'Invalid translator reply.' });
+        const source = typeof parsed.source === 'string' && LANG_CODE.test(parsed.source.toLowerCase()) ? parsed.source.toLowerCase() : (rawSource && rawSource !== 'auto' ? rawSource : 'und');
+        return send(req, res, 200, { source, translation: parsed.translation });
+      } catch {
+        return send(req, res, 502, { error: 'upstream', message: "The translator service isn't answering right now." });
+      }
+    }
     if (req.method === 'POST' && url.pathname === '/api/plan') {
       let rawBody;
       try { rawBody = await readBody(req, MAX_DESIGN); } catch { return send(req, res, 400, { error: 'bad_request', message: 'That design is too big for one sheet.' }); }
@@ -1509,13 +1564,14 @@ export function parseCliArgs(argv) {
   const hotelDir = value('--hotel-dir'); if (hotelDir) overrides.hotel_dir = hotelDir;
   const publicDirs = values('--public-dir'); if (publicDirs.length) overrides.public_dirs = publicDirs;
   const repoRoot = value('--repo-root'); if (repoRoot) overrides.repo_root = repoRoot;
+  const translatorUrl = value('--translator-url'); if (translatorUrl) overrides.translator_url = translatorUrl;
   return { configPath: value('--config'), overrides };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const { configPath, overrides } = parseCliArgs(process.argv.slice(2));
   if (!configPath) {
-    console.error('Usage: node server.mjs --config <file> [--modes-file <file>] [--hotel <land id>] [--hotel-root <folder>] [--port <n>] [--game-id <id>] [--tgui-dir <dir>] [--tgui-regex <regex>] [--profile-origin <url>|--no-profile] [--session-cookie <name>] [--planners-module <path>|--no-planners] [--hotel-module <path>] [--hotel-dir <dir>] [--public-dir <dir>]');
+    console.error('Usage: node server.mjs --config <file> [--modes-file <file>] [--hotel <land id>] [--hotel-root <folder>] [--port <n>] [--game-id <id>] [--tgui-dir <dir>] [--tgui-regex <regex>] [--profile-origin <url>|--no-profile] [--translator-url <url>] [--session-cookie <name>] [--planners-module <path>|--no-planners] [--hotel-module <path>] [--hotel-dir <dir>] [--public-dir <dir>]');
     process.exit(2);
   }
   const rawConfig = JSON.parse((await readFile(configPath, 'utf8')).replace(/^\ufeff/, ''));
