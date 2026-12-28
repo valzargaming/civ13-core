@@ -159,6 +159,9 @@
 	var/list/paths = null
 	var/list/replayed = null
 	var/load_answer = null
+	// Paths whose answer never comes, and what /effect/settle says ("effect" or null).
+	var/list/silent = null
+	var/list/settled_effect = null
 	var/next_effect = 0
 	var/escrowed = null
 	var/boom_reconcile = FALSE
@@ -196,7 +199,11 @@
 		hooks.saving = TRUE
 		spawn(5)
 			hooks.saving = FALSE
+	if (path in silent)
+		return null
 	switch (path)
+		if ("/effect/settle")
+			return json_encode(list("ok" = TRUE, "result" = list("effect" = settled_effect)))
 		if ("/load")
 			return load_answer
 		if ("/move")
@@ -1927,6 +1934,26 @@ var/global/smoke_failed = FALSE
 	var/list/fast = T.begin_effect("/move", list("who" = "a", "fast" = 1))
 	smoke_check(fast && !region_hooks.saving && (fast["effect_id"] in T.applied), "an effect the agent confirmed at once waits for the save and is applied after it")
 	T.save_during = FALSE
+	T.applied = null
+	// An answer that never comes.
+	T.silent = list("/move")
+	smoke_check(isnull(T.begin_effect("/move", list("fast" = 1))) && !("/effect/settle" in T.paths), "an agent that cannot settle is not asked to")
+	T.settles = TRUE
+	smoke_check(isnull(T.begin_effect("/move", list("fast" = 1))) && ("/effect/settle" in T.paths) && !T.outcome_unknown(), "a fast effect that was never recorded is refused")
+	T.settled_effect = list("effect_id" = "lost1", "kind" = "remove", "payloads" = list("p"))
+	var/list/delayed = T.begin_effect("/move", list("fast" = 1))
+	smoke_check(delayed && delayed["effect_id"] == "lost1" && ("lost1" in T.applied), "a fast effect whose answer was lost still happens")
+	T.settled_effect["effect_id"] = "lost2"
+	T.silent = list("/move", "/effect/settle")
+	smoke_check(isnull(T.begin_effect("/move", list("fast" = 1))) && T.outcome_unknown(), "with the agent silent the outcome is unknown")
+	T.silent = null
+	smoke_check(isnull(T.begin_effect("/move", list("fast" = 1))), "nothing else leaves while an outcome is unknown")
+	T.replayed = null
+	T.settle_lost_effects()
+	T.settle_lost_effects()
+	smoke_check(!T.outcome_unknown() && T.replayed && T.replayed.len == 1 && ("lost2" in T.applied), "an effect found later is applied once")
+	T.settles = FALSE
+	T.settled_effect = null
 	T.applied = null
 	smoke_check(isnull(T.begin_effect("/move", list("peer" = "isle"))), "nothing is sent to a region whose agent is on hold")
 	var/datum/transfer_agent/smoke/refused = new
