@@ -17,8 +17,14 @@
 /datum/free_view
 	var/list/cuts_were = null // where tiles were cut before this look
 	var/list/cuts_known = null // where each tile was cut when it was last asked about
+	var/climbed_from = null // the storey the viewer came up from in this look, or null
 	var/list/fades = null // image = list(FADE_...)
 	var/list/leaving = null // image = raised piece record no longer held by its tile
+
+/// Returns TRUE when the viewer, who is on a higher storey than at the last look, came up to it by a step.
+/// Floors that had nothing raised under them fade in then. A game that counts its storeys from the lowest in view has to tell climbs from recounts.
+/datum/free_view/proc/fv_climbed()
+	return FALSE
 
 /// Returns TRUE when storey s of T was drawn last look and is cut now (way -1), or the reverse (way 1).
 /datum/free_view/proc/storey_moved(turf/T, s, way)
