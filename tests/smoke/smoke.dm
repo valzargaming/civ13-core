@@ -3983,7 +3983,8 @@ var/global/smoke_failed = FALSE
 	var/image/free_view_picture/fv_wo_new = new
 	fv_wo_new.wheels_off = TRUE
 	free_view_repaint(fv_wo_old, list(fv_wo_new))
-	smoke_check(fv_wo_old.wheels_off == TRUE, "lying.dm free_view_repaint copies wheels_off")
+	smoke_check(fv_wo_old.wheels_off == TRUE, "free_view.dm free_view_repaint copies wheels_off")
+	smoke_check(!fv.floor_edge && !fv.fv_open_air(fv_turf, 1) && !fv.floor_ends(fv_turf, list(list(), list(), list("1" = fv_box))) && !length(fv.edge_pieces(fv_turf, fv_box, 64, 1, TRUE, TRUE)), "tilt.dm floors have no edges until a game says where there is open air")
 	smoke_check(fv.sides_seen(0) == SOUTH && (fv.sides_seen(45) & (SOUTH | EAST)) == (SOUTH | EAST), "solid.dm sides_seen(lean) shifts visible sides for leaning vehicles")
 	var/mob/smoke_traveller/fv_cl_mob = new(fv_turf)
 	fv.lights[fv_turf] = "#c0d0e0"
