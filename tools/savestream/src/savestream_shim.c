@@ -344,6 +344,8 @@ EXPORT char *savestream_write(int argc, char **argv) {
 EXPORT char *savestream_finish(int argc, char **argv) {
 	session_t *s = session_arg(argc, argv);
 	if (!s) return ret_str("ERR:bad session");
+	/* Records of the field exports that no write took along yet. */
+	if (waiting[s - sessions].n) savestream_write(1, argv);
 	if (!drain_pending(s) || s->pending_error[0]) {
 		send_request(s, OP_ABORT, "", 0); read_reply(s);
 		return ret_str(s->pending_error);
