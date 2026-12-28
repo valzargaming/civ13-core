@@ -86,7 +86,15 @@
 #define OP_PREFLIGHT 'P' /* read: payload optional "generation=<expected>\ndeep=<0|1>";
                           * validates index order, value offsets, blob bounds, shard placement,
                           * /entries & /lists definitions, /map turf refs, entry/list/content
-                          * reference closure, and optional generation match; reply: JSON */
+                          * reference closure, and optional generation match; reply: JSON.
+                          * Payload "facts=<field,...>": what a loader must judge, each once,
+                          * in lines of tab-separated parts: X <largest turf x y z>,
+                          * T <1 when something holds one> <type>, A <x y z area>, Z <zone type>,
+                          * L <level link>, F <field> <entry[=number or path],...> for each field
+                          * asked for, E <type numbers of entries 1, 2..., n*times for a run>;
+                          * or one line B <why> when the level is not in the format.
+                          * Payload "parents=<entry,...>" after it: "<entry>,<holder>;"... for
+                          * each and all that hold it, 0 for none */
 #define OP_SEED_BLOBS 'B' /* write: payload "<prev_stream_path>"; seeds cross-save blob dedup
                            * table from a validated format-1 stream file so unchanged blobs
                            * are byte-verified and counted as reused; reply: JSON */

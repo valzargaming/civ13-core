@@ -1575,7 +1575,277 @@ static void pf_free(preflight_t *pf) {
 	free(pf->list_refs.v);
 }
 
+/* ---------- facts of a level (OP_PREFLIGHT with "facts=1") ----------
+ *
+ * What a loader has to know about a level before it trusts it, each thing
+ * once: the types in it, the areas and zones its values name, which entries
+ * have a field the loader wants to look at. The loader judges them; anything
+ * here that breaks the level format is a B line, and the loader then reads
+ * the level itself to say what is wrong. */
+
+typedef struct { char **v; size_t n, cap; size_t *slot; size_t slots; } names_t;
+static size_t name_index(names_t *t, const char *s, size_t n) {
+	if ((t->n + 1) * 2 > t->slots) {
+		size_t slots = t->slots ? t->slots * 2 : 1024;
+		size_t *fresh = xmalloc(slots * sizeof *fresh); memset(fresh, 0, slots * sizeof *fresh);
+		for (size_t i = 0; i < t->n; i++) {
+			size_t at = (size_t)fnv1a((const unsigned char *)t->v[i], strlen(t->v[i]), 14695981039346656037ULL) & (slots - 1);
+			while (fresh[at]) at = (at + 1) & (slots - 1);
+			fresh[at] = i + 1;
+		}
+		free(t->slot); t->slot = fresh; t->slots = slots;
+	}
+	size_t at = (size_t)fnv1a((const unsigned char *)s, n, 14695981039346656037ULL) & (t->slots - 1);
+	for (; t->slot[at]; at = (at + 1) & (t->slots - 1)) {
+		const char *have = t->v[t->slot[at] - 1];
+		if (strlen(have) == n && memcmp(have, s, n) == 0) return t->slot[at] - 1;
+	}
+	if (t->n == t->cap) { t->cap = t->cap ? t->cap * 2 : 256; t->v = xrealloc(t->v, t->cap * sizeof *t->v); }
+	t->v[t->n] = xstrndup(s, n);
+	t->slot[at] = t->n + 1;
+	return t->n++;
+}
+static void names_free(names_t *t) { for (size_t i = 0; i < t->n; i++) free(t->v[i]); free(t->v); free(t->slot); memset(t, 0, sizeof *t); }
+
+typedef struct { uint32_t *v; size_t n; } refmap_t; /* by entry number, 0 for none */
+static uint32_t *ref_at(refmap_t *m, uint64_t ref) {
+	if (ref >= m->n) {
+		size_t n = m->n ? m->n : 4096; while (n <= ref) n *= 2;
+		m->v = xrealloc(m->v, n * sizeof *m->v); memset(m->v + m->n, 0, (n - m->n) * sizeof *m->v); m->n = n;
+	}
+	return &m->v[ref];
+}
+/* Kept between the facts and a parents request of the same reader. */
+static refmap_t fact_parent;
+
+typedef struct {
+	names_t types, areas, zones, links, needed;
+	refmap_t type_of; bitset_t entry_seen;
+	uint64_t max_ref, shared_children;
+	buf_t *needed_rows;
+	uint64_t max_x, max_y, max_z;
+	char bad[240];
+} facts_t;
+static void fact_bad(facts_t *ft, const char *what, const char *path) {
+	if (!ft->bad[0]) snprintf(ft->bad, sizeof ft->bad, "%s at %.180s", what, path);
+}
+
+/* One value from the current offset. Strings and lists are bounded by the file. */
+static int read_value(FILE *f, value_t *v, int depth) {
+	memset(v, 0, sizeof *v); v->kind = 'n';
+	int k = depth > SAVESTREAM_MAX_VALUE_DEPTH ? EOF : rd_byte(f);
+	uint64_t n = 0;
+	switch (k) {
+	case 'n': return 1;
+	case 'f': {
+		unsigned char c[4]; if (fread(c, 1, 4, f) != 4) return 0;
+		uint32_t u = c[0] | (uint32_t)c[1] << 8 | (uint32_t)c[2] << 16 | (uint32_t)c[3] << 24;
+		memcpy(&v->f, &u, 4); v->kind = 'f'; return 1;
+	}
+	case 's': case 'p': case 'x':
+		if (!rd_varint(f, &n) || !pf_read_str_checked(f, n, rindex_off, &v->s, 1)) return 0;
+		v->slen = (size_t)n; v->kind = (char)k; return 1;
+	case 'd': case 'y':
+		if (!rd_varint(f, &n)) return 0;
+		v->blob = n; v->kind = 'd'; return 1;
+	case 'l':
+		if (!rd_varint(f, &n) || n > rindex_off) return 0;
+		v->kind = 'l';
+		size_t cap = 0;
+		for (uint64_t i = 0; i < n; i++) {
+			if (v->count == cap) { cap = cap ? cap * 2 : 8; v->items = xrealloc(v->items, cap * sizeof *v->items); }
+			item_t *it = &v->items[v->count++];
+			memset(it, 0, sizeof *it); it->key.kind = it->assoc.kind = 'n';
+			if (!read_value(f, &it->key, depth + 1)) return 0;
+			int has = rd_byte(f);
+			if (has != 0 && has != 1) return 0;
+			if (has) { it->has_assoc = 1; if (!read_value(f, &it->assoc, depth + 1)) return 0; }
+		}
+		return 1;
+	}
+	return 0;
+}
+static int is_scalar(const value_t *v) { return v->kind == 'n' || v->kind == 'f' || v->kind == 's' || v->kind == 'p'; }
+static int is_text(const value_t *v, const char *lit) { return v && v->kind == 's' && v->slen == strlen(lit) && memcmp(v->s, lit, v->slen) == 0; }
+static int whole(const value_t *v, uint64_t least, uint64_t *out) {
+	if (!v || v->kind != 'f' || isnan(v->f) || isinf(v->f) || v->f < (float)least || v->f > (float)SAVESTREAM_MAX_ID || floorf(v->f) != v->f) return 0;
+	*out = (uint64_t)v->f; return 1;
+}
+static int plain_line(const char *s, size_t n) { return !memchr(s, '\t', n) && !memchr(s, '\n', n) && !memchr(s, 0, n); }
+
+/* A field, or one half of a list row: what validate_saved_value() accepts. */
+static void fact_value(facts_t *ft, const value_t *v, const char *path) {
+	if (v->kind != 'l') { if (!is_scalar(v)) fact_bad(ft, "raw value", path); return; }
+	const value_t *kind = assoc_of(v, "kind");
+	uint64_t x, y, z, id;
+	char row[1400];
+	if (is_text(kind, "map") || is_text(kind, "value")) return;
+	if (is_text(kind, "entry")) {
+		const value_t *ref = assoc_of(v, "ref");
+		if (ref && ref->kind != 'n' && !whole(ref, 0, &id)) fact_bad(ft, "bad entry reference", path);
+	} else if (is_text(kind, "list")) {
+		if (!whole(assoc_of(v, "ref"), 1, &id)) fact_bad(ft, "bad list reference", path);
+	} else if (is_text(kind, "turf") || is_text(kind, "area")) {
+		if (!whole(assoc_of(v, "x"), 1, &x) || !whole(assoc_of(v, "y"), 1, &y) || !whole(assoc_of(v, "z"), 1, &z)) { fact_bad(ft, "bad coordinate", path); return; }
+		if (is_text(kind, "turf")) {
+			if (x > ft->max_x) ft->max_x = x;
+			if (y > ft->max_y) ft->max_y = y;
+			if (z > ft->max_z) ft->max_z = z;
+			return;
+		}
+		const value_t *type = assoc_of(v, "type");
+		if (!type || type->kind != 'p' || type->slen > 1000 || !plain_line(type->s, type->slen)) { fact_bad(ft, "bad area", path); return; }
+		int n = snprintf(row, sizeof row, "%llu\t%llu\t%llu\t%s", (unsigned long long)x, (unsigned long long)y, (unsigned long long)z, type->s);
+		name_index(&ft->areas, row, (size_t)n);
+	} else if (is_text(kind, "zone")) {
+		const value_t *name = assoc_of(v, "id"), *type = assoc_of(v, "type");
+		if (!name || name->kind != 's' || !type || type->kind != 'p' || name->slen + type->slen > 1300 ||
+			!plain_line(name->s, name->slen) || !plain_line(type->s, type->slen)) { fact_bad(ft, "bad zone", path); return; }
+		int n = snprintf(row, sizeof row, "%s\t%s", name->s, type->s);
+		name_index(&ft->zones, row, (size_t)n);
+	} else if (is_text(kind, "level_link")) {
+		/* A field may hold one; inside a list it is refused below. */
+		if (v->count != 2 || !whole(assoc_of(v, "id"), 1, &id)) { fact_bad(ft, "bad level link", path); return; }
+		int n = snprintf(row, sizeof row, "%llu", (unsigned long long)id);
+		name_index(&ft->links, row, (size_t)n);
+	} else fact_bad(ft, "unknown value", path);
+}
+
+static void fact_content(facts_t *ft, const value_t *v, uint64_t parent, const char *path) {
+	if (v->kind != 'l') { fact_bad(ft, "contents are no list", path); return; }
+	for (size_t i = 0; i < v->count; i++) {
+		const value_t *chunk = &v->items[i].key;
+		if (chunk->kind != 's' || chunk->slen > 32000 || v->items[i].has_assoc) { fact_bad(ft, "bad contents", path); return; }
+		size_t at = 0, parts = 0;
+		while (at < chunk->slen) {
+			size_t from = at;
+			while (at < chunk->slen && chunk->s[at] != ';' && chunk->s[at] != '&') at++;
+			uint64_t ref;
+			if (at > from) {
+				if (!parse_u64_strict(chunk->s + from, at - from, &ref) || ref < 1 || ref > SAVESTREAM_MAX_ID || ++parts > 500) { fact_bad(ft, "bad contents", path); return; }
+				uint32_t *mine = ref_at(&fact_parent, ref);
+				if (*mine) ft->shared_children++;
+				*mine = (uint32_t)parent;
+			}
+			at++;
+		}
+	}
+}
+
+static void fact_scalars(facts_t *ft, const value_t *v, const char *path) {
+	uint64_t count;
+	const value_t *keys = assoc_of(v, "keys"), *values = assoc_of(v, "values");
+	int ok = v->kind == 'l' && is_text(assoc_of(v, "kind"), "scalars") && whole(assoc_of(v, "length"), 0, &count) &&
+		keys && keys->kind == 'l' && values && values->kind == 'l' && keys->count == count && values->count == count;
+	for (size_t i = 0; ok && i < count; i++) ok = is_scalar(&keys->items[i].key) && is_scalar(&values->items[i].key);
+	if (!ok) fact_bad(ft, "bad scalar list", path);
+}
+
+static void facts_parents(const char *refs, buf_t *reply) {
+	/* Each entry asked for, then what holds it, up to one nothing holds. */
+	bitset_t told; memset(&told, 0, sizeof told);
+	for (const char *p = refs; *p && *p != '\n';) {
+		size_t n = strcspn(p, ",\n");
+		uint64_t ref;
+		if (parse_u64_strict(p, n, &ref) && ref <= SAVESTREAM_MAX_ID) {
+			while (ref && !bit_get(&told, ref)) {
+				uint64_t parent = ref < fact_parent.n ? fact_parent.v[ref] : 0;
+				bit_set(&told, ref);
+				buf_fmt(reply, "%llu,%llu;", (unsigned long long)ref, (unsigned long long)parent);
+				ref = parent;
+			}
+		}
+		p += n; if (*p == ',') p++;
+	}
+	free(told.bits);
+}
+
+/* needed: field names by commas; the reply lists every entry that has one. */
+static void facts_stream(const char *needed, buf_t *reply) {
+	facts_t ft; memset(&ft, 0, sizeof ft);
+	free(fact_parent.v); memset(&fact_parent, 0, sizeof fact_parent);
+	for (const char *p = needed; *p && *p != '\n';) {
+		size_t n = strcspn(p, ",\n");
+		if (n) name_index(&ft.needed, p, n);
+		p += n; if (*p == ',') p++;
+	}
+	ft.needed_rows = xmalloc((ft.needed.n + 1) * sizeof *ft.needed_rows);
+	memset(ft.needed_rows, 0, (ft.needed.n + 1) * sizeof *ft.needed_rows);
+	for (uint64_t i = 0; i < rcount && !ft.bad[0]; i++) {
+		const char *path = rpaths[i], *parts[6]; size_t lens[6];
+		int n = path_parts(path, parts, lens, 5);
+		int entry = n >= 1 && part_is(parts[0], lens[0], "entries"), list = n >= 1 && part_is(parts[0], lens[0], "lists");
+		if (!entry && !list) continue;
+		uint64_t id = 0;
+		if ((entry && n != 4) || (list && (n < 2 || n > 4)) || !parse_u64_strict(parts[entry ? 2 : 1], lens[entry ? 2 : 1], &id) || id < 1 || id > SAVESTREAM_MAX_ID) {
+			fact_bad(&ft, "unexpected node", path); break;
+		}
+		value_t v;
+		if (fseeko(in_file, (int64_t)roffs[i], SEEK_SET) != 0 || !read_value(in_file, &v, 0)) { fact_bad(&ft, "unreadable value", path); break; }
+		if (list) {
+			uint64_t row, length;
+			if (n == 2) fact_scalars(&ft, &v, path);
+			else if (n == 3) { if (!part_is(parts[2], lens[2], "length") || !whole(&v, 0, &length)) fact_bad(&ft, "bad list length", path); }
+			else if (!parse_u64_strict(parts[2], lens[2], &row) || !(part_is(parts[3], lens[3], "key") || part_is(parts[3], lens[3], "value"))) fact_bad(&ft, "unexpected node", path);
+			else if (v.kind == 'l' && is_text(assoc_of(&v, "kind"), "level_link")) fact_bad(&ft, "level link in a list", path);
+			else fact_value(&ft, &v, path);
+		} else {
+			bit_set(&ft.entry_seen, id);
+			if (id > ft.max_ref) ft.max_ref = id;
+			if (part_is(parts[3], lens[3], "type")) {
+				/* A type that is gone reads as null in the game, which knows. */
+				if (v.kind != 'p' || !v.slen || !plain_line(v.s, v.slen)) fact_bad(&ft, "entry without a type", path);
+				else *ref_at(&ft.type_of, id) = (uint32_t)name_index(&ft.types, v.s, v.slen) + 1;
+			} else if (part_is(parts[3], lens[3], "content")) fact_content(&ft, &v, id, path);
+			else fact_value(&ft, &v, path);
+			for (size_t k = 0; k < ft.needed.n; k++) {
+				if (!part_is(parts[3], lens[3], ft.needed.v[k])) continue;
+				const value_t *shown = &v;
+				if (v.kind == 'l' && is_text(assoc_of(&v, "kind"), "value")) shown = assoc_of(&v, "value");
+				buf_fmt(&ft.needed_rows[k], "%s%llu", ft.needed_rows[k].n ? "," : "", (unsigned long long)id);
+				if (shown && shown->kind == 'f') buf_fmt(&ft.needed_rows[k], "=%.9g", (double)shown->f);
+				else if (shown && shown->kind == 'p' && !memchr(shown->s, ',', shown->slen) && plain_line(shown->s, shown->slen)) { buf_str(&ft.needed_rows[k], "="); buf_put(&ft.needed_rows[k], shown->s, shown->slen); }
+			}
+		}
+		value_free(&v);
+	}
+	bitset_t held; memset(&held, 0, sizeof held);
+	for (uint64_t ref = 1; ref <= ft.max_ref && !ft.bad[0]; ref++) {
+		uint32_t type = *ref_at(&ft.type_of, ref);
+		if (bit_get(&ft.entry_seen, ref) && !type) fact_bad(&ft, "entry without a type", "an entry");
+		if (type && ref < fact_parent.n && fact_parent.v[ref]) bit_set(&held, type);
+	}
+	if (ft.shared_children) fact_bad(&ft, "entry held twice", "contents");
+	if (ft.bad[0]) {
+		for (char *c = ft.bad; *c; c++) if (*c == '\n') *c = ' ';
+		buf_fmt(reply, "B\t%s", ft.bad);
+	} else {
+		buf_fmt(reply, "X\t%llu\t%llu\t%llu", (unsigned long long)ft.max_x, (unsigned long long)ft.max_y, (unsigned long long)ft.max_z);
+		/* T <held by something> <path>, numbered from 1 in this order. */
+		for (size_t i = 0; i < ft.types.n; i++) buf_fmt(reply, "\nT\t%d\t%s", bit_get(&held, i + 1), ft.types.v[i]);
+		for (size_t i = 0; i < ft.areas.n; i++) buf_fmt(reply, "\nA\t%s", ft.areas.v[i]);
+		for (size_t i = 0; i < ft.zones.n; i++) buf_fmt(reply, "\nZ\t%s", ft.zones.v[i]);
+		for (size_t i = 0; i < ft.links.n; i++) buf_fmt(reply, "\nL\t%s", ft.links.v[i]);
+		for (size_t k = 0; k < ft.needed.n; k++) if (ft.needed_rows[k].n) { buf_fmt(reply, "\nF\t%s\t", ft.needed.v[k]); buf_put(reply, ft.needed_rows[k].p, ft.needed_rows[k].n); }
+		/* The type of entries 1, 2, 3...: number, or number*times; 0 where there is no entry. */
+		buf_str(reply, "\nE\t");
+		for (uint64_t ref = 1; ref <= ft.max_ref;) {
+			uint32_t type = *ref_at(&ft.type_of, ref);
+			uint64_t run = 1;
+			while (ref + run <= ft.max_ref && *ref_at(&ft.type_of, ref + run) == type) run++;
+			buf_fmt(reply, run > 1 ? "%s%u*%llu" : "%s%u", ref > 1 ? "," : "", type, (unsigned long long)run);
+			ref += run;
+		}
+	}
+	free(held.bits); free(ft.type_of.v); free(ft.entry_seen.bits);
+	for (size_t k = 0; k < ft.needed.n; k++) free(ft.needed_rows[k].p);
+	free(ft.needed_rows);
+	names_free(&ft.types); names_free(&ft.areas); names_free(&ft.zones); names_free(&ft.links); names_free(&ft.needed);
+}
+
 static void preflight_stream(const char *payload, buf_t *reply) {
+	if (payload && strncmp(payload, "facts=", 6) == 0) { facts_stream(payload + 6, reply); return; }
+	if (payload && strncmp(payload, "parents=", 8) == 0) { facts_parents(payload + 8, reply); return; }
 	char *expected_gen = NULL;
 	int deep = 1;
 	if (payload && payload[0]) {
