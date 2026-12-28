@@ -91,7 +91,7 @@
 			var/list/home_f = limb_point(limb_pose(ra = 20, re = -30, la = 34, le = -80, rl = 12, rk = -20, ll = 12, lk = -20, lean = 5, nod = 1), 120)
 			return list(list(1, "out", drawn, drawn_f), list(1, "in", home, home_f), list(1.5, "line", home, home_f))
 		if ("jab")
-			// A step in with the front foot. The shoulders turn behind the fist, the elbow opens last, and the fist springs back.
+			// A step in with the front foot. The shoulders turn behind the fist, the elbow opens last, and the fist stays out long enough to be seen before it springs back.
 			var/list/wind = limb_feet(limb_pose(ra = -16, re = 112, la = 48, le = 78, hip = -1.4, lean = -5, head = 4), 0.7, 0, 3, 0, 2.6)
 			var/list/hit = limb_feet(limb_pose(ra = 96, re = 0, la = 22, le = 104, hip = 2, lean = 9, head = -7), 1.1, 0, 5.5)
 			var/list/off = limb_feet(limb_pose(ra = 84, re = 26, la = 30, le = 98, hip = 1.7, lean = 7, head = -5), 1, 0, 5.5)
@@ -112,7 +112,7 @@
 			limb_twisted(-34, hit, hit_f, hit_n)
 			limb_twisted(-24, off, off_f, off_n)
 			limb_twisted(4, guard, guard_f, guard_n)
-			return list(list(1, "out", wind, wind_f), list(1, "whip", hit, hit_f, hit_n), list(1, "out", off, off_f, off_n), list(2, "ease", guard, guard_f, guard_n))
+			return list(list(1, "out", wind, wind_f), list(1, "whip", hit, hit_f, hit_n), list(1, "in", off, off_f, off_n), list(2, "out", guard, guard_f, guard_n))
 		if ("kick", "stomp")
 			var/list/cocked = limb_pose(ra = 40, re = 70, la = -20, le = 50, rl = 74, rk = -88, ll = -4, lk = -8, lean = -8, head = 6)
 			// From the front the knee comes up at the viewer, then the boot does.
