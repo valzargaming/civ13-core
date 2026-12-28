@@ -751,7 +751,7 @@
 			continue
 		if (piece_active(part, P))
 			if (!P.mask)
-				if (length(P.overlays) > 1)
+				if (P.drawn_as_one())
 					P.appearance_flags |= KEEP_TOGETHER
 				else
 					P.appearance_flags &= ~KEEP_TOGETHER

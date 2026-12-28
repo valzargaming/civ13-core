@@ -20,6 +20,12 @@
 /proc/limb_floor_lies(name)
 	return name == "lounging" || name == "on the back"
 
+/// Returns the names of the small movements that somebody with nothing to do picks from. low is the way they rest on the ground, or null: whoever lies down leaves their arms where they are.
+/proc/limb_idle_moves(low = null)
+	var/static/list/up = list("breathe", "breathe", "shift weight", "shift weight", "look round", "look round", "scratch", "roll shoulders")
+	var/static/list/lying = list("breathe", "breathe", "look round")
+	return limb_floor_lies(low) ? lying : up
+
 /// Returns the pose of a way to rest, or of a stage on the way there, for the way a body faces. J is the body's joints: short legs fold up less far. full is for hands that hold something, which are then not behind the back or the head. The list is shared: nobody may change it.
 /proc/limb_floor_pose(name, facing, datum/limb_joints/J, full = FALSE)
 	var/static/list/kept = list()
