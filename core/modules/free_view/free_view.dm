@@ -51,6 +51,11 @@
 	return null
 #endif
 
+/// Returns TRUE for an overlay that nobody sees by itself, such as the mask of a glow or the shape that blocks one.
+/// A box, table or seat is drawn from its flattened picture, which leaves these out.
+/datum/core_hooks/proc/free_view_piece_unseen(mutable_appearance/P)
+	return FALSE
+
 /// Returns the plane used for floating chat/overhead text images that should stay upright, or null.
 /datum/core_hooks/proc/free_view_chat_plane()
 	return null
@@ -229,6 +234,13 @@ var/global/list/free_view_avg_colours = null
 				n++
 	. = n ? rgb(red / n, green / n, blue / n) : fallback
 	free_view_avg_colours[key] = .
+
+/// Returns a copy of overlay piece that can be changed. A game may give every new mutable_appearance the float plane
+/// (tg's do), so new(piece) would draw a glow, or the black shape that blocks one, over the thing itself.
+/proc/free_view_piece_copy(piece)
+	var/mutable_appearance/P = new
+	P.appearance = piece
+	return P
 
 /// Returns the effective direction of overlay/image piece when its holder faces facing.
 /proc/free_view_piece_dir(piece, facing)
@@ -2208,7 +2220,7 @@ var/global/free_view_lying_count = 0
 /datum/free_view/proc/lying_overlays(list/pieces, facing, x, y, list/at)
 	. = list()
 	for (var/piece in pieces)
-		var/mutable_appearance/P = new(piece)
+		var/mutable_appearance/P = free_view_piece_copy(piece)
 		var/way = free_view_piece_dir(piece, facing)
 		var/right = x + P.pixel_x + P.pixel_w
 		var/up = y + P.pixel_y + P.pixel_z
@@ -2271,7 +2283,7 @@ var/global/free_view_lying_count = 0
 		return null
 	. = list()
 	for (var/piece in pieces)
-		var/mutable_appearance/P = new(piece)
+		var/mutable_appearance/P = free_view_piece_copy(piece)
 		if (P.pixel_x || P.pixel_y)
 			P.pixel_w += P.pixel_x
 			P.pixel_z += P.pixel_y

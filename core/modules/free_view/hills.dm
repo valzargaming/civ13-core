@@ -98,7 +98,7 @@
 /proc/free_view_ledge_overlays(list/pieces, floor_plane)
 	. = list()
 	for (var/piece in pieces)
-		var/mutable_appearance/P = new(piece)
+		var/mutable_appearance/P = free_view_piece_copy(piece)
 		if (P.plane != FLOAT_PLANE && P.plane != floor_plane)
 			continue
 		P.plane = FLOAT_PLANE
