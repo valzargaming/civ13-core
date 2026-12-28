@@ -1297,6 +1297,15 @@ var/global/smoke_failed = FALSE
 				if (fault)
 					odd |= "[act]: [fault]"
 	smoke_check(!odd.len, "elbows bend the same way from every side ([odd.Join("; ")])")
+	// The trunk rolls over the feet, and the head stays level.
+	odd = list()
+	for (var/facing in list(SOUTH, NORTH))
+		for (var/gait in list("walk", "jog", "sprint", "sneak", "wade", "haul", "tow", "stroll"))
+			for (var/i = 0 to LIMB_KEYS - 1)
+				var/list/P = limb_way_pose(gait, i * 360 / LIMB_KEYS, facing, null, limb_step_pose(gait, i * 360 / LIMB_KEYS, facing, 3, tall))
+				if (abs(P["lean"] + P["head"]) > 0.5)
+					odd |= "[gait]"
+	smoke_check(!odd.len, "the head stays level in every walk seen from the front and from behind ([odd.Join(", ")])")
 	// Whatever the hem, no ground shows between it and the leg that comes out under it.
 	odd = list()
 	for (var/type in list(/datum/limb_joints, /datum/limb_joints/smoke_short))

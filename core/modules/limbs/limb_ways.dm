@@ -38,6 +38,10 @@
 		return limb_burdened_pose(which, angle, facing, level, steps)
 	return steps || limb_gait_pose(which, angle, facing)
 
+/// Returns which way the weight goes in a pose of steps seen from the front or from behind, -1 to 1: onto the foot that is down. The shoulders of limb_step_pose() go 1.5 degrees the other way. s is for a gait without steps.
+/proc/limb_step_onto(list/steps, s)
+	return steps ? steps["lean"] / -1.5 : s
+
 /// Returns the pose of somebody wading or swimming, at an angle of their round.
 /proc/limb_water_pose(which, angle, facing, list/steps)
 	var/side = facing & (EAST | WEST)
@@ -50,7 +54,11 @@
 		P = steps || limb_gait_pose("walk", angle, facing)
 		limb_arm_held(P, "r", side, 44 - 20 * s, 48, 34)
 		limb_arm_held(P, "l", side, 44 + 20 * s, 48, 34)
-		P["lean"] = side ? ahead * (8 + 2 * c) : 3 * s
+		if (side)
+			P["lean"] = ahead * (8 + 2 * c)
+		else
+			P["lean"] = 3 * limb_step_onto(steps, s)
+			P["head"] = -P["lean"]
 		return P
 	// A crawl: low in the water, one arm coming over as the other pulls back under it.
 	if (side)
@@ -101,7 +109,8 @@
 				P["steady"] = 0
 		else
 			P["nod"] = facing == SOUTH ? 1.6 : 0.4
-			P["lean"] = 2.5 * s
+			P["lean"] = 2.5 * limb_step_onto(steps, s)
+			P["head"] = -P["lean"]
 	return cup == hand ? P : limb_keep_level(P, cup, side)
 
 /// Returns the pose of a walk with a manner of its own, at an angle of its round.
@@ -139,7 +148,7 @@
 			P["r_arm"] = 12 + 5 * s
 			P["l_arm"] = 12 - 5 * s
 			P["hip"] = 1.4 * s
-		P["lean"] = 3 * s
-		P["head"] = -5 * s
+		P["lean"] = 3 * limb_step_onto(steps, s)
+		P["head"] = -P["lean"]
 	P["nod"] = 0.5 + 0.5 * roll
 	return limb_keep_level(P, cup, side)
