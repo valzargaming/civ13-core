@@ -94,7 +94,9 @@
                           * asked for, E <type numbers of entries 1, 2..., n*times for a run>;
                           * or one line B <why> when the level is not in the format.
                           * Payload "parents=<entry,...>" after it: "<entry>,<holder>;"... for
-                          * each and all that hold it, 0 for none */
+                          * each and all that hold it, 0 for none.
+                          * Payload "shelf=<shard>": the shard's entries for the library to
+                          * put into things, described at their block in the helper */
 #define OP_SEED_BLOBS 'B' /* write: payload "<prev_stream_path>"; seeds cross-save blob dedup
                            * table from a validated format-1 stream file so unchanged blobs
                            * are byte-verified and counted as reused; reply: JSON */
