@@ -795,6 +795,20 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	for (var/mob/OM in view(radius, M))
 		if (isturf(OM.loc) && cells[OM.loc])
 			.[OM.loc] = TRUE
+	follow_things(.)
+
+/// Adds to tiles the ones that things went to since the page saw them on tiles: a cart that somebody pushes ahead.
+/// A frame with only the tile it left takes it off the page until the next look at every tile.
+/datum/discord_watch/proc/follow_things(list/tiles)
+	var/list/went = list()
+	for (var/turf/T as anything in tiles)
+		var/list/row = cells[T]
+		for (var/i = 8, i <= length(row), i += 5) // the number of each thing, after x, y, area and turf
+			var/atom/movable/AM = row[i] ? locate(thing_refs[row[i]]) : null
+			if (istype(AM) && AM.loc != T && isturf(AM.loc) && cells[AM.loc])
+				went += AM.loc
+	for (var/turf/T as anything in went)
+		tiles[T] = TRUE
 
 /// Splits multi-byte UTF-8 text into codepoint-aligned chunks each <= part_size bytes.
 /datum/discord_watch/proc/_split_utf8_chunks(encoded_text, part_size)

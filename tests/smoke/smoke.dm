@@ -3607,6 +3607,20 @@ var/global/smoke_failed = FALSE
 	var/list/w2 = act.handle_watch(null, list("discord" = act_did, "watch" = wid))
 	var/list/f2 = istext(w2["text"]) ? json_decode(w2["text"]) : null
 	smoke_check(islist(f2) && f2["reset"] == 0 && f2["names"]["[act_watch.register_thing(act_prop)]"] == "open crate", "discord_activity handle_watch emits incremental delta frame")
+	// Between two looks at every tile, a thing pushed off a tile with somebody on it is told where it went.
+	act_prop.loc = act_mob.loc
+	act_watch.next_whole = 0
+	act.handle_watch(null, list("discord" = act_did, "watch" = wid))
+	act_watch.next_whole = world.time + 100
+	act_prop.loc = locate(2, 3, 1)
+	var/list/w_push = act.handle_watch(null, list("discord" = act_did, "watch" = wid))
+	var/list/f_push = istext(w_push["text"]) ? json_decode(w_push["text"]) : null
+	var/pushed_to = null
+	for (var/list/push_row as anything in f_push?["cells"])
+		if (push_row.Find(act_watch.register_thing(act_prop), 8))
+			pushed_to = push_row[1]
+	smoke_check(!act_watch.whole && pushed_to == 2, "discord_activity keeps a pushed thing on the page (got [w_push["text"]])")
+	act_watch.next_whole = 0
 	// What plays once, and what gives off particles.
 	var/prop_id = act_watch.register_thing(act_prop)
 	discord_activity_instance = act
