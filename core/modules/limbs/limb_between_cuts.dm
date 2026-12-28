@@ -20,7 +20,7 @@
 /// Columns of the side picture left out at its edge before the strip a turned head shows of it: the back of the head, and the brow, eye and nose.
 #define LIMB_BETWEEN_NAPE 1
 #define LIMB_BETWEEN_BROW 3
-/// A row of the back of the head with fewer columns than this hangs from it, as a ponytail does, and moves as a whole.
+/// A row of the trunk or the head with fewer columns than this grows no wider. On the back of the head it hangs, as a ponytail does, and moves as a whole.
 #define LIMB_BETWEEN_HANGING 5
 
 /datum/limb_outfit
@@ -267,13 +267,14 @@ var/global/list/limb_blank_icons = null
 	for (var/y = 1 to size)
 		var/list/A = colours[y]
 		var/list/B = others[y]
-		if (!A && (!B || head))
-			continue // what hangs in front of a head is not seen from behind it, and the other way round
+		if (!A && (!B || round_part))
+			continue // what hangs in front of a head is not seen from behind it, and where the trunk has nothing another piece shows
 		// The row with the colours.
 		var/list/row = A || B
 		var/first = row[1]
 		var/last = row[2] - first
-		var/hanging = from_behind && last + 1 < LIMB_BETWEEN_HANGING
+		var/narrow = round_part && last + 1 < LIMB_BETWEEN_HANGING
+		var/hanging = from_behind && narrow
 		var/from
 		var/upto
 		if (from_behind)
@@ -289,7 +290,7 @@ var/global/list/limb_blank_icons = null
 			var/near_middle = A ? (A[1] + A[2] - 1) / 2 - half : near_axis
 			var/far_middle = B ? (B[1] + B[2] - 1) / 2 - half : far_axis
 			var/middle = half + near * (near_middle - near_axis) + far * (far_middle - far_axis)
-			var/radius = sqrt(near * near * a * a + far * far * b * b)
+			var/radius = narrow ? a : sqrt(near * near * a * a + far * far * b * b)
 			// A row that ends halfway across a column takes it in, on either side.
 			from = 1 - round(radius - middle + 0.01, 1)
 			upto = max(round(middle + radius, 1), round(middle, 1) + 1)
