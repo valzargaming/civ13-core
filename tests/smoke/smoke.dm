@@ -1297,6 +1297,22 @@ var/global/smoke_failed = FALSE
 				if (fault)
 					odd |= "[act]: [fault]"
 	smoke_check(!odd.len, "elbows bend the same way from every side ([odd.Join("; ")])")
+	// Hands put on a thing ahead are as far from the middle as it is wide.
+	odd = list()
+	var/list/pushing = limb_pose(ra = 62, re = 30, la = 74, le = 12)
+	for (var/facing in list(SOUTH, NORTH))
+		R.facing = facing
+		for (var/apart in list(0, 3, 5.5))
+			var/list/pieces = R.work_out_pose(limb_hands_apart(limb_pose(), pushing, apart, apart, facing == NORTH))
+			for (var/s in list("r", "l"))
+				var/matrix/M = pieces["[s]_fore"]
+				var/across = M.a * R.joints.hand_x(s, facing) + M.b * R.joints.fist_y + M.c
+				if (abs(across * ((s == "r") == (facing == SOUTH) ? -1 : 1) - apart) > 1.2)
+					odd += "[s] at [round(across, 0.1)] for [apart]"
+				var/over = M.d * R.joints.hand_x(s, facing) + M.e * R.joints.fist_y + M.f - R.joints.shoulder_y
+				if (facing == NORTH && over > 0)
+					odd += "[s] [round(over, 0.1)] over the shoulder"
+	smoke_check(!odd.len, "hands go to the sides of what they hold ([odd.Join("; ")])")
 	// The trunk rolls over the feet, and the head stays level.
 	odd = list()
 	for (var/facing in list(SOUTH, NORTH))

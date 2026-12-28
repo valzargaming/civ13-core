@@ -190,6 +190,23 @@
 	// How long it is drawn follows from where it points, but a blow may still reach out longer.
 	P["[s]_ashort"] = min(0, side["[s]_ashort"])
 
+/// Puts the hands of a pose seen from the front or from behind on something ahead whose width is known, a wheel, a ladder or a rope, and returns the pose.
+/// Each is so many pixels from the middle of the body, to its own side, and as high and as far ahead as in side, the same moment side on. null leaves an arm alone.
+/// With behind a hand that is no higher than the chin is drawn below the shoulder, where the back hides it: over the shoulder it looks like a wave.
+/proc/limb_hands_apart(list/P, list/side, r_out, l_out, behind)
+	for (var/s in list("r", "l"))
+		var/out = s == "r" ? r_out : l_out
+		if (isnull(out))
+			continue
+		var/ahead = side["[s]_arm"]
+		var/bend = side["[s]_elbow"]
+		var/y = -4 * cos(ahead) - 3.5 * cos(ahead + bend)
+		var/z = 4 * sin(ahead) + 3.5 * sin(ahead + bend)
+		if (behind && y < 3)
+			y = min(y, -1.5 - 0.35 * z)
+		limb_arm_put(P, side, s, limb_arm_reached(out - 6, y, z, ahead, bend, behind ? 0.35 : -0.35)) // a shoulder is 6 pixels from the middle
+	return P
+
 /// Returns how many pixels nearer the middle than a flat arm can reach the hands of a movement come: they meet, or are on one thing.
 /proc/limb_hands_inward(act)
 	switch (act)
