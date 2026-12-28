@@ -170,6 +170,7 @@
 	person_sources[L] = PERSON_OUT
 	I.overlays = null
 	I.vis_contents = null
+	mirror_drop(I)
 	if (owner)
 		fv_person_left_between(L, owner.ckey)
 
@@ -177,6 +178,11 @@
 /datum/free_view/proc/person_back(mob/L)
 	if (creatures && creatures[L] && person_sources[L] == PERSON_OUT)
 		aim_person(L, creatures[L])
+
+/// Has picture I replace mob L on this screen, with own TRUE only when I shows L's own hidden picture. The client draws every
+/// hidden picture in view, also one that nobody looks at: with eight people about that took a quarter of its time.
+/datum/free_view/proc/person_replaced(mob/L, image/I, own = FALSE)
+	I.override = !own && !fades[I] && !(others && others[L]) // of the pictures that replace one mob only the newest is drawn
 
 /// Points image I of mob L at L's current bearing view (direct_vis when safe, else render_source).
 /datum/free_view/proc/aim_person(mob/L, image/I, list/active_clients = null, top_d = null, bearing = null, blockers = null, reorient = TRUE)
@@ -239,11 +245,13 @@
 		is_direct = S.direct_vis
 #endif
 	if (is_direct)
+		person_replaced(L, I)
 		if (person_sources[L] == view)
 			return
 		person_sources[L] = view
 		I.overlays = null
 		I.vis_contents = list(view)
+		mirror_same(I)
 		if (active_clients.len > 1)
 			for (var/client/C as anything in active_clients)
 				if (C != owner && C.free_view)
@@ -258,6 +266,7 @@
 	var/source = view ? view.render_target : null
 	if (!source)
 		source = H.creature_depth_source(L, top_d)
+	person_replaced(L, I, !source || source == L.render_target)
 	if (person_sources[L] == source)
 		return
 	person_sources[L] = source
@@ -273,6 +282,7 @@
 		I.overlays = list(seen, after)
 	else
 		I.overlays = list(seen)
+	mirror_same(I)
 	if (reorient && (is_bed && creature_is_between_limb(L)) != was_bed_between)
 		var/list/angles = leg_angles()
 		run_creature(L, I, angles, leg_each(angles), list())

@@ -12,7 +12,6 @@
 // get working 2.5D walls, doors, rooms, and cutaways out of the box, while games
 // like Civ13 override the fv_* virtuals for full multi-storey / 4-corner lighting parity.
 
-#define TILT_LAYER 5
 #define TILT_ROWS 60 // max rows from centre ordered by depth
 #define TILT_STUB 8 // pixels left of a wall cut away in front of the player
 #define TILT_DARK 38 // unseen room block brightness (out of 255)
@@ -2502,7 +2501,6 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		V.look_over(TRUE)
 	core_hooks().free_view_on_tilt_changed(src, on)
 
-#undef TILT_LAYER
 #undef TILT_ROWS
 #undef TILT_STUB
 #undef TILT_DARK
