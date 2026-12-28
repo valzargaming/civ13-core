@@ -21,8 +21,9 @@ var/global/list/limb_act_cache = null
 	if (isnull(limb_act_cache[key]))
 		var/list/written = core_hooks().limb_act_moves(act) || limb_fight_moves(act) || limb_shoot_moves(act) || limb_gesture_moves(act) || limb_handling_moves(act) || limb_furniture_moves(act) || limb_music_moves(act)
 		var/list/moves = list()
+		var/hold = findtext(act, " both") ? (findtext(act, "pistol") ? 0.6 : 3.2) : 0
 		for (var/list/move in written)
-			moves += list(list(move[1], move[2], limb_faced(move[3], move[4], move.len > 4 ? move[5] : null, way, left)))
+			moves += list(list(move[1], move[2], limb_faced_round(move[3], move[4], move.len > 4 ? move[5] : null, way, left, hold, limb_hands_inward(act))))
 		limb_act_cache[key] = moves
 	var/list/found = limb_act_cache[key]
 	return found.len ? found : null
@@ -37,6 +38,26 @@ var/global/list/limb_act_cache = null
 		P["[s]_lift"] = round(5 * (1 - cos(thigh)) + 6 * (1 - cos(shin)) + thigh * 0.05, 0.5)
 		P["[s]_leg"] = 10
 		P["[s]_knee"] = -10
+
+/// Returns whichever pose suits a facing, for the hand that acts, with the arms from the front and from behind worked out in the round (limb_arms_rounded()).
+/// hold is for a thing held in both hands: how many pixels apart they are on it (limb_arms_gripped()). inward is limb_hands_inward().
+/proc/limb_faced_round(list/side, list/front, list/behind, way, left, hold, inward)
+	if (way == SOUTH || way == NORTH)
+		var/from_front = way == SOUTH
+		var/list/P = from_front || !behind ? front.Copy() : behind.Copy()
+		if (hold && P["r_aim"])
+			limb_arms_gripped(P, side, front["r_angle"], side["r_angle"], from_front, hold)
+		else if (front["x"] || front["y"])
+			// Somebody who stands off their spot to reach something has the hands where they are written.
+			limb_arms_rounded(P, side, from_front, TRUE)
+		else
+			// From behind they are the same arms as from the front, seen from the other side.
+			limb_arms_rounded(P, side, TRUE, FALSE, front, inward)
+		if (from_front)
+			front = P
+		else
+			behind = P
+	return limb_faced(side, front, behind, way, left)
 
 /// Returns whichever pose suits a facing, for the hand that acts.
 /proc/limb_faced(list/side, list/front, list/behind, way, left)

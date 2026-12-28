@@ -145,6 +145,192 @@
 	fy = fy * (ahead_cos - down * ahead_sin) + ahead_by * (ahead_sin + down * ahead_cos)
 	return list(arctan(-uy, ux), arctan(-fy, fx), max(0.45, sqrt(ux * ux + uy * uy)), max(0.6, sqrt(fx * fx + fy * fy)))
 
+/// Works out both arms of a pose seen from the front or from behind in the round, from the same moment side on, and returns the pose.
+/// Written flat, an arm that reaches ahead has its elbow stuck out to the side and the forearm hanging from it. Here the pose side on says how
+/// high and how far ahead the hand is, the flat one how far to the side and, within a little, how high; the elbow goes where the side view has it.
+/// With kept both hands stay exactly where the flat pose has them, and inward brings them so many pixels nearer the middle.
+/// flat is the pose the hands are taken from, when that is not P itself. An arm that is in the round already (r_ahead, r_bend) stays as it is.
+/proc/limb_arms_rounded(list/P, list/side, from_front, kept, list/flat = P, inward = 0)
+	for (var/s in list("r", "l"))
+		if (P["[s]_ahead"] || P["[s]_bend"])
+			continue
+		if (flat["[s]_ahead"] || flat["[s]_bend"])
+			for (var/k in list("arm", "elbow", "ahead", "bend", "ashort"))
+				P["[s]_[k]"] = flat["[s]_[k]"]
+			continue
+		var/ahead = side["[s]_arm"]
+		var/bend = side["[s]_elbow"]
+		var/out = flat["[s]_arm"]
+		var/turned = flat["[s]_elbow"]
+		if (!ahead && !bend && !out && !turned)
+			continue
+		var/long = 1 - flat["[s]_ashort"] / 10.5
+		var/list/arm = limb_arm_rounded(ahead, bend, out, turned, long, from_front, kept, -inward)
+		// A hand that was written to stay on its own side of the body still does.
+		var/most = min(long * (4 * sin(out) + 6.5 * sin(out + turned)), -5.5)
+		if (!kept && !inward && arm[5] < most - 0.5)
+			arm = limb_arm_rounded(ahead, bend, out, turned, long, from_front, kept, most - arm[5])
+		limb_arm_put(P, side, s, arm)
+	return P
+
+/// Gives one arm of a pose what limb_arm_reached() returned.
+/proc/limb_arm_put(list/P, list/side, s, list/arm)
+	P["[s]_arm"] = arm[1]
+	P["[s]_elbow"] = arm[2]
+	P["[s]_ahead"] = arm[3]
+	P["[s]_bend"] = arm[4]
+	// How long it is drawn follows from where it points, but a blow may still reach out longer.
+	P["[s]_ashort"] = min(0, side["[s]_ashort"])
+
+/// Returns how many pixels nearer the middle than a flat arm can reach the hands of a movement come: they meet, or are on one thing.
+/proc/limb_hands_inward(act)
+	switch (act)
+		if ("pray", "kindle", "wash", "wring", "pull rope", "strike rope")
+			return 4.4
+		if ("churn", "haul")
+			return 5
+		if ("clap", "strike")
+			return 3.6
+		if ("milk", "gloves", "sew", "pump handle")
+			return 3
+		if ("treat", "tinker", "low", "cards", "cup hands", "slice")
+			return 2
+	return 0
+
+/// Puts both hands of a pose seen from the front or from behind on what the right one holds, and returns the pose. side is the same moment side on, which
+/// says how high and how far ahead the right hand is. across and up are where the thing points from the front and side on (r_angle). The hands go to the
+/// side it points to, and the left one is hold pixels nearer its end.
+/proc/limb_arms_gripped(list/P, list/side, across, up, from_front, hold)
+	var/down = from_front ? -0.35 : 0.35
+	var/ahead = side["r_arm"]
+	var/bend = side["r_elbow"]
+	// The fists from the middle of the shoulders, x to the right hand's side; a shoulder is 6 pixels from it.
+	var/x = 1.2 + 3.5 * sin(across)
+	var/y = -4 * cos(ahead) - 3.5 * cos(ahead + bend)
+	var/z = 4 * sin(ahead) + 3.5 * sin(ahead + bend)
+	var/dx = sin(across)
+	var/dy = sin(up)
+	var/dz = cos(up)
+	var/size = hold / max(0.01, sqrt(dx * dx + dy * dy + dz * dz))
+	dx *= size
+	dy *= size
+	dz *= size
+	// What an arm can't reach comes nearer to it, with both hands on it.
+	for (var/i = 1 to 3)
+		for (var/shoulder in list(6, -6))
+			var/off = shoulder < 0 ? 1 : 0
+			var/ax = x - dx * off - shoulder
+			var/ay = y - dy * off
+			var/az = z - dz * off
+			var/far = sqrt(ax * ax + ay * ay + az * az)
+			if (far > 7.3)
+				var/back = 1 - 7.3 / far
+				x -= ax * back
+				y -= ay * back
+				z -= az * back
+	limb_arm_put(P, side, "r", limb_arm_reached(x - 6, y, z, ahead, bend, down))
+	limb_arm_put(P, side, "l", limb_arm_reached(dx - x - 6, y - dy, z - dz, side["l_arm"], side["l_elbow"], down))
+	return P
+
+/// Returns limb_arm_reached() for one arm of limb_arms_rounded(). more moves the hand out by so many pixels.
+/proc/limb_arm_rounded(ahead, bend, out, turned, long, from_front, kept, more = 0)
+	var/down = from_front ? -0.35 : 0.35
+	// Where the fist is from the shoulder: x out to its own side, y up and z the way the body faces.
+	var/x = long * (4 * sin(out) + 3.5 * sin(out + turned)) + more
+	var/z = 4 * sin(ahead) + 3.5 * sin(ahead + bend)
+	var/shown = -long * (4 * cos(out) + 3.5 * cos(out + turned))
+	var/y = shown - down * z
+	if (!kept)
+		var/there = -4 * cos(ahead) - 3.5 * cos(ahead + bend)
+		y = max(there - 2.5, min(there + 2.5, y))
+	return limb_arm_reached(x, y, z, ahead, bend, down)
+
+/// Returns list(out, turned, ahead, bend, how far out the end of the hand is), the numbers limb_arm_seen() takes, for an arm whose fist is at x, y, z from
+/// the shoulder: out to its own side, up and ahead. The arm is 4 pixels to the elbow and 3.5 from there to the fist. ahead and bend are the arm of the
+/// same moment side on, which the elbow keeps to, and down is what a pixel ahead shows as on the screen.
+/proc/limb_arm_reached(x, y, z, ahead, bend, down)
+	var/shown = y + down * z
+	var/far = sqrt(x * x + y * y + z * z)
+	if (far > 7.49)
+		// Out of reach: the hand stays where it is seen and is less far ahead, or is nearer all round.
+		var/a = 1 + down * down
+		var/b = -2 * down * shown
+		var/root = b * b - 4 * a * (x * x + shown * shown - 56.1)
+		if (root >= 0)
+			root = sqrt(root)
+			var/one = (root - b) / (2 * a)
+			var/other = (-root - b) / (2 * a)
+			z = abs(one - z) < abs(other - z) ? one : other
+			y = shown - down * z
+			far = sqrt(x * x + y * y + z * z)
+	var/fit = far > 7.49 ? 7.49 / far : (far < 1.2 ? 1.2 / max(far, 0.01) : 1)
+	x *= fit
+	y *= fit
+	z *= fit
+	far = max(0.01, far * fit)
+	var/tx = x / far
+	var/ty = y / far
+	var/tz = z / far
+	// The elbow is on a ring round the line from shoulder to fist. It starts on the side of it where the side view has the elbow, and a little out.
+	var/along = (3.75 + far * far) / (2 * far)
+	var/ring = sqrt(max(0, 16 - along * along))
+	var/ex = 0.3
+	var/ey = -cos(ahead)
+	var/ez = sin(ahead)
+	var/dot = ex * tx + ey * ty + ez * tz
+	ex -= dot * tx
+	ey -= dot * ty
+	ez -= dot * tz
+	var/size = sqrt(ex * ex + ey * ey + ez * ez)
+	if (size < 0.05)
+		ex = ty
+		ey = -tx
+		ez = 0
+		size = max(0.01, sqrt(ex * ex + ey * ey))
+	ex /= size
+	ey /= size
+	ez /= size
+	var/nx = ty * ez - tz * ey
+	var/ny = tz * ex - tx * ez
+	var/nz = tx * ey - ty * ex
+	var/least = 1000
+	// From there it goes round only as far as it must for the elbow to bend the way elbows do.
+	for (var/i = 0 to (ring > 0.4 ? 18 : 0))
+		var/by = (i % 2 ? -10 : 10) * round((i + 1) / 2)
+		if (abs(by) / 25 > least)
+			break
+		var/rc = ring * cos(by)
+		var/rs = ring * sin(by)
+		// Which way the upper arm and the forearm point.
+		var/ux = (along * tx + rc * ex + rs * nx) / 4
+		var/uy = (along * ty + rc * ey + rs * ny) / 4
+		var/uz = (along * tz + rc * ez + rs * nz) / 4
+		var/fx = (x - ux * 4) / 3.5
+		var/fy = (y - uy * 4) / 3.5
+		var/fz = (z - uz * 4) / 3.5
+		var/up_out = arcsin(max(-1, min(1, ux)))
+		var/up_ahead = arctan(-uy, uz)
+		// An arm can come up ahead or out to the side and be in the same place: it goes the way it goes side on.
+		for (var/way = 0 to 1)
+			var/o = way ? 180 - up_out : up_out
+			var/a = limb_nearest_turn(up_ahead + 180 * way, ahead)
+			var/up_cos = cos(a)
+			var/up_sin = sin(a)
+			var/hang = fz * up_sin - fy * up_cos
+			var/bent = arcsin(max(-1, min(1, (fy * up_sin + fz * up_cos) / 0.91)))
+			for (var/other = 0 to 1)
+				var/b = other ? 180 - bent : bent
+				var/t = limb_nearest_turn(arctan(hang, fx) - arctan(cos(b), -0.42 * sin(b)) - o, 0)
+				b = limb_nearest_turn(b, 60)
+				var/cost = abs(by) / 25 + max(0, -4 - b) / 3 + max(0, abs(t) - 45) / 20 + max(0, -o - 15) / 10 + max(0, o - 60) / 25 + abs(a - ahead) / 40 + abs(b - bend) / 60 + max(0, b - 150) / 5
+				if (cost < least)
+					least = cost
+					. = list(o, t, a, b, ux * 4 + fx * 6.5)
+
+/// Returns the same turn counted so that it is as near as may be to another.
+/proc/limb_nearest_turn(degrees, near)
+	return degrees - 360 * round((degrees - near) / 360, 1)
+
 /// Turns point x, y clockwise by degrees about 0, 0 and returns list(x, y).
 /proc/limb_turned(x, y, degrees)
 	return list(x * cos(degrees) + y * sin(degrees), y * cos(degrees) - x * sin(degrees))

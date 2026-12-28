@@ -2,6 +2,47 @@
 
 /// Returns the moves of a blow, a block or a hit taken.
 /proc/limb_fight_moves(act)
+	return limb_blows_finished(limb_blows_written(act), findtext(act, " both"))
+
+/// Gives the moves of a blow what all blows have in common, and returns them. What goes "in" starts at the hips and ends at the hand, and what comes after it
+/// comes to rest in that order. The shoulders turn after whichever hand is ahead, unless both hold the weapon, and no elbow bends backwards.
+/proc/limb_blows_finished(list/moves, both)
+	. = moves
+	var/strikes = FALSE
+	for (var/list/move in moves)
+		if (move[2] == "in")
+			strikes = TRUE
+	var/list/seen = list()
+	for (var/i = 1 to length(moves))
+		var/list/move = moves[i]
+		var/list/side = move[3]
+		if (move[2] == "in")
+			move[2] = "whip"
+		else if (move[2] == "out" && i > 1)
+			var/list/last = moves[i - 1]
+			if (last[2] == "whip" && last[3] != side)
+				move[2] = "follow"
+		if (side in seen)
+			continue
+		seen += list(side)
+		var/list/ahead = list()
+		for (var/s in list("r", "l"))
+			var/arm = side["[s]_arm"]
+			// An arm thrown up behind is held out sideways, and bends the other way.
+			if (side["[s]_elbow"] < 0 && arm > -60)
+				arm += side["[s]_elbow"] * 0.4
+				side["[s]_arm"] = arm
+				side["[s]_elbow"] = 0
+			ahead[s] = 4 * sin(arm) + 3.5 * sin(arm + side["[s]_elbow"])
+		if (!strikes || both || side["twist"])
+			continue
+		var/turned = round(max(-22, min(22, 3.2 * (ahead["l"] - ahead["r"]))))
+		for (var/n = 3 to move.len)
+			var/list/P = move[n]
+			P["twist"] = turned
+
+/// Returns the moves of limb_fight_moves() as they are written.
+/proc/limb_blows_written(act)
 	switch (act)
 		if ("slash")
 			// The back foot stays where it is and the front one steps in. Hips, trunk, arm and blade go one after the other, and stop in that order.

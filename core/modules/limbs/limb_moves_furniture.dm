@@ -56,7 +56,8 @@
 		if ("lift lid")
 			// Down to the rim with both hands, up with the lid, and a look inside.
 			var/list/low = list(limb_pose(ra = 44, re = 12, la = 38, le = 16, rl = 24, rk = -36, ll = 8, lk = -30, lean = 26, head = -4), limb_pose(ra = 24, re = -48, la = 24, le = -48, rl = 18, rk = -36, ll = 18, lk = -36, nod = 2.6), limb_pose(ra = 60, re = -70, la = 60, le = -70, rl = 18, rk = -36, ll = 18, lk = -36, nod = 1))
-			var/list/up = list(limb_pose(ra = 112, re = 16, la = 106, le = 20, rl = 10, rk = -14, ll = -8, lk = -10, lean = 5, head = 8), limb_pose(ra = 62, re = 76, la = 62, le = 76, nod = 1.4), limb_pose(ra = 134, re = -18, la = 134, le = -18, nod = 0.6))
+			var/list/up = list(limb_pose(ra = 112, re = 16, la = 106, le = 20, rl = 10, rk = -14, ll = -8, lk = -10, lean = 5, head = 8))
+			up += list(limb_arms_of(up[1], 6, 6, limb_pose(nod = 1.4)))
 			return list(list(1.8, "out") + low, list(2.2, "ease") + up, list(3.5, "line") + up)
 		if ("lift seat")
 			// One hand down for the seat of a toilet, and up with it.
@@ -100,7 +101,8 @@
 			return list(list(1.8, "out") + one) + limb_swings(other, one, 2, 2.6)
 		if ("pump handle")
 			// A long handle: down with the weight on it, and up.
-			var/list/up = list(limb_pose(ra = 112, re = 14, la = 104, le = 18, lean = 1), limb_pose(ra = 60, re = 80, la = 56, le = 84), limb_pose(ra = 136, re = -24, la = 128, le = -30))
+			var/list/up = list(limb_pose(ra = 112, re = 14, la = 104, le = 18, lean = 1))
+			up += list(limb_arms_of(up[1], -4, -4, limb_pose()))
 			var/list/down = list(limb_pose(ra = 46, re = 14, la = 40, le = 18, rl = 15, rk = -30, ll = 13, lk = -26, lean = 18, head = -4), limb_pose(ra = 24, re = -54, la = 24, le = -54, rl = 14, rk = -28, ll = 14, lk = -28, nod = 2), limb_pose(ra = 72, re = -64, la = 72, le = -64, rl = 14, rk = -28, ll = 14, lk = -28, nod = 0.8))
 			return list(list(1.8, "out") + up) + limb_swings(down, up, 2, 2.4)
 		if ("pull rope")
@@ -110,7 +112,8 @@
 			return list(list(2, "out") + up, list(2.2, "in") + down, list(2.6, "ease") + up, list(2.2, "in") + down, list(1, "line") + down)
 		if ("press down")
 			// A bar or a plate brought down with both arms.
-			var/list/up = list(limb_pose(ra = 104, re = 14, la = 98, le = 18, lean = 2), limb_pose(ra = 62, re = 70, la = 62, le = 70), limb_pose(ra = 134, re = -26, la = 134, le = -26))
+			var/list/up = list(limb_pose(ra = 104, re = 14, la = 98, le = 18, lean = 2))
+			up += list(limb_arms_of(up[1], 4, 4, limb_pose()))
 			var/list/down = list(limb_pose(ra = 54, re = 8, la = 50, le = 10, rl = 12, rk = -18, ll = -8, lk = -12, lean = 18, head = 4), limb_pose(ra = 22, re = -46, la = 22, le = -46, rl = 10, rk = -18, ll = 10, lk = -18, nod = 2), limb_pose(ra = 78, re = -62, la = 78, le = -62, rl = 10, rk = -18, ll = 10, lk = -18, nod = 0.8))
 			return list(list(2.5, "ease") + up, list(2, "in") + down, list(2.5, "line") + down)
 		if ("beat")
