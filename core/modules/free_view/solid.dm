@@ -32,9 +32,10 @@ var/global/list/tilt_seat_cache = null // lazy: chair/stool slices
 		return tilt_drawn_part(A.icon, A.icon_state, null, dir)
 	var/key = "\ref[A.icon]|[A.icon_state]|[dir]"
 	var/list/parts = list()
+	var/datum/core_hooks/hooks = core_hooks()
 	for (var/over in A.overlays)
-		var/mutable_appearance/P = new(over)
-		if (!P.icon)
+		var/mutable_appearance/P = free_view_piece_copy(over)
+		if (!P.icon || hooks.free_view_piece_unseen(P))
 			continue
 		parts += P
 		key += "|\ref[P.icon],[P.icon_state],[P.color],[P.pixel_x],[P.pixel_y]"
