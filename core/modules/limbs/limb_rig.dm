@@ -66,6 +66,8 @@
 	var/tmp/insert_before = null
 	/// Optional layer sub-offset added after insert_before positioning in render_target mode (e.g. drumsticks over an instrument).
 	var/tmp/insert_offset = 0
+	/// The flags its transforms are animated with: 0 for a piece of the body, which keeps its size as it turns. What is held or played goes straight from one transform to the next, because the client loses a picture that is turned over left to right on the way between two turns: it shrinks to nothing.
+	var/tmp/turning = ANIMATION_LINEAR_TRANSFORM
 
 /// TRUE when what the piece shows has to be drawn into one picture before it turns: several pictures, or one that is set aside, such as hair on a high head, which the client would otherwise set aside along the screen instead of along the piece.
 /obj/effect/limb_piece/proc/drawn_as_one()
@@ -273,8 +275,10 @@
 		var/obj/effect/limb_piece/P = new(null)
 		P.appearance_flags = PIXEL_SCALE
 		P.joint = part == "gear" ? "head" : part
-		if (part != "gear" && part != "r_held" && part != "l_held")
-			P.mask = part == "l_skirt" || part == "r_skirt" ? "lower" : part
+		if (part != "r_held" && part != "l_held")
+			P.turning = 0
+			if (part != "gear")
+				P.mask = part == "l_skirt" || part == "r_skirt" ? "lower" : part
 		pieces[part] = P
 	if (by)
 		return // seen_from() does the rest
@@ -1405,19 +1409,19 @@ var/global/list/limb_tracks_moving = null
 					if (tlen == 1)
 						switch (kind)
 							if ("line")
-								animate(P, transform = goal, time = time)
+								animate(P, transform = goal, time = time, flags = P.turning)
 							if ("in")
-								animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_IN)
+								animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_IN, flags = P.turning)
 							if ("out")
-								animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_OUT)
+								animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_OUT, flags = P.turning)
 							else
-								animate(P, transform = goal, time = time, easing = SINE_EASING)
+								animate(P, transform = goal, time = time, easing = SINE_EASING, flags = P.turning)
 					else
 						var/list/stretch = track[1]
-						animate(P, transform = stretch[1], time = time * stretch[2])
+						animate(P, transform = stretch[1], time = time * stretch[2], flags = P.turning)
 						for (var/i = 2 to tlen)
 							stretch = track[i]
-							animate(transform = stretch[1], time = time * stretch[2])
+							animate(transform = stretch[1], time = time * stretch[2], flags = P.turning)
 					struck[joint] = goal
 			if (joint == "head")
 				var/obj/effect/limb_piece/G = active_pieces["gear"]
@@ -1458,19 +1462,19 @@ var/global/list/limb_tracks_moving = null
 			if (tlen == 1)
 				switch (kind)
 					if ("line")
-						animate(P, transform = goal, time = time)
+						animate(P, transform = goal, time = time, flags = P.turning)
 					if ("in")
-						animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_IN)
+						animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_IN, flags = P.turning)
 					if ("out")
-						animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_OUT)
+						animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_OUT, flags = P.turning)
 					else
-						animate(P, transform = goal, time = time, easing = SINE_EASING)
+						animate(P, transform = goal, time = time, easing = SINE_EASING, flags = P.turning)
 			else
 				var/list/stretch = track[1]
-				animate(P, transform = stretch[1], time = time * stretch[2])
+				animate(P, transform = stretch[1], time = time * stretch[2], flags = P.turning)
 				for (var/i = 2 to tlen)
 					stretch = track[i]
-					animate(transform = stretch[1], time = time * stretch[2])
+					animate(transform = stretch[1], time = time * stretch[2], flags = P.turning)
 			struck[part] = goal
 			if (watching)
 				on_track_played(part, track, time, kind)

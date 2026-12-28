@@ -196,12 +196,14 @@ var/global/list/limb_gait_tracks = null
 	P.transform = M0
 	if (same)
 		return FALSE
+	var/obj/effect/limb_piece/piece = P
+	var/turning = istype(piece) ? piece.turning : 0
 	for (var/i = 1 to tlen)
 		at = tracks[(phase + i) % tlen + 1]
 		if (i == 1)
-			animate(P, transform = at[joint], time = time, loop = -1)
+			animate(P, transform = at[joint], time = time, loop = -1, flags = turning)
 		else
-			animate(transform = at[joint], time = time)
+			animate(transform = at[joint], time = time, flags = turning)
 	return TRUE
 
 /// Waits for the last step, then ends the walk.

@@ -78,7 +78,7 @@ R.rest()
 | `arms_busy()`, `gait_over()`, `turned_away()` | Whether something else moves the arms while the legs walk, and what follows a gait or a turn |
 | `gait_pose(which, angle)` | The pose of a step, for example with one hand kept still around a cup |
 | `hides_held()`, `level_hand()` | Whether held things are put away, and which hand keeps its thing upright |
-| `held_look(s)`, `held_over(s)`, `held_turn(...)`, `held_pointed(...)` | How a held thing is drawn, turned over, turned in the hand and pointed |
+| `held_look(s)`, `held_over(s)`, `held_turn(...)`, `held_pointed(...)` | How a held thing is drawn, turned over, turned in the hand and pointed. A piece that may be turned over left to right needs `turning = ANIMATION_LINEAR_TRANSFORM`, as pieces have from the start, or the client loses it for moments while it turns |
 | `more_joints(...)`, `place_more()` | Pieces of the game's own that move with the hands |
 | `pose_depth(P)`, `body_layer()` | How high it is drawn among other things |
 | `pose_holder_key(...)` | What else a pose's transforms depend on. Transforms are worked out once for each key, so name everything the overrides above look at. Null keeps nothing |
