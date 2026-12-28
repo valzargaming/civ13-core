@@ -1531,7 +1531,7 @@ var/global/list/free_view_avg_colours = null
 	var/back = tilted ? tilt_behind() : 0
 	frustum_prepare(angles, back, size, T)
 	aim_people()
-	var/reorder = turning && tilted ? FALSE : depth_update(bearing)
+	var/reorder = turning && tilted ? depth_jumped() : depth_update(bearing)
 	if (reorder)
 		for (var/mob/M in creatures)
 			creature_picture(M)
@@ -1964,6 +1964,15 @@ var/global/list/free_view_avg_colours = null
 	depth_cos = cos(bearing)
 	depth_zero = here
 	return TRUE
+
+/// Moves the origin of the depth ordering along when the view has jumped far during a turn; returns TRUE when it did.
+/// What is drawn past TILT_ROWS from the origin is held at the last row, and the next turn would then shift it to a wrong place.
+/datum/free_view/proc/depth_jumped()
+	if (abs(free_view_depth_key(centre, depth_bearing) - depth_zero) < TILT_DRIFT * 1.5)
+		return FALSE
+	order_x = centre.x
+	order_y = centre.y
+	return depth_update(depth_bearing)
 
 /// Returns normalized depth of A down this screen (0 back to 1 front).
 /datum/free_view/proc/depth_of(atom/A)
