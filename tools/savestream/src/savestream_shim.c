@@ -55,7 +55,7 @@
 #endif
 #include "savestream_format.h"
 
-#define SHIM_IDENTITY "civ13-savestream-shim;format=1;protocol=3;files=1;preflight=1;blobseed=1;native=1;shelf=1"
+#define SHIM_IDENTITY "civ13-savestream-shim;format=1;protocol=3;files=1;preflight=1;blobseed=1;native=1;shelf=1;things=1"
 #define MAX_SESSIONS 8
 
 typedef struct {
@@ -470,6 +470,8 @@ EXPORT char *savestream_close(int argc, char **argv) {
  *   savestream_put_value(id, path, value)     -> 1 when the value was written, 0 when the game has to
  *   savestream_put_scalars(id, path, list)    -> 1 when the list held only plain keys and values and was written
  *
+ *   savestream_things, savestream_type, savestream_export: whole things at once (savestream_things.h)
+ *
  * What they write waits in the session and goes ahead of the next savestream_write.
  *
  *   savestream_entry(id, entry)               -> list: the entry's type, then the names of its saved fields;
@@ -491,6 +493,7 @@ typedef uint32_t u4c;
 #endif
 typedef _Bool byond_bool; /* the engine's C++ bool */
 typedef struct { unsigned char type, junk[3]; union { u4c ref; float num; } data; } bval;
+typedef struct { short x, y, z, junk; } xyz_t;
 #define B_NULL 0x00
 #define B_STR 0x06
 #define B_LIST 0x0F
@@ -511,6 +514,10 @@ static struct {
 	byond_bool (*write_index)(const bval *, const bval *, const bval *);
 	byond_bool (*new_list_len)(bval *, u4c);
 	byond_bool (*call_global)(u4c, const bval *, u4c, bval *);
+	byond_bool (*call_proc)(const bval *, u4c, const bval *, u4c, bval *);
+	byond_bool (*is_true)(const bval *);
+	byond_bool (*length)(const bval *, bval *);
+	byond_bool (*locate)(const xyz_t *, bval *);
 	u4c (*add_str)(const char *);
 	void (*decref)(const bval *);
 	void (*incref)(const bval *);
@@ -539,6 +546,7 @@ static int engine_ready(void) {
 		{ "Byond_WriteVarByStrId", &eng.write_var }, { "Byond_ReadListIndex", &eng.read_index },
 		{ "Byond_WriteListIndex", &eng.write_index }, { "Byond_CreateListLen", &eng.new_list_len },
 		{ "Byond_CallGlobalProcByStrId", &eng.call_global }, { "Byond_AddGetStrId", &eng.add_str },
+		{ "Byond_CallProcByStrId", &eng.call_proc }, { "ByondValue_IsTrue", &eng.is_true }, { "Byond_Length", &eng.length }, { "Byond_LocateXYZ", &eng.locate },
 		{ "ByondValue_DecRef", &eng.decref }, { "ByondValue_IncRef", &eng.incref },
 	};
 	for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
@@ -671,6 +679,7 @@ static session_t *session_value(const bval *v) {
 }
 static u4c name_name, name_type;
 static void forget_words(void);
+static void things_forget(void);
 
 NATIVE(savestream_native) { (void)n; (void)v; return num_value(engine_ready()); }
 
@@ -681,6 +690,7 @@ NATIVE(savestream_tables_reset) {
 	table_count = 0;
 	name_name = name_type = 0;
 	forget_words();
+	things_forget();
 	for (int i = 0; i < MAX_SESSIONS; i++) waiting[i].n = 0;
 	return num_value(1);
 }
@@ -846,6 +856,24 @@ NATIVE(savestream_put_value) {
 	return num_value(1);
 }
 
+/* A list of plain keys and values as one value: 0 when one of them is not plain. */
+static int put_scalar_items(text_t *b, const bval *items, u4c count) {
+	char h[80];
+	int k = snprintf(h, sizeof h, "L4;S4:kind=S7:scalarsS6:length=F%lu;S4:keys=", (unsigned long)(count / 2));
+	text_put(b, h, (size_t)k);
+	for (int half = 0; half < 2; half++) {
+		if (half) text_str(b, "S6:values=");
+		text_head(b, 'L', count / 2, ';');
+		for (u4c i = 0; i + 1 < count; i += 2) {
+			int bare = items[i].type == B_NUM || items[i].type == B_NULL;
+			if (half && bare) text_put(b, "N", 1);
+			else if (!plain_type(items[i + half].type) || !put_plain(b, &items[i + half])) return 0;
+			text_put(b, ".", 1);
+		}
+	}
+	return 1;
+}
+
 NATIVE(savestream_put_scalars) {
 	session_t *s = n > 2 && engine_ready() ? session_value(&v[0]) : NULL;
 	size_t plen;
@@ -858,24 +886,15 @@ NATIVE(savestream_put_scalars) {
 	text_t *b = &waiting[s - sessions];
 	size_t start = b->n;
 	if (ok && value_text(&v[1], &plen)) {
-		char h[80];
 		text_head(b, 'W', plen, ':'); text_put(b, grab, plen);
-		int k = snprintf(h, sizeof h, "L4;S4:kind=S7:scalarsS6:length=F%lu;S4:keys=", (unsigned long)(count / 2));
-		text_put(b, h, (size_t)k);
-		for (int half = 0; ok && half < 2; half++) {
-			if (half) text_str(b, "S6:values=");
-			text_head(b, 'L', count / 2, ';');
-			for (u4c i = 0; ok && i + 1 < count; i += 2) {
-				int bare = items[i].type == B_NUM || items[i].type == B_NULL;
-				if (half && bare) text_put(b, "N", 1); else ok = put_plain(b, &items[i + half]);
-				text_put(b, ".", 1);
-			}
-		}
+		ok = put_scalar_items(b, items, count);
 	} else ok = 0;
 	drop_items(items, count);
 	if (!ok || b->failed) { b->n = start; return num_value(0); }
 	return num_value(1);
 }
+
+#include "savestream_things.h"
 
 /* ---- putting saved fields back ----
  *
