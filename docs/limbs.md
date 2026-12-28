@@ -79,9 +79,11 @@ R.rest()
 | `take_over()`, `give_back()` | What else happens as the pieces replace the mob's own picture, and as it comes back |
 | `can_show()`, `watched()` | Whether the mob can be drawn with limbs now, and whether anyone can see it, asked at each step of a routine |
 | `arms_busy()`, `gait_over()`, `turned_away()` | Whether something else moves the arms while the legs walk, and what follows a gait or a turn |
+| `breathes()`, `breath_time()`, `breath_ends()` | Whether the mob stands about and is seen to breathe, asked several times a second, how long one breath takes, and what happens once it no longer does |
 | `gait_pose(which, angle)` | The pose of a step, for example with one hand kept still around a cup |
 | `hides_held()`, `level_hand()` | Whether held things are put away, and which hand keeps its thing upright |
 | `held_look(s)`, `held_over(s)`, `held_turn(...)`, `held_pointed(...)` | How a held thing is drawn, turned over, turned in the hand and pointed. A piece that may be turned over left to right needs `turning = ANIMATION_LINEAR_TRANSFORM`, as pieces have from the start, or the client loses it for moments while it turns |
+| `held_rests(s)` | Whether a hand holds its thing as at rest. In-hand pictures are drawn to lie over the whole body, which hides nothing more of them, so the piece then lies over all others and not at its place in `limb_order()` |
 | `more_joints(...)`, `place_more()` | Pieces of the game's own that move with the hands |
 | `pose_depth(P)`, `body_layer()` | How high it is drawn among other things |
 | `pose_holder_key(...)` | What else a pose's transforms depend on. Transforms are worked out once for each key, so name everything the overrides above look at. Null keeps nothing |
@@ -120,6 +122,16 @@ The movements are lists of poses, shared by every game and named in these files:
 A game adds movements of its own through the `limb_act_moves(act)` hook, which is asked first. Say what is in a hand with `held_shape(s)`, so that a sword points where it strikes and a pick swings by its handle.
 
 A round of work is written out for each way of facing, with the same number of strokes for all of them, because a turning view shows several sides at once. For two hands on a long handle add `limb_haft(right, left, reach)` to a stroke: it draws the arms longer or shorter so that the hands meet, and the thing longer, as if held nearer the end of its handle. An arm above 180 comes down across the body instead of out to the side.
+
+### Breathing
+
+Whoever stands and does nothing breathes: the chest fills, the shoulders and the arms go up with it, the head a moment later, and the hips, the legs and a skirt stay where they are (`limb_breath.dm`). It is one loop of eight keys that the players' own programs go on with, so a crowd that stands about sends nothing. Everybody has a pace of their own, 3.4 to 4.8 seconds for a breath, and starts somewhere else in it.
+
+A game says who breathes with `breathes()` on its rig, which is `FALSE` for all until then, and calls `M.limbs_breathe()` now and then for whoever stands in somebody's sight. That makes the rig. A rig that comes to rest breathes by itself, so whoever stops walking or has just struck goes on breathing. The mode is `LIMBS_IDLE`, so acts, stances, work and steps begin as if there were no rig, and end the breath. Pass `R.breathing` to `limb_idle_moves()` for the small movements on top of it.
+
+- The rig stays for as long as somebody stands, and the mob's own `alpha` is 0 all that time. Code that takes a picture of a mob, or asks whether it can be seen, has to go by `limb_rig.kept_alpha`.
+- Call `limbs_turned()` when the mob turns on the spot, or it turns up to 2 tenths of a second late.
+- In the flat view the pieces are drawn one by one without `KEEP_TOGETHER` (`group_pieces()`). Sixty people who breathe there leave 42 pictures a second without a graphics card, 27 with it, and 52 when they stand as one picture each. In a tilted view, where they are drawn directly, breathing costs no more than standing still.
 
 ### Resting on the ground
 

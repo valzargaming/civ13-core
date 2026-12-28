@@ -182,10 +182,11 @@
 	if (!gc_destroyed && icon)
 		limbs_view_changed()
 
-/// Brings the pictures of somebody who stands still up to date when they turn. The game calls it.
+/// Brings the pictures of somebody who stands still up to date when they turn, and turns their limbs while they breathe. The game calls it.
 /mob/proc/limbs_turned()
 	for (var/obj/effect/limb_still/S in limb_stills)
 		S.face()
+	limb_rig?.breath_look()
 
 /// Lets go of the pictures of somebody who stands still: something moves their limbs now.
 /mob/proc/limbs_drop_stills()
@@ -814,6 +815,7 @@
 		if (main?.owner)
 			main.owner.vis_contents -= src
 		sync_pieces()
+		breathe_along()
 	else
 		vis_flags = VIS_INHERIT_ID | VIS_INHERIT_PLANE
 		appearance_flags = KEEP_TOGETHER | KEEP_APART | RESET_ALPHA | PIXEL_SCALE
@@ -843,6 +845,7 @@
 							P.layer = (idx ? (side.base_layer + idx * 0.0001 - 0.00005) : (side.base_layer + 0.00005)) + P.insert_offset
 						else if (P.layer == FLOAT_LAYER)
 							P.layer = side.base_layer + 0.00005
+		breathe_along()
 		if (!paused && main?.owner)
 			main.owner.vis_contents |= src
 		if (notify && main?.owner && !direct_notifying)
@@ -964,6 +967,16 @@
 			if ("loop")
 				loop(one[2], two[2])
 
+/// Goes on with the breath the two rigs are in the middle of. Returns FALSE when they don't breathe.
+/obj/effect/limb_between/proc/breathe_along()
+	if (!first?.breathing || !first.loop_running || !second)
+		return FALSE
+	settle()
+	var/phase = main.breath_phase()
+	var/time = main.breath_round / LIMB_KEYS
+	loop(list(first.breath_track(), phase, time, null), list(second.breath_track(), phase, time, null))
+	return TRUE
+
 /// Begins as the two rigs are now, in the middle of whatever they do.
 /obj/effect/limb_between/proc/take_up(notify = TRUE)
 	filters = first.filters
@@ -976,6 +989,8 @@
 		var/phase = main.gait_phase()
 		var/time = main.gait_round / LIMB_KEYS
 		loop(list(first.gait_track(first.gait), phase, time, busy), list(second.gait_track(second.gait), phase, time, busy))
+		return
+	if (breathe_along())
 		return
 	var/list/one = first.move_now
 	var/list/two = second.move_now

@@ -220,20 +220,25 @@ var/global/list/limb_gait_tracks = null
 
 /// Returns the keys of a gait for the way this rig faces, worked out once for everybody who looks the same.
 /obj/effect/limb_rig/proc/gait_track(which)
-	var/holder = pose_holder_key(null)
-	var/key = null
-	if (holder)
-		key = "[which] [gait_down] [holder]"
-		LAZYINITLIST(limb_gait_tracks)
-		if (limb_gait_tracks[key])
-			return limb_gait_tracks[key]
+	var/key = pose_holder_key(null)
+	if (key)
+		key = "[which] [gait_down] [key]"
+		. = limb_gait_tracks?[key]
+		if (.)
+			return
 	. = list()
 	for (var/i = 0 to LIMB_KEYS - 1)
 		. += list(work_out_pose(gait_pose(which, i * 360 / LIMB_KEYS)))
-	if (holder)
-		if (limb_gait_tracks.len > LIMB_GAIT_TRACKS_MOST)
-			limb_gait_tracks.Cut(1, LIMB_GAIT_TRACKS_MOST / 2)
-		limb_gait_tracks[key] = .
+	limb_keep_track(key, .)
+
+/// Keeps the keys of a loop for everybody who looks the same. Nothing is kept without a key.
+/proc/limb_keep_track(key, list/track)
+	if (!key)
+		return
+	LAZYINITLIST(limb_gait_tracks)
+	if (limb_gait_tracks.len > LIMB_GAIT_TRACKS_MOST)
+		limb_gait_tracks.Cut(1, LIMB_GAIT_TRACKS_MOST / 2)
+	limb_gait_tracks[key] = track
 
 // ---- Steps ----
 
