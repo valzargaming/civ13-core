@@ -566,7 +566,7 @@
 	if (turned)
 		for (var/atom/movable/P in turned)
 			if (!QDELETED(P))
-				animate(P, transform = matrix(), time = 0)
+				animate(P, transform = unturned_matrix(P), time = 0)
 		turned.Cut()
 	if (wait_timer)
 		deltimer(wait_timer)
@@ -602,6 +602,11 @@
 /// Flat HUD games return their world planes; tg relay games return list(RENDER_PLANE_GAME).
 /datum/map_turn/proc/turned_planes()
 	return list(game_plane())
+
+/// Returns the transform plane master P has while it doesn't rotate. Games override it for masters
+/// they shrink while their plane is empty: a turned or full-size master costs the client a whole hidden picture.
+/datum/map_turn/proc/unturned_matrix(atom/movable/P)
+	return matrix()
 
 /// Primary world plane number.
 /datum/map_turn/proc/game_plane()
@@ -773,7 +778,7 @@
 					animate(P, transform = goal, time = time)
 	for (var/atom/movable/P in turned)
 		if (!(P in now) && !QDELETED(P))
-			animate(P, transform = matrix(), time = 0)
+			animate(P, transform = unturned_matrix(P), time = 0)
 	turned = now
 	pivot_x = at_x
 	pivot_y = at_y

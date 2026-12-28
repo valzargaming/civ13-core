@@ -60,6 +60,11 @@
 /datum/core_hooks/proc/free_view_chat_plane()
 	return null
 
+/// Returns the plane number of the black covers round the player's own view. A plane above the HUD that has no plane
+/// master is much cheaper: the covers then cost only what shows of them in the window, not the whole wider view.
+/datum/core_hooks/proc/free_view_edge_plane()
+	return free_view_hud_plane()
+
 /// Returns sofa icon_state -> layout list for sofas.dm (empty by default; games override for custom sofa sprites).
 /datum/core_hooks/proc/free_view_sofa_kinds()
 	return list()
@@ -412,13 +417,13 @@ var/global/list/free_view_avg_colours = null
 	clicks = "client"
 	centre = "middle"
 	var/list/edges = null // the four covers round the player's own view
-	var/edge_plane = null // the plane those are on (defaults to hud_plane())
+	var/edge_plane = null // the plane those are on (core_hooks().free_view_edge_plane())
 	var/covered_view = null // the wider view they were placed for
 	var/atom/movable/free_view_edge/ahead = null // owned: holds precached pictures under one edge cover
 
 /datum/map_turn/free_view/New(client/C)
 	..()
-	edge_plane = hud_plane()
+	edge_plane = core_hooks().free_view_edge_plane()
 
 /datum/map_turn/free_view/proc/update(time = 0)
 	if (!owner)
@@ -450,7 +455,7 @@ var/global/list/free_view_avg_colours = null
 		ahead = new
 		ahead.icon = null
 		ahead.color = null
-		ahead.plane = edge_plane
+		ahead.plane = min(edge_plane, hud_plane()) // under the covers, and drawn also where the window is too small to show it
 		ahead.layer = 0.4
 		ahead.appearance_flags |= KEEP_TOGETHER
 	var/list/laid = list()
