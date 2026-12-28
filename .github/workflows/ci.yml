@@ -104,6 +104,10 @@ jobs:
       - name: Boot smoke test
         shell: pwsh
         run: py -3 tools/ci/smoke.py --byond-bin "$env:BYOND_BIN"
+      # A reader keeps a stream open while the writer renames it into place, which only Windows can refuse.
+      - name: Savestream helper tests
+        shell: pwsh
+        run: py -3 -m unittest tools/savestream/tests/test_helper.py -v
 
   reactphp_sidecars:
     name: ReactPHP Sidecars (PHPUnit)

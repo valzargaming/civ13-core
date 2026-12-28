@@ -697,7 +697,52 @@ static int write_record(const char *path, size_t plen, value_t *v) {
 	return 1;
 }
 
-/* Batch: W<len>:<path> <token>  or  T<len>:<base path>|<savefile text subtree> */
+/* Checkpoints (savestream_format.h, "Following an unfinished stream"). */
+static FILE *live_file; static char *live_path;
+static size_t live_nodes, live_blobs; /* nodes and blobs earlier checkpoints announced */
+
+static int live_chunk(char kind, const char *text, size_t len) {
+	if (fflush(out_file) != 0 || write_errors) return 0; /* never announce bytes a reader cannot see */
+	if (!live_file) {
+		live_file = fopen(live_path, "wb");
+		if (!live_file || fwrite(SAVESTREAM_LIVE_MAGIC, 1, 8, live_file) != 8) return 0;
+	}
+	buf_t b = {0};
+	buf_u32(&b, 0);
+	buf_byte(&b, kind);
+	buf_varint(&b, node_count - live_nodes);
+	const char *prev = "";
+	for (size_t i = live_nodes; i < node_count; i++) {
+		const char *path = nodes[i].path;
+		size_t shared = 0;
+		while (prev[shared] && prev[shared] == path[shared]) shared++;
+		size_t rest = strlen(path + shared);
+		buf_varint(&b, shared); buf_varint(&b, rest); buf_put(&b, path + shared, rest); buf_varint(&b, nodes[i].off);
+		prev = path;
+	}
+	buf_varint(&b, blob_count - live_blobs);
+	for (size_t i = live_blobs; i < blob_count; i++) buf_u64(&b, blobs[i].offset);
+	buf_varint(&b, len); buf_put(&b, text, len);
+	uint32_t body = (uint32_t)(b.n - 4);
+	int ok = b.n - 4 <= SAVESTREAM_MAX_LIVE_CHUNK;
+	for (int i = 0; i < 4; i++) b.p[i] = (char)(body >> (8 * i));
+	ok = ok && fwrite(b.p, 1, b.n, live_file) == b.n && fflush(live_file) == 0;
+	free(b.p);
+	live_nodes = node_count; live_blobs = blob_count;
+	return ok;
+}
+
+/* The last chunk says how the save ended; a reader still behind reads on to it. */
+static void live_end(char kind, const char *text, size_t len) {
+	if (!live_file) return;
+	unsigned char h[4]; buf_t b = {0};
+	buf_byte(&b, kind); buf_varint(&b, 0); buf_varint(&b, 0); buf_varint(&b, len); buf_put(&b, text, len);
+	for (int i = 0; i < 4; i++) h[i] = (unsigned char)(b.n >> (8 * i));
+	fwrite(h, 1, 4, live_file); fwrite(b.p, 1, b.n, live_file); free(b.p);
+	fclose(live_file); live_file = NULL;
+}
+
+/* Batch: W<len>:<path> <token>  or  T<len>:<base path>|<savefile text subtree>  or  C<len>:<note> */
 static int write_subtree(const char *base, size_t blen, const char *text, size_t tlen, char *err, size_t errlen);
 
 static int handle_write(const char *d, size_t n, char *err, size_t errlen) {
@@ -719,6 +764,10 @@ static int handle_write(const char *d, size_t n, char *err, size_t errlen) {
 			const char *bar = memchr(body, '|', len);
 			if (!bar) { fail(&c, "subtree without base"); break; }
 			if (!write_subtree(body, (size_t)(bar - body), bar + 1, len - (size_t)(bar - body) - 1, c.err, sizeof c.err)) break;
+		} else if (t == 'C') {
+			if (!read_len(&c, ':', &len)) break;
+			const char *note = c.p; c.p += len;
+			if (!live_chunk('C', note, len)) { fail(&c, "checkpoint not written"); break; }
 		} else { c.p--; fail(&c, "unknown record"); break; }
 	}
 	if (c.err[0]) { snprintf(err, errlen, "%s", c.err); return 0; }
@@ -847,6 +896,7 @@ static void finish_write(int force, buf_t *reply) {
 	buf_fmt(reply, "\"map_cells\":%llu,\"entry_refs\":%llu,\"missing_entry_refs\":%llu,\"first_missing_entry\":%llu,\"list_refs\":%llu,\"missing_lists\":%llu,\"first_missing_list\":%llu,\"helper_peak_rss_kb\":%ld}",
 		(unsigned long long)map_cells, (unsigned long long)entry_refs.n, (unsigned long long)missing_entries, (unsigned long long)first_missing_entry,
 		(unsigned long long)list_refs.n, (unsigned long long)missing_lists, (unsigned long long)first_missing_list, peak_rss_kb());
+	live_end('F', reply->p, reply->n);
 }
 
 /* ---------- read mode ---------- */
@@ -895,6 +945,149 @@ static int open_reader(const char *path, char *err, size_t errlen) {
 	rblob_offs = rblob_count ? xmalloc((size_t)rblob_count * sizeof *rblob_offs) : NULL;
 	for (uint64_t i = 0; i < rblob_count; i++) if (!rd_u64(in_file, &rblob_offs[i])) { snprintf(err, errlen, "truncated blob table"); return 0; }
 	return 1;
+}
+
+/* ---------- following an unfinished stream ---------- */
+
+static FILE *follow_file; /* the checkpoint file; NULL when reading a finished stream */
+static int64_t follow_pos;
+static int follow_done;
+
+/* Shared for delete: the writer renames the stream into place while it is open here. */
+static FILE *open_shared(const char *path) {
+#ifdef _WIN32
+	HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (h == INVALID_HANDLE_VALUE) return NULL;
+	int fd = _open_osfhandle((intptr_t)h, _O_RDONLY | _O_BINARY);
+	if (fd < 0) { CloseHandle(h); return NULL; }
+	FILE *f = _fdopen(fd, "rb");
+	if (!f) _close(fd);
+	return f;
+#else
+	return fopen(path, "rb");
+#endif
+}
+
+static int is_live_path(const char *path) {
+	size_t n = strlen(path), e = strlen(SAVESTREAM_LIVE_SUFFIX);
+	return n > e && strcmp(path + n - e, SAVESTREAM_LIVE_SUFFIX) == 0;
+}
+
+static int open_follow(const char *path, char *err, size_t errlen) {
+	char magic[8];
+	follow_file = open_shared(path);
+	if (!follow_file) { snprintf(err, errlen, "cannot open %s", path); return 0; }
+	if (fread(magic, 1, 8, follow_file) != 8 || memcmp(magic, SAVESTREAM_LIVE_MAGIC, 8) != 0) { snprintf(err, errlen, "not a checkpoint file"); return 0; }
+	follow_pos = 8;
+	size_t n = strlen(path) - strlen(SAVESTREAM_LIVE_SUFFIX);
+	char *base = xmalloc(n + 5); memcpy(base, path, n); memcpy(base + n, ".tmp", 5);
+	in_file = open_shared(base);
+	base[n] = 0;
+	if (!in_file) in_file = open_shared(base); /* finished and renamed since */
+	in_path = base; /* names the value files, like a finished stream's path */
+	if (!in_file) { snprintf(err, errlen, "cannot open the stream of %s", path); return 0; }
+	unsigned char hdr[16];
+	if (fread(hdr, 1, 16, in_file) != 16 || memcmp(hdr, SAVESTREAM_MAGIC, 8) != 0 || hdr[8] != SAVESTREAM_VERSION) { snprintf(err, errlen, "not a stream save"); return 0; }
+	return 1;
+}
+
+typedef struct { const char *p, *end; int bad; } chunk_t;
+static uint64_t ck_varint(chunk_t *c) {
+	uint64_t r = 0; int shift = 0;
+	while (c->p < c->end && shift <= 63) { unsigned char b = (unsigned char)*c->p++; r |= (uint64_t)(b & 0x7f) << shift; if (!(b & 0x80)) return r; shift += 7; }
+	c->bad = 1; return 0;
+}
+static const char *ck_bytes(chunk_t *c, uint64_t n) {
+	if (c->bad || n > (uint64_t)(c->end - c->p)) { c->bad = 1; return ""; }
+	const char *p = c->p; c->p += n; return p;
+}
+
+static uint64_t seek_path(const char *path);
+
+/* Adds a checkpoint's nodes to the sorted index. A path that was already there takes the
+ * new value and is named in `rewritten`, so the game can drop what it read before. */
+static void follow_merge(node_t *fresh, size_t n, buf_t *rewritten, uint64_t *rewrites) {
+	qsort(fresh, n, sizeof *fresh, cmp_node);
+	size_t keep = 0;
+	for (size_t i = 0; i < n; i++) {
+		if (keep && strcmp(fresh[keep - 1].path, fresh[i].path) == 0) { free(fresh[keep - 1].path); fresh[keep - 1] = fresh[i]; }
+		else fresh[keep++] = fresh[i];
+	}
+	uint64_t *at = xmalloc(keep * sizeof *at); size_t added = 0;
+	for (size_t i = 0; i < keep; i++) {
+		uint64_t pos = seek_path(fresh[i].path);
+		if (pos < rcount && strcmp(rpaths[pos], fresh[i].path) == 0) {
+			roffs[pos] = fresh[i].off;
+			buf_str(rewritten, fresh[i].path); buf_byte(rewritten, '\n'); (*rewrites)++;
+			free(fresh[i].path);
+		} else { at[added] = pos; fresh[added++] = fresh[i]; }
+	}
+	static uint64_t cap;
+	if (rcount + added > cap) {
+		cap = (rcount + added) * 2;
+		rpaths = xrealloc(rpaths, (size_t)cap * sizeof *rpaths); roffs = xrealloc(roffs, (size_t)cap * sizeof *roffs);
+	}
+	uint64_t end = rcount;
+	for (size_t i = added; i-- > 0;) {
+		memmove(rpaths + at[i] + i + 1, rpaths + at[i], (size_t)(end - at[i]) * sizeof *rpaths);
+		memmove(roffs + at[i] + i + 1, roffs + at[i], (size_t)(end - at[i]) * sizeof *roffs);
+		rpaths[at[i] + i] = fresh[i].path; roffs[at[i] + i] = fresh[i].off;
+		end = at[i];
+	}
+	rcount += added;
+	free(at);
+}
+
+/* Takes in the next checkpoint, if one is complete. */
+static void follow_next(buf_t *reply) {
+	unsigned char h[4];
+	if (follow_done) { buf_str(reply, "ERR:the stream has ended"); return; }
+	if (fseeko(follow_file, 0, SEEK_END) != 0) { buf_str(reply, "ERR:checkpoint file unreadable"); return; }
+	int64_t size = ftello(follow_file);
+	if (size < follow_pos + 4) { buf_byte(reply, SAVESTREAM_LIVE_WAIT); return; }
+	fseeko(follow_file, follow_pos, SEEK_SET);
+	if (fread(h, 1, 4, follow_file) != 4) { buf_byte(reply, SAVESTREAM_LIVE_WAIT); return; }
+	uint32_t len = h[0] | (uint32_t)h[1] << 8 | (uint32_t)h[2] << 16 | (uint32_t)h[3] << 24;
+	if (len < 4 || len > SAVESTREAM_MAX_LIVE_CHUNK) { buf_str(reply, "ERR:corrupt checkpoint"); return; }
+	if (size < follow_pos + 4 + (int64_t)len) { buf_byte(reply, SAVESTREAM_LIVE_WAIT); return; }
+	char *body = xmalloc(len);
+	if (fread(body, 1, len, follow_file) != len) { free(body); buf_str(reply, "ERR:checkpoint file unreadable"); return; }
+	chunk_t c = { body + 1, body + len, 0 };
+	char kind = body[0];
+	uint64_t n = ck_varint(&c);
+	if (n > len) c.bad = 1;
+	node_t *fresh = xmalloc(c.bad ? 0 : (size_t)n * sizeof *fresh); size_t got = 0;
+	for (uint64_t i = 0; i < n && !c.bad; i++) {
+		uint64_t shared = ck_varint(&c), rest = ck_varint(&c);
+		if (rest > SAVESTREAM_MAX_PATH_BYTES || (shared && (!got || shared > strlen(fresh[got - 1].path)))) { c.bad = 1; break; }
+		const char *tail = ck_bytes(&c, rest);
+		uint64_t off = ck_varint(&c);
+		if (c.bad) break;
+		char *path = xmalloc((size_t)(shared + rest) + 1);
+		if (shared) memcpy(path, fresh[got - 1].path, (size_t)shared);
+		memcpy(path + shared, tail, (size_t)rest); path[shared + rest] = 0;
+		fresh[got].path = path; fresh[got].off = off; fresh[got].seq = got; got++;
+	}
+	uint64_t blob_n = c.bad ? 0 : ck_varint(&c);
+	const unsigned char *offs = (const unsigned char *)ck_bytes(&c, blob_n > len ? (uint64_t)len + 1 : blob_n * 8);
+	uint64_t note_n = c.bad ? 0 : ck_varint(&c);
+	const char *note = ck_bytes(&c, note_n);
+	if (c.bad || c.p != c.end || (kind != 'C' && kind != 'F' && kind != 'X')) {
+		for (size_t i = 0; i < got; i++) free(fresh[i].path);
+		free(fresh); free(body); buf_str(reply, "ERR:corrupt checkpoint"); return;
+	}
+	if (blob_n) {
+		rblob_offs = xrealloc(rblob_offs, (size_t)(rblob_count + blob_n) * sizeof *rblob_offs);
+		for (uint64_t i = 0; i < blob_n; i++) { uint64_t o = 0; for (int k = 7; k >= 0; k--) o = (o << 8) | offs[i * 8 + (uint64_t)k]; rblob_offs[rblob_count++] = o; }
+	}
+	buf_t rewritten = {0}; uint64_t rewrites = 0;
+	follow_merge(fresh, got, &rewritten, &rewrites);
+	free(fresh);
+	if (kind != 'C') follow_done = 1;
+	buf_fmt(reply, "%c%llu\n", kind, (unsigned long long)rewrites);
+	buf_put(reply, rewritten.p, rewritten.n); buf_put(reply, note, (size_t)note_n);
+	free(rewritten.p); free(body);
+	follow_pos += 4 + (int64_t)len;
 }
 
 static int64_t find_path(const char *path) {
@@ -1639,6 +1832,7 @@ static int serve(int write_mode) {
 			close_write_reader();
 			close_seed_blobs();
 			if (out_file) { fclose(out_file); out_file = NULL; remove(tmp_path); }
+			live_end('X', "", 0);
 			reply_str("OK");
 			break;
 		case OP_SEED_BLOBS:
@@ -1648,11 +1842,13 @@ static int serve(int write_mode) {
 			break;
 		case OP_PREFLIGHT:
 			if (write_mode) { reply_str("ERR:not reading"); break; }
+			if (follow_file) { reply_str("ERR:the stream is still being written"); break; }
 			preflight_stream(payload.p, &reply);
 			reply_buf(reply.p, reply.n);
 			break;
 		case OP_GET:
 			if (write_mode && !out_file) { reply_str("ERR:not writing"); break; }
+			if (follow_file && strcmp(payload.p, SAVESTREAM_LIVE_NEXT) == 0) { follow_next(&reply); reply_buf(reply.p, reply.n); break; }
 			if (!(write_mode ? write_get(payload.p, &reply) : get_value(payload.p, &reply))) { reply.n = 0; buf_str(&reply, "ERR:corrupt value"); }
 			reply_buf(reply.p, reply.n);
 			break;
@@ -1708,6 +1904,7 @@ done:
 	close_write_reader();
 	close_seed_blobs();
 	if (out_file) { fclose(out_file); out_file = NULL; remove(tmp_path); }
+	live_end('X', "", 0);
 	free(payload.p); free(reply.p);
 	return 0;
 }
@@ -1722,6 +1919,8 @@ int main(int argc, char **argv) {
 		out_path = argv[2];
 		size_t n = strlen(out_path);
 		tmp_path = xmalloc(n + 5); memcpy(tmp_path, out_path, n); memcpy(tmp_path + n, ".tmp", 5);
+		live_path = xmalloc(n + sizeof SAVESTREAM_LIVE_SUFFIX); memcpy(live_path, out_path, n); memcpy(live_path + n, SAVESTREAM_LIVE_SUFFIX, sizeof SAVESTREAM_LIVE_SUFFIX);
+		remove(live_path); /* an earlier save's checkpoints */
 		out_file = fopen(tmp_path, "wb");
 		if (!out_file) { fprintf(stderr, "cannot create %s\n", tmp_path); return 1; }
 		setvbuf(out_file, NULL, _IOFBF, 1 << 20);
@@ -1731,7 +1930,8 @@ int main(int argc, char **argv) {
 	}
 	char err[200] = {0};
 	in_path = argv[2];
-	if (!open_reader(argv[2], err, sizeof err)) { fprintf(stderr, "%s\n", err); if (strcmp(argv[1], "read") == 0) { /* report on the pipe too */ unsigned char h[5]; if (fread(h, 1, 5, stdin) == 5) { char m[220]; snprintf(m, sizeof m, "ERR:%s", err); reply_str(m); } } return 1; }
+	int following = strcmp(argv[1], "read") == 0 && is_live_path(argv[2]);
+	if (!(following ? open_follow(argv[2], err, sizeof err) : open_reader(argv[2], err, sizeof err))) { fprintf(stderr, "%s\n", err); if (strcmp(argv[1], "read") == 0) { /* report on the pipe too */ unsigned char h[5]; if (fread(h, 1, 5, stdin) == 5) { char m[220]; snprintf(m, sizeof m, "ERR:%s", err); reply_str(m); } } return 1; }
 	if (strcmp(argv[1], "read") == 0) return serve(0);
 	if (strcmp(argv[1], "dump") == 0) {
 		buf_t line = {0};
