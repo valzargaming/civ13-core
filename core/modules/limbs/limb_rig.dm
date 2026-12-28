@@ -1155,6 +1155,13 @@ var/global/list/limb_tracks_moving = null
 		var/raised = side ? 0 : abs(P["[s]_ahead"]) + abs(P["[s]_bend"])
 		if (raised)
 			var/list/seen = limb_arm_seen(P["[s]_arm"], P["[s]_elbow"], P["[s]_ahead"], P["[s]_bend"], facing == SOUTH)
+			if (facing == NORTH && cos(seen[2]) < 0 && P["[s]_elbow"] < 20 && !P["r_aim"] && !P["l_aim"] && !P["x"] && !P["y"])
+				// From behind a hand held before the chest would show as a scrap over the shoulder. It is drawn level with the elbow, unless it is on a handle or a thing.
+				var/hand_far = (fist_el + hand_el) / 2 * seen[4]
+				var/hand_up = el_sh * seen[3] * cos(seen[1]) + hand_far * cos(seen[2])
+				if (hand_up > -2.2 && hand_up < 1.5 && -el_sh * seen[3] * sin(seen[1]) - hand_far * sin(seen[2]) < 2.5)
+					var/raise = min(P["[s]_ahead"], 45)
+					seen = limb_arm_seen(P["[s]_arm"], P["[s]_elbow"], raise, min(P["[s]_bend"], 72 - raise), FALSE)
 			upper = lean + sgn * seen[1]
 			fore = lean + sgn * seen[2]
 			fore_length *= seen[4]
@@ -1604,7 +1611,86 @@ var/global/list/limb_tracks_moving = null
 		abs(target["r_leg"] + target["r_knee"] - from["r_leg"] - from["r_knee"]),
 		abs(target["l_leg"] - from["l_leg"]),
 		abs(target["l_leg"] + target["l_knee"] - from["l_leg"] - from["l_knee"]))
-	return max(kind == "line" ? 1 : ((kind == "whip" || kind == "follow") ? 8 : 4), round(widest / LIMB_TWEEN_DEGREES) + 1)
+	. = max(kind == "line" ? 1 : ((kind == "whip" || kind == "follow") ? 8 : 4), round(widest / LIMB_TWEEN_DEGREES) + 1)
+	// A step (feet_stepping()) needs its foot shown on the way up and down.
+	if (. < 8 && (from["x"] != target["x"] || max(abs(target["r_leg"] - from["r_leg"]), abs(target["r_knee"] - from["r_knee"]), abs(target["l_leg"] - from["l_leg"]), abs(target["l_knee"] - from["l_knee"])) > 6))
+		return 8
+
+/// Returns list(how far a foot is from the hip, ahead side on or out to its own side from the front, how far below it) for one leg of a pose.
+/obj/effect/limb_rig/proc/foot_of(list/P, s)
+	var/leg = P["[s]_leg"]
+	var/shin = leg + P["[s]_knee"]
+	var/thigh = joints.hip_y - joints.knee_y
+	var/low = joints.knee_y - joints.foot_y
+	return list(thigh * sin(leg) + low * sin(shin), thigh * cos(leg) + low * cos(shin) - P["[s]_short"])
+
+/// Returns the feet that take a step in a move between two poses, or null. A foot that is somewhere else afterwards would slide there over the ground:
+/// it is lifted and set down instead, one after the other when both have to go. Each is list("r" or "l", from and to which share of the time it is off
+/// the ground, where it is before and after, which way that counts on the screen, pixels it is lifted).
+/obj/effect/limb_rig/proc/feet_stepping(list/from, list/target)
+	if (from["r_leg"] == target["r_leg"] && from["l_leg"] == target["l_leg"] && from["r_knee"] == target["r_knee"] && from["l_knee"] == target["l_knee"] && from["x"] == target["x"])
+		return null
+	var/static/list/unlike = list("spin", "hop", "float", "squash", "gather")
+	for (var/k in unlike)
+		if (from[k] || target[k])
+			return null
+	// Those who climb or sit are not on their feet.
+	if (from["steady"] == 2 || target["steady"] == 2)
+		return null
+	var/side = facing & (EAST | WEST)
+	var/list/before = list("r" = foot_of(from, "r"), "l" = foot_of(from, "l"))
+	var/list/after = list("r" = foot_of(target, "r"), "l" = foot_of(target, "l"))
+	for (var/s in list("r", "l"))
+		var/other = s == "r" ? "l" : "r"
+		var/up_before = before[s][2] < before[other][2] - 1.5
+		var/up_after = after[s][2] < after[other][2] - 1.5
+		// One that is in the air all the while goes as it is written, and so does the one somebody stands on meanwhile.
+		if (up_before && up_after)
+			return null
+		var/way = side ? (facing == EAST ? 1 : -1) : ((s == "r") == (facing == NORTH) ? 1 : -1)
+		var/was = before[s][1] + way * from["x"]
+		var/goes = after[s][1] + way * target["x"]
+		var/far = abs(goes - was)
+		if (far < 1.2)
+			continue
+		// The one that is up lands first or leaves last, and else the one with farther to go goes first.
+		var/list/one = list(s, up_after ? 0.45 : 0, up_before ? 0.55 : 1, was, goes, way, min(1.8, 0.6 + far / 4))
+		if (!.)
+			. = list(one)
+			continue
+		var/list/two = .[1]
+		if (up_before || (two[2] && !up_after) || (two[3] == 1 && !two[2] && !up_after && far > abs(two[5] - two[4])))
+			. = list(one, two)
+		else
+			. += list(one)
+		one = .[1]
+		one[2] = 0
+		one[3] = 0.55
+		one = .[2]
+		one[2] = 0.45
+		one[3] = 1
+
+/// Puts the legs of the pose at a share t of a move between two others where their steps have got to (feet_stepping()). A foot that is down stays where it is.
+/obj/effect/limb_rig/proc/feet_step(list/P, list/from, list/target, list/stepping, t)
+	var/side = facing & (EAST | WEST)
+	var/thigh = joints.hip_y - joints.knee_y
+	var/low = joints.knee_y - joints.foot_y
+	var/x = from["x"] + (target["x"] - from["x"]) * t
+	for (var/list/foot in stepping)
+		var/s = foot[1]
+		var/u = max(0, min(1, (t - foot[2]) / (foot[3] - foot[2])))
+		var/up = sin(180 * u)
+		u = (1 - cos(180 * u)) / 2
+		var/at = foot[4] + (foot[5] - foot[4]) * u - foot[6] * x
+		// The knee bends as the foot leaves the ground, and the thigh follows from where the foot is.
+		var/knee = P["[s]_knee"]
+		if (side)
+			knee -= up * 40 * foot[7]
+		else
+			P["[s]_lift"] = P["[s]_lift"] + up * foot[7]
+		var/far = sqrt(thigh * thigh + low * low + 2 * thigh * low * cos(knee))
+		P["[s]_knee"] = knee
+		P["[s]_leg"] = arcsin(max(-1, min(1, at / far))) - arctan(thigh + low * cos(knee), low * sin(knee))
 
 /// Returns the pose a move to target starts from, with each arm counted the shorter way round. An arm raised past straight up comes down across the body, and hangs at 360 as it does at 0.
 /proc/limb_arms_near(list/from, list/target)
@@ -1638,8 +1724,12 @@ var/global/list/limb_tracks_moving = null
 /obj/effect/limb_rig/proc/move_stages(list/from, list/target, kind, steps)
 	. = list()
 	var/whipped = kind == "whip" || kind == "follow"
+	var/list/stepping = feet_stepping(from, target)
 	for (var/i = 1 to steps - 1)
-		. += list(work_out_pose(whipped ? limb_pose_whipped(from, target, i / steps, kind) : limb_pose_between(from, target, limb_ease(i / steps, kind))))
+		var/list/P = whipped ? limb_pose_whipped(from, target, i / steps, kind) : limb_pose_between(from, target, limb_ease(i / steps, kind))
+		if (stepping)
+			feet_step(P, from, target, stepping, i / steps)
+		. += list(work_out_pose(P))
 	. += list(pose_matrices(target))
 
 /// Returns joint name = list of list(transform, share of the time) for a move from first through stages.

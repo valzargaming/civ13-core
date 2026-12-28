@@ -39,6 +39,10 @@
 	if (written)
 		// The knees are written as they show from each side, unlike in the other movements.
 		P = written[(facing & (EAST | WEST)) ? 1 : (facing == NORTH && written.len > 2 ? 3 : 2)]
+		if (!(facing & (EAST | WEST)) && name != "lounging" && !findtext(name, "on the back"))
+			// Upright on the ground the arms are worked out in the round, with the hands round the knees or in the lap.
+			var/list/in_front = written[2]
+			limb_arms_rounded(P, written[1], TRUE, FALSE, in_front.Copy(), name == "knees up" ? 4 : (name == "legs out full" ? 3 : 0))
 		if (facing == WEST || facing == NORTH)
 			for (var/k in list("lean", "head", "hip", "spin"))
 				P[k] = -P[k]

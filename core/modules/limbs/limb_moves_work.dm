@@ -15,8 +15,29 @@ var/global/list/limb_strokes_kept = null
 	. = limb_work_motions(kind, facing)
 	var/side = facing & (EAST | WEST)
 	var/list/angles = limb_tool_angles(kind, facing)
+	// The arms from the front and behind are worked out in the round, as in limb_faced_round(). Those on a long handle are written for it (limb_haft()).
+	var/list/beside = side ? null : limb_work_motions(kind, EAST)
+	var/list/before = side ? null : limb_work_motions(kind, SOUTH)
+	var/list/across = side ? null : limb_tool_angles(kind, SOUTH)
+	var/list/up = side ? null : limb_tool_angles(kind, EAST)
+	var/hold = limb_tool_hold(kind)
+	// A blow of a tool goes from the hips to the hand, and comes to rest in that order.
+	var/blow = kind == "hammer" || kind == "chisel" || kind == "till" || kind == "reap"
 	for (var/i = 1 to length(.))
 		var/list/stroke = .[i]
+		if (blow && stroke[2] == "in")
+			stroke[2] = "whip"
+			if (i < length(.))
+				var/list/after = .[i + 1]
+				after[2] = "follow"
+		if (!side)
+			var/list/P = stroke[3]
+			var/list/one = beside[i]
+			var/list/other = before[i]
+			if (hold)
+				limb_arms_gripped(P, one[3], across[i], up[i], facing == SOUTH, hold)
+			else if (!P["r_slide"])
+				limb_arms_rounded(P, one[3], TRUE, FALSE, other[3], limb_hands_inward(kind))
 		if (angles)
 			// What is held up over the shoulder points down the back, which from behind is up the screen.
 			limb_point(stroke[3], facing == NORTH && kind != "sweep" ? min(angles[i], 180 - angles[i]) : angles[i])
@@ -53,6 +74,15 @@ var/global/list/limb_strokes_kept = null
 			return side ? list(-34, -20) : list(0, 15)
 		if ("fish")
 			return side ? list(32, 46) : list(135, 150)
+
+/// Returns how many pixels apart both hands are on the tool of a kind of work, or 0 when one hand has it.
+/proc/limb_tool_hold(kind)
+	switch (kind)
+		if ("pry", "fish")
+			return 3.5
+		if ("sweep", "till", "reap")
+			return 5
+	return 0
 
 /// Returns the rest of a pose with both hands on a long handle, seen from the front or behind: how much shorter the right and the left arm are drawn so that the hands meet, and how far the thing reaches out of the right one.
 /proc/limb_haft(right, left, reach)

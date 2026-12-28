@@ -13,9 +13,11 @@
 			return list(list(2, "out") + up) + limb_swings(far, up, 3, 1.6)
 		if ("salute")
 			var/list/P = limb_pose(ra = 84, re = 118, head = -2, nod = -0.3)
-			var/list/P_f = limb_pose(ra = 92, re = 116)
+			// The elbow out and ahead, the hand at the edge of the brow.
+			var/list/P_f = limb_pose(ra = 30, re = 20)
+			P_f["r_ahead"] = 90
+			P_f["r_bend"] = 112
 			P["r_ashort"] = -1.5
-			P_f["r_ashort"] = -1
 			return list(list(2, "out", P, P_f), list(12, "line", P, P_f))
 		if ("clap")
 			var/list/apart = list(limb_pose(ra = 50, re = 34, la = 74, le = 30), limb_pose(ra = 34, re = -84, la = 34, le = -84))
@@ -67,7 +69,7 @@
 			up_f["r_elbow"] = -44
 			return list(list(2, "out", P, P_f, P_n)) + limb_swings(list(up, up_f, P_n), list(P, P_f, P_n), 3, 1.3)
 		if ("hug")
-			var/list/open = limb_pose(ra = 80, re = -6, la = 88, le = -6, lean = 2)
+			var/list/open = limb_pose(ra = 76, re = 4, la = 84, le = 4, lean = 2)
 			var/list/open_f = limb_pose(ra = 72, re = -14, la = 72, le = -14)
 			var/list/shut = limb_pose(ra = 74, re = 44, la = 66, le = 52, lean = 8, head = 8)
 			var/list/shut_f = limb_pose(ra = 40, re = -110, la = 40, le = -110, nod = 1.5, head = 6)
@@ -102,7 +104,7 @@
 			var/list/other = list(limb_pose(ra = 60, re = 126, la = 56, le = 130, lean = 8, head = 16, nod = 1.8), limb_pose(ra = -76, re = -102, la = -76, le = -102, nod = 2.2))
 			return list(list(2, "out") + one) + limb_swings(other, one, 5, 1.2)
 		if ("scream", "painscream")
-			var/list/P = act == "scream" ? limb_pose(ra = 40, re = 110, la = 36, le = 114, lean = -7, head = -14, nod = -0.5) : limb_pose(ra = 20, re = 86, la = 16, le = 90, lean = 14, head = -10)
+			var/list/P = act == "scream" ? limb_pose(ra = 64, re = 104, la = 60, le = 108, lean = -7, head = -14, nod = -0.5) : limb_pose(ra = 20, re = 86, la = 16, le = 90, lean = 14, head = -10)
 			var/list/P_f = act == "scream" ? limb_pose(ra = 88, re = 100, la = 88, le = 100, nod = -0.8) : limb_pose(ra = 34, re = -90, la = 34, le = -90, lean = 4, nod = -0.5)
 			var/list/shook = P.Copy()
 			shook["head"] += 3
@@ -196,7 +198,7 @@
 			out["r_ashort"] = -2
 			var/list/out_f = limb_pose(ra = 20, re = -30, la = 36, le = 10, rl = 10, rk = -14, ll = 14, lk = -24, lean = 4, nod = 1.5)
 			var/list/out_n = limb_pose(ra = 158, re = -10, la = 36, le = 10, rl = 10, rk = -14, ll = 14, lk = -24, lean = 4, nod = -1)
-			return list(list(1.2, "out", back, back_f), list(1, "in", out, out_f, out_n), list(2, "line", out, out_f, out_n))
+			return limb_blows_finished(list(list(1.2, "out", back, back_f), list(1, "in", out, out_f, out_n), list(2, "line", out, out_f, out_n)), FALSE)
 		if ("pick up")
 			// Bent at the hip and knee, a hand down to the ground.
 			var/list/P = limb_pose(ra = 10, re = 4, la = 24, le = 60, rl = 52, rk = -84, ll = 30, lk = -76, lean = 46, head = -18)
@@ -280,7 +282,9 @@
 			// A flat hand over the brow, leaning out a little.
 			var/list/P = limb_pose(ra = 88, re = 112, lean = 4, head = 1)
 			P["r_ashort"] = -1.5
-			var/list/P_f = limb_pose(ra = 92, re = 114, la = 14, le = -30, nod = 0.3)
+			var/list/P_f = limb_pose(ra = 30, re = 20, la = 14, le = -30, nod = 0.3)
+			P_f["r_ahead"] = 90
+			P_f["r_bend"] = 112
 			return list(list(2.5, "out", P, P_f))
 		if ("look down")
 			// Held in the palm at the chest and read.
@@ -387,11 +391,10 @@
 		if ("pull lever")
 			// Reached for high and dragged down.
 			var/list/up = limb_pose(ra = 100, re = 10, lean = 5)
-			var/list/up_f = limb_pose(ra = 70, re = 60)
-			var/list/up_n = limb_pose(ra = 136, re = -10)
+			var/list/up_f = limb_arms_of(up, 6, 0, limb_pose())
 			var/list/down = limb_pose(ra = 40, re = 34, rl = 10, rk = -16, ll = -10, lk = -12, lean = -6, head = 4)
 			var/list/down_f = limb_pose(ra = 30, re = -40, rl = 8, rk = -14, ll = 8, lk = -14, lean = 3, nod = 1)
-			return list(list(1.5, "out", up, up_f, up_n), list(2, "in", down, down_f), list(1.5, "line", down, down_f))
+			return list(list(1.5, "out", up, up_f), list(2, "in", down, down_f), list(1.5, "line", down, down_f))
 		if ("jump")
 			var/list/down = limb_pose(ra = -34, re = 10, la = -40, le = 10, rl = 40, rk = -70, ll = 36, lk = -66, lean = 14, head = -8)
 			var/list/down_f = limb_pose(ra = 24, re = -10, la = 24, le = -10, rl = 26, rk = -50, ll = 26, lk = -50, nod = 1.5)

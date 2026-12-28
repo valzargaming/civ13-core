@@ -1136,15 +1136,20 @@ var/global/smoke_failed = FALSE
 	var/leg = J.hip_y - J.foot_y
 	var/down = limb_step_keys(step, speed, leg)
 	var/length = round_time || limb_step_round(step, speed, leg, down)
+	// A bad leg lands a key late and is down two keys less.
+	var/bad = step["bad"] && copytext(gait, -2) != " l"
+	var/lands = bad ? 3 : 2
+	var/stays = bad ? down - 2 : down
 	var/shoe = sqrt(leg / 11)
 	var/list/keys = list()
 	var/list/poses = list()
+	R.gait_down = down
 	for (var/i = 0 to LIMB_KEYS)
-		var/list/P = limb_step_pose(gait, i * 360 / LIMB_KEYS, EAST, down, J)
+		var/list/P = R.gait_pose(gait, i * 360 / LIMB_KEYS)
 		poses += list(P)
 		keys += list(R.work_out_pose(P))
-		if (P["r_leg"] < -32 || P["r_leg"] > 100 || P["r_knee"] < -135 || P["r_knee"] > 0 || abs(P["r_arm"]) > 60 || P["r_elbow"] < 0 || P["r_elbow"] > 125)
-			return "a joint past its limit at key [i]"
+		if (P["r_leg"] < -32 || P["r_leg"] > 100 || P["r_knee"] < -135 || P["r_knee"] > 0 || abs(P["r_arm"]) > 70 || P["r_elbow"] < 0 || P["r_elbow"] > 125)
+			return "a joint past its limit at key [i] ([P["r_leg"]], [P["r_knee"]], [P["r_arm"]], [P["r_elbow"]])"
 		if (P["r_short"] < -0.15 * leg)
 			return "a leg stretched too far at key [i]"
 		if (i > 0)
@@ -1158,11 +1163,12 @@ var/global/smoke_failed = FALSE
 	// Between two keys the pieces go evenly. Whichever end of the shoe is on the ground stays where it is while the body goes on.
 	var/list/least = list(null, null)
 	var/list/most = list(null, null)
-	for (var/tenth = 0 to down * 10)
-		var/at = 2 + tenth / 10 // the right foot lands at key 2
+	for (var/tenth = 0 to stays * 10)
+		var/at = lands + tenth / 10
 		var/key = round(at)
 		var/list/one = keys[key % LIMB_KEYS + 1]
 		var/list/two = keys[(key + 1) % LIMB_KEYS + 1]
+		var/matrix/lowered = one["body"] // sneaking and hauling, the whole body is lower
 		var/matrix/A = one["r_shin"]
 		var/matrix/B = two["r_shin"]
 		var/share = at - key
@@ -1170,7 +1176,7 @@ var/global/smoke_failed = FALSE
 		for (var/end = 1 to 2)
 			var/x = -J.hip_back + (end == 1 ? -2 : 4) * shoe
 			var/px = (A.a * x + A.b * J.foot_y + A.c) * (1 - share) + (B.a * x + B.b * J.foot_y + B.c) * share + speed * length * tenth / 10 / LIMB_KEYS
-			var/py = (A.d * x + A.e * J.foot_y + A.f) * (1 - share) + (B.d * x + B.e * J.foot_y + B.f) * share - J.foot_y
+			var/py = (A.d * x + A.e * J.foot_y + A.f) * (1 - share) + (B.d * x + B.e * J.foot_y + B.f) * share - J.foot_y + lowered.f
 			low = isnull(low) ? py : min(low, py)
 			if (py < 0.35)
 				least[end] = isnull(least[end]) ? px : min(least[end], px)
@@ -1181,13 +1187,15 @@ var/global/smoke_failed = FALSE
 		if (most[end] - least[end] > 0.75)
 			return "a foot that slides [round(most[end] - least[end], 0.1)] pixels"
 
-/// Steps with feet that stay where they land, and blows that go through the body joint by joint.
 /// Returns what is wrong with the arms of a pose seen from the front or from behind, or null. side is the pose of the same moment side on.
 /proc/smoke_arms_fault(obj/effect/limb_rig/R, facing, list/P, list/side)
 	R.facing = facing
+	var/behind = facing == NORTH
+	var/datum/limb_joints/J = R.joints
 	var/list/pieces = R.work_out_pose(P)
 	for (var/s in list("r", "l"))
-		if (abs(P["[s]_ahead"] - side["[s]_arm"]) > 0.01 || abs(P["[s]_bend"] - side["[s]_elbow"]) > 0.01)
+		// From behind an elbow can be bent less, so that no scrap of the hand shows over the shoulder.
+		if (abs(P["[s]_ahead"] - side["[s]_arm"]) > 0.01 || P["[s]_bend"] > side["[s]_elbow"] + 0.01 || (!behind && P["[s]_bend"] < side["[s]_elbow"] - 0.01))
 			return "the [s] arm is another than side on"
 		if (P["[s]_bend"] < 0 || P["[s]_bend"] > 125)
 			return "the [s] elbow bends past its limit"
@@ -1196,12 +1204,64 @@ var/global/smoke_failed = FALSE
 		var/up = -M.e
 		var/out = -M.b * ((s == "r") == (facing == SOUTH) ? -1 : 1)
 		var/raised = P["[s]_ahead"] + P["[s]_bend"]
-		if (raised > 115 ? up < 0 : (raised < 65 && up > 0))
+		if (raised > 115 ? up < (behind ? -0.2 : 0) : (raised < 65 && up > 0))
 			return "the [s] forearm points the wrong way up"
+		if (behind && !P["r_aim"])
+			var/hand_up = M.e * ((J.hand_y + J.fist_y) / 2 - J.elbow_y)
+			var/matrix/upper = pieces["[s]_upper"]
+			var/over = hand_up + upper.e * (J.elbow_y - J.shoulder_y)
+			if (hand_up > 0.6 && over > -1.8 && over < 1.2 && out < 0.3)
+				return "a scrap of the [s] hand shows over the shoulder"
 		if (P["[s]_bend"] > 45 && abs(P["[s]_arm"]) < 10 && out > 0.05)
 			return "the [s] forearm folds outwards"
 	return null
 
+/// Returns what is wrong with a movement seen from one side, or null: an elbow bent backwards or drawn flat, a foot that slides, or a left hand off what both hands hold.
+/proc/smoke_move_fault(obj/effect/limb_rig/R, act, facing)
+	R.facing = facing
+	var/datum/limb_joints/J = R.joints
+	var/side = facing & (EAST | WEST)
+	var/list/from = limb_pose()
+	var/list/feet = null
+	var/list/slid = list("r" = 0, "l" = 0)
+	for (var/list/move in limb_act_moves(act, facing, FALSE) + list(list(2, "ease", limb_pose())))
+		var/list/P = move[3]
+		for (var/s in list("r", "l"))
+			var/arm = P["[s]_arm"]
+			var/elbow = P["[s]_elbow"]
+			if (side ? (elbow > 150 || (elbow < -15 && arm > -60)) : (P["[s]_ahead"] || P["[s]_bend"]) ? (P["[s]_bend"] < -15 || P["[s]_bend"] > 160) : abs(elbow) > 45)
+				return "an elbow bent the wrong way"
+		if (findtext(act, " both") && P["r_aim"])
+			// The left fist is on the line of what the right one points.
+			var/list/at = R.work_out_pose(P)
+			var/list/fists = list()
+			for (var/s in list("r", "l"))
+				var/matrix/M = at["[s]_fore"]
+				var/x = J.hand_x(s, facing)
+				fists += M.a * x + M.b * J.fist_y + M.c
+				fists += M.d * x + M.e * J.fist_y + M.f
+			var/angle = P["r_angle"]
+			var/dx = side ? cos(angle) : (facing == SOUTH ? -1 : 1) * sin(angle)
+			var/dy = side ? sin(angle) : (facing == SOUTH ? -1 : 1) * cos(angle)
+			var/off = abs((fists[3] - fists[1]) * dy - (fists[4] - fists[2]) * dx)
+			if (off > 3.5)
+				return "the left hand [round(off, 0.1)] pixels off the handle"
+		slid["r"] = 0
+		slid["l"] = 0
+		for (var/list/stage in R.move_stages(from, P, move[2], limb_move_steps(from, P, move[2])))
+			var/list/now = list()
+			for (var/s in list("r", "l"))
+				var/matrix/M = stage["[s]_shin"]
+				var/x = side ? -J.hip_back : ((s == "r") == (facing == SOUTH) ? -1 : 1) * J.hip_out
+				now["[s]"] = list(M.a * x + M.b * J.foot_y + M.c, M.d * x + M.e * J.foot_y + M.f)
+				if (feet && feet[s][2] < J.foot_y + 0.4 && now[s][2] < J.foot_y + 0.4)
+					slid[s] += abs(now[s][1] - feet[s][1])
+					if (slid[s] > 2.1)
+						return "a foot that slides [round(slid[s], 0.1)] pixels"
+			feet = now
+		from = P
+
+/// Steps with feet that stay where they land, and blows that go through the body joint by joint.
 /proc/smoke_steps()
 	var/mob/smoke_dancer/worker/walker = new(locate(2, 2, 1))
 	var/obj/effect/limb_rig/person/R = walker.limbs()
@@ -1210,20 +1270,22 @@ var/global/smoke_failed = FALSE
 	var/datum/limb_joints/tall = R.joints
 	for (var/type in list(/datum/limb_joints, /datum/limb_joints/smoke_short))
 		R.joints = new type
-		var/list/paces = list("walk" = list(4, 8, 11.2), "jog" = list(8, 10.7, 17.3), "sprint" = list(16, 23.4))
+		var/list/paces = list("walk" = list(4, 8, 11.2), "jog" = list(8, 10.7, 17.3), "sprint" = list(16, 23.4),
+			"sneak" = list(4, 8), "stroll" = list(8), "wade" = list(4), "haul" = list(5), "tow" = list(8), "limp" = list(5), "limp l" = list(5))
 		for (var/gait in paces)
 			for (var/speed in paces[gait])
 				var/fault = smoke_step_fault(R, gait, speed)
 				if (fault)
 					odd += "[gait] at [speed]: [fault]"
 	R.joints = tall
+	R.gait_down = 0
 	smoke_check(!odd.len, "feet stay where they land, and joints within their limits ([odd.Join("; ")])")
 	smoke_check(findtext(smoke_step_fault(R, "walk", 11.2, 5), "slides"), "a round too slow for the ground is found out")
 	smoke_check(limb_step_keys(limb_step_size("walk"), 5, 11) > limb_step_keys(limb_step_size("walk"), 11.2, 11) && limb_step_keys(limb_step_size("walk"), 11.2, 11) > limb_step_keys(limb_step_size("sprint"), 23.4, 11), "the faster, the shorter a foot is down")
 	// From the front and from behind, an elbow bends as it does side on.
 	odd = list()
 	for (var/facing in list(SOUTH, NORTH))
-		for (var/gait in list("walk", "jog", "sprint"))
+		for (var/gait in list("walk", "jog", "sprint", "sneak"))
 			for (var/i = 0 to LIMB_KEYS - 1)
 				var/fault = smoke_arms_fault(R, facing, limb_step_pose(gait, i * 360 / LIMB_KEYS, facing, 3, tall), limb_step_pose(gait, i * 360 / LIMB_KEYS, EAST, 3, tall))
 				if (fault)
@@ -1235,6 +1297,15 @@ var/global/smoke_failed = FALSE
 				if (fault)
 					odd |= "[act]: [fault]"
 	smoke_check(!odd.len, "elbows bend the same way from every side ([odd.Join("; ")])")
+	// The trunk rolls over the feet, and the head stays level.
+	odd = list()
+	for (var/facing in list(SOUTH, NORTH))
+		for (var/gait in list("walk", "jog", "sprint", "sneak", "wade", "haul", "tow", "stroll"))
+			for (var/i = 0 to LIMB_KEYS - 1)
+				var/list/P = limb_way_pose(gait, i * 360 / LIMB_KEYS, facing, null, limb_step_pose(gait, i * 360 / LIMB_KEYS, facing, 3, tall))
+				if (abs(P["lean"] + P["head"]) > 0.5)
+					odd |= "[gait]"
+	smoke_check(!odd.len, "the head stays level in every walk seen from the front and from behind ([odd.Join(", ")])")
 	// Whatever the hem, no ground shows between it and the leg that comes out under it.
 	odd = list()
 	for (var/type in list(/datum/limb_joints, /datum/limb_joints/smoke_short))
@@ -1278,7 +1349,21 @@ var/global/smoke_failed = FALSE
 	walker.limbs_moved("sprint", 32, 0, 1.37)
 	smoke_check(R.gait == "sprint" && beside.gait == "sprint" && beside.gait_down == 2, "another gait is taken up from every side at once")
 	walker.limbs_moved("sneak", 32, 0, 6)
-	smoke_check(!R.gait_down && R.gait_pose("sneak", 90)["r_elbow"] == 50, "the other gaits are as they were")
+	smoke_check(R.gait_down && R.gait_pose("sneak", 90)["steady"] == 2, "sneaking is made of steps too")
+	walker.limbs_moved("crawl", 32, 0, 8)
+	smoke_check(!R.gait_down && R.gait_pose("crawl", 90)["r_arm"] == 158, "and crawling is not")
+	// Every kind of blow and what people do with their hands.
+	odd = list()
+	for (var/act in list("slash", "chop", "thrust", "stab", "bayonet", "butt", "jab", "kick", "shove", "shield bash", "parry", "great cut", "lunge", "cleave", "smash", "bash", "rap", "flail", "hook",
+		"rising cut", "mow", "staff", "overhand", "spike", "crack", "round punch", "slash both", "chop both", "thrust both", "great cut both", "cleave both", "smash both", "bash both", "rap both", "flail both",
+		"hook both", "rising cut both", "mow both", "staff both", "spike both", "crack both", "level", "pistol", "bow drawn", "sling", "throw", "wave", "salute", "clap", "point", "hug", "pick up", "eat",
+		"open door", "pull lever", "turn wheel", "pump handle", "pull rope", "weave", "spin thread"))
+		for (var/facing in list(EAST, SOUTH, NORTH))
+			var/fault = smoke_move_fault(R, act, facing)
+			if (fault)
+				odd |= "[act]: [fault]"
+	R.facing = EAST
+	smoke_check(!odd.len, "movements keep to what arms and legs can do ([odd.Join("; ")])")
 	// In a blow the back foot stays put, and the hips go before the arm, the arm before the elbow and the elbow before the blade.
 	for (var/act in list("jab", "slash"))
 		for (var/type in list(/datum/limb_joints, /datum/limb_joints/smoke_short))

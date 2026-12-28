@@ -61,6 +61,8 @@
 			// From the front the bow is upright before the chest, edge on, and the string hand at the cheek.
 			var/list/P_f = limb_pose(ra = 12, re = -34, la = 95, le = -205, rl = 8, ll = 8, head = -3)
 			P_f["r_ashort"] = 3.5
+			// That arm is drawn back level with the shoulder, not ahead.
+			P_f["l_ahead"] = 1
 			P["r_aim"] = 1
 			P["r_angle"] = 90
 			P_f["r_aim"] = 1

@@ -41,7 +41,7 @@ var/global/list/limb_gait_tracks = null
 			"jog" = list(36, 36, 4),
 			"sprint" = list(48, 50, 3.2),
 			"sneak" = list(20, 18, 8),
-			"crawl" = list(30, 18, 7),
+			"crawl" = list(30, 26, 6),
 			"scramble" = list(26, 16, 8))
 		var/list/more = core_hooks().limb_gaits()
 		for (var/name in more)
@@ -248,6 +248,9 @@ var/global/list/limb_gait_tracks = null
 ///   out          from the front, degrees the arms are held away from the body
 ///   lean, twist  degrees the trunk leans forward, and the shoulders turn against the hips
 ///   reach, rise, sway   from the front, pixels a foot goes up and down the screen, how high it is picked up, and how far the hips go over the foot on the ground
+/// Those of a manner of its own (limb_ways.dm) can have more:
+///   crouch       pixels the hips are lower; the knees bend as far as that takes
+///   bad          the same numbers for a bad leg, the right one or with " l" the left: it is down two keys less, and lands a key late
 /proc/limb_step_size(gait)
 	var/static/list/sizes = null
 	if (!sizes)
@@ -258,7 +261,21 @@ var/global/list/limb_gait_tracks = null
 				"arm" = 32, "arm_middle" = -6, "elbow" = 74, "elbow_more" = 16, "out" = 9, "lean" = 6, "twist" = 10, "reach" = 2, "rise" = 3.8, "sway" = 0.4),
 			"sprint" = list("ground" = 17.5, "round" = 3, "least" = 2, "most" = 2, "ahead" = 0.43, "landing" = 10, "loaded" = 14, "leaving" = 30, "fold" = 98, "lift" = 34, "tuck" = 0,
 				"arm" = 44, "arm_middle" = -4, "elbow" = 84, "elbow_more" = 18, "out" = 12, "lean" = 11, "twist" = 13, "reach" = 2.2, "rise" = 5, "sway" = 0.4))
+		var/list/more = limb_way_steps()
+		for (var/name in more)
+			sizes[name] = more[name]
+		// What a game adds can go by those (limb_step_like()).
+		more = core_hooks().limb_steps()
+		for (var/name in more)
+			sizes[name] = more[name]
 	return sizes[gait]
+
+/// Returns the numbers of a gait made of steps: those of another one, but for the ones named.
+/proc/limb_step_like(gait, list/other)
+	var/list/size = limb_step_size(gait)
+	. = size.Copy()
+	for (var/k in other)
+		.[k] = other[k]
 
 /// Returns how many keys of the round a foot is down for somebody with legs of leg pixels at a speed in pixels per tenth of a second: whatever brings the round nearest the easiest one.
 /proc/limb_step_keys(list/step, speed, leg)
@@ -276,15 +293,16 @@ var/global/list/limb_gait_tracks = null
 	return clamp(step["ground"] * leg / 11 * LIMB_KEYS / keys / speed, 2, 16)
 
 /// Returns list(degrees of the thigh, degrees of the knee, how much longer) for a leg on the ground, part (0 to 1) of the way from landing to leaving.
-/// The place of the shoe is given and the joints follow from it. There is no ankle, so the shoe rocks from the heel onto the toes.
-/proc/limb_step_stand(list/step, part, thigh, shin)
+/// The place of the shoe is given and the joints follow from it. There is no ankle, so the shoe rocks from the heel onto the toes. ground is what the body goes over it, for a leg of 11.
+/proc/limb_step_stand(list/step, part, thigh, shin, ground)
 	var/leg = thigh + shin
 	var/shoe = sqrt(leg / 11)
 	var/bend = step["landing"] + step["loaded"] * sin(180 * part) + (step["leaving"] - step["landing"]) * max(0, 2 * part - 1) ** 2
 	var/bent_x = shin * sin(bend)
 	var/bent_y = thigh + shin * cos(bend)
 	var/bent = arctan(bent_y, bent_x)
-	var/spot = step["ground"] * leg / 11 * (step["ahead"] - part)
+	var/spot = ground * leg / 11 * (step["ahead"] - part)
+	var/crouch = step["crouch"] * leg / 11
 	var/x
 	var/y
 	var/hip
@@ -292,19 +310,24 @@ var/global/list/limb_gait_tracks = null
 	for (var/i = 1 to 6)
 		var/sole = tilt > 0 ? LIMB_HEEL * shoe : -LIMB_TOES * shoe
 		x = spot - sole * (1 - cos(tilt))
-		y = leg - sole * sin(tilt)
+		y = leg - crouch - sole * sin(tilt)
+		if (crouch)
+			bend = arccos(clamp((x * x + y * y - thigh * thigh - shin * shin) / (2 * thigh * shin), -1, 1))
+			bent_x = shin * sin(bend)
+			bent_y = thigh + shin * cos(bend)
+			bent = arctan(bent_y, bent_x)
 		hip = arctan(y, x) + bent
 		tilt = hip - bend
 	return list(hip, -bend, sqrt(x * x + y * y) / sqrt(bent_x * bent_x + bent_y * bent_y))
 
 /// Returns the same for a leg at a key of the round, counted from when its foot lands. down is the keys it stays on the ground.
-/proc/limb_step_leg(list/step, key, down, thigh, shin)
+/proc/limb_step_leg(list/step, key, down, thigh, shin, ground = step["ground"])
 	key = key %% LIMB_KEYS
 	if (key <= down)
-		return limb_step_stand(step, key / down, thigh, shin)
+		return limb_step_stand(step, key / down, thigh, shin, ground)
 	// Brought forward from the hip: the thigh leads, the knee folds under it and opens again before the foot comes down.
-	var/list/off = limb_step_stand(step, 1, thigh, shin)
-	var/list/on = limb_step_stand(step, 0, thigh, shin)
+	var/list/off = limb_step_stand(step, 1, thigh, shin, ground)
+	var/list/on = limb_step_stand(step, 0, thigh, shin, ground)
 	var/part = (key - down) / (LIMB_KEYS - down)
 	var/eased = part * part * (3 - 2 * part)
 	var/folded = part < 0.4 ? part / 0.4 : (1 - part) / 0.6
@@ -316,23 +339,35 @@ var/global/list/limb_gait_tracks = null
 /// Returns the pose of a gait made of steps at an angle of its round, for a body with these joints. The right foot lands at 90 and the left at 270; down is the keys a foot stays on the ground.
 /proc/limb_step_pose(gait, angle, facing, down, datum/limb_joints/J)
 	var/list/step = limb_step_size(gait)
+	var/bad = step["bad"] ? (copytext(gait, -2) == " l" ? "l" : "r") : null
 	var/thigh = J.hip_y - J.knee_y
 	var/shin = J.knee_y - J.foot_y
 	var/leg = thigh + shin
 	var/side = facing & (EAST | WEST)
 	var/ahead = facing == EAST ? 1 : -1
 	var/near = facing == SOUTH ? 1 : -1
+	var/crouch = step["crouch"] * leg / 11
 	var/list/P = list("steady" = 2)
+	if (crouch)
+		P["hop"] = -crouch
 	for (var/s in list("r", "l"))
 		var/turned = angle + (s == "r" ? 270 : 90) // from when this foot lands
 		var/key = (turned %% 360) * LIMB_KEYS / 360
+		var/list/legs = step
+		var/keys = down
+		if (s == bad)
+			// It is stood on for a shorter time, in the middle of what the good leg leaves it.
+			legs = step["bad"]
+			keys = down - 2
+			key = (key - 1) %% LIMB_KEYS
+		var/share = keys / down
 		// The arm goes against the leg of its side, the forearm a little after it.
 		var/swing = -cos(turned)
 		var/late = -cos(turned - 25)
 		var/arm = step["arm_middle"] + step["arm"] * swing
 		var/elbow = step["elbow"] + step["elbow_more"] * late
 		if (side)
-			var/list/at = limb_step_leg(step, key, down, thigh, shin)
+			var/list/at = limb_step_leg(legs, key, keys, thigh, shin, step["ground"] * share)
 			P["[s]_leg"] = at[1]
 			P["[s]_knee"] = at[2]
 			P["[s]_short"] = (1 - at[3]) * leg
@@ -340,20 +375,26 @@ var/global/list/limb_gait_tracks = null
 			P["[s]_elbow"] = elbow
 			continue
 		// Towards or away from the viewer a step goes down and up the screen: evenly while the foot is down.
-		var/away = step["reach"] * leg / 11
-		if (key <= down)
-			P["[s]_short"] = -near * away * (1 - 2 * key / down)
+		var/away = step["reach"] * share * leg / 11
+		if (key <= keys)
+			P["[s]_short"] = -near * away * (1 - 2 * key / keys)
 		else
-			var/part = (key - down) / (LIMB_KEYS - down)
-			var/up = step["rise"] * leg / 11 * sin(180 * part ** 0.85)
+			var/part = (key - keys) / (LIMB_KEYS - keys)
+			var/up = legs["rise"] * leg / 11 * sin(180 * part ** 0.85)
 			// The heel goes up behind, then the knee comes up in front.
 			var/knee = near > 0 ? up * part : 0
 			P["[s]_lift"] = knee
 			P["[s]_short"] = up - knee + near * away * cos(180 * part)
+		if (crouch)
+			// Low on bent legs the knees are ahead and a little out.
+			P["[s]_lift"] += crouch
+			P["[s]_leg"] = 9
+			P["[s]_knee"] = -18
 		// The same arms, seen from the front.
 		P["[s]_arm"] = step["out"]
 		P["[s]_ahead"] = arm
-		P["[s]_bend"] = elbow
+		// From behind a hand that is brought up in front would show over the shoulder: it stays level with the elbow.
+		P["[s]_bend"] = near > 0 ? elbow : clamp(72 - arm, 0, elbow)
 	if (side)
 		P["lean"] = step["lean"] * ahead
 		P["head"] = step["lean"] * -0.7 * ahead
@@ -368,7 +409,7 @@ var/global/list/limb_gait_tracks = null
 		P["swish"] = 6 * cos(angle + 270 - 40)
 	return P
 
-/// Returns the pose of a gait made of steps for this body as it walks now, or null for any other gait.
+/// Returns the pose of a gait made of steps for this body as it walks now, or null for any other gait. A manner of walking goes on from there (limb_way_pose()).
 /obj/effect/limb_rig/proc/step_pose(which, angle)
 	if (!gait_down || !joints || !limb_step_size(which))
 		return null
@@ -389,11 +430,12 @@ var/global/list/limb_gait_tracks = null
 		var/list/P = limb_pose(ra = 112 + 46 * s, re = 44 - 44 * s, la = 112 - 46 * s, le = 44 + 44 * s,
 			rl = 30 - 24 * s, rk = -44 + 34 * s, ll = 30 + 24 * s, lk = -44 - 34 * s, lean = 4 * s, head = -4 * s)
 		if (which == "scramble")
-			// On the back: pushed along by the heels and elbows.
-			P["r_arm"] = 48 + 20 * s
-			P["l_arm"] = 48 - 20 * s
-			P["r_elbow"] = -50
-			P["l_elbow"] = -50
+			// On the back: pushed along by the heels and elbows, which are out to the sides from above and behind the back from the side.
+			var/behind = (facing & (EAST | WEST)) ? -0.7 : 1
+			P["r_arm"] = behind * (48 + 20 * s)
+			P["l_arm"] = behind * (48 - 20 * s)
+			P["r_elbow"] = behind < 0 ? 48 : -50
+			P["l_elbow"] = P["r_elbow"]
 		P["steady"] = 2
 		return P
 	if (facing & (EAST | WEST))
