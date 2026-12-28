@@ -8,7 +8,7 @@
  * and returns text that stays valid until the next call.
  *
  *   savestream_open(mode, file, helper)  -> "<id>" or "ERR:..."   mode = write|read
- *   savestream_write(id, part...)        -> "OK" or "ERR:..."  (parts joined; one batch in flight)
+ *   savestream_write(id[, part...])      -> "OK" or "ERR:..."  (parts joined; one batch in flight)
  *   savestream_finish(id, force)         -> JSON summary from the helper
  *   savestream_abort(id)                 -> "OK"
  *   savestream_get(id, path)             -> wire token, "?" if absent
@@ -55,7 +55,7 @@
 #endif
 #include "savestream_format.h"
 
-#define SHIM_IDENTITY "civ13-savestream-shim;format=1;protocol=3;files=1;preflight=1;blobseed=1"
+#define SHIM_IDENTITY "civ13-savestream-shim;format=1;protocol=3;files=1;preflight=1;blobseed=1;native=1"
 #define MAX_SESSIONS 8
 
 typedef struct {
@@ -80,6 +80,27 @@ static char *set_ret(const char *d, size_t n) {
 	memcpy(ret, d, n); ret[n] = 0; return ret;
 }
 static char *ret_str(const char *s) { return set_ret(s, strlen(s)); }
+
+/* A growing text buffer. */
+typedef struct { char *p; size_t n, cap; int failed; } text_t;
+static void text_put(text_t *b, const void *d, size_t n) {
+	if (b->failed) return;
+	if (b->n + n + 1 > b->cap) {
+		size_t cap = b->cap ? b->cap : 65536;
+		while (cap < b->n + n + 1) cap *= 2;
+		char *p = realloc(b->p, cap);
+		if (!p) { b->failed = 1; return; }
+		b->p = p; b->cap = cap;
+	}
+	memcpy(b->p + b->n, d, n); b->n += n;
+}
+static void text_str(text_t *b, const char *s) { text_put(b, s, strlen(s)); }
+static void text_head(text_t *b, char kind, size_t n, char stop) {
+	char h[32]; int k = snprintf(h, sizeof h, "%c%lu%c", kind, (unsigned long)n, stop);
+	text_put(b, h, (size_t)k);
+}
+/* Records the game's own values were written to, sent ahead of the session's next batch. */
+static text_t waiting[MAX_SESSIONS];
 
 /* ---------- process and pipe plumbing ---------- */
 
@@ -285,6 +306,7 @@ EXPORT char *savestream_open(int argc, char **argv) {
 	char err[256];
 	if (!spawn_helper(s, helper, mode, file, err, sizeof err)) { char m[300]; snprintf(m, sizeof m, "ERR:%s", err); return ret_str(m); }
 	s->used = 1;
+	waiting[slot].n = 0; waiting[slot].failed = 0;
 	/* Round trip once so a helper that failed to open its file is reported here. */
 	if (!send_request(s, OP_STATS, "", 0)) return helper_gone(s);
 	char *r = read_reply(s);
@@ -296,16 +318,20 @@ EXPORT char *savestream_open(int argc, char **argv) {
 
 EXPORT char *savestream_write(int argc, char **argv) {
 	session_t *s = session_arg(argc, argv);
-	if (!s || argc < 2) return ret_str("ERR:bad session");
+	text_t *first = s ? &waiting[s - sessions] : NULL;
+	if (!s) return ret_str("ERR:bad session");
 	if (s->pending_error[0]) return ret_str(s->pending_error);
 	if (!drain_pending(s)) return ret_str(s->pending_error);
 	/* The game passes a batch as several fragments (DM cannot join text that
 	 * holds text macros without dropping them); join them here. */
-	size_t total = 0;
+	size_t total = first->n;
 	for (int i = 1; i < argc; i++) total += strlen(argv[i]);
+	if (!total) return ret_str("OK");
 	char *payload = malloc(total + 1);
 	if (!payload) return ret_str("ERR:out of memory");
-	size_t at = 0;
+	size_t at = first->n;
+	if (at) memcpy(payload, first->p, at);
+	first->n = 0;
 	for (int i = 1; i < argc; i++) { size_t n = strlen(argv[i]); memcpy(payload + at, argv[i], n); at += n; }
 	payload[at] = 0;
 	int sent = send_request(s, OP_WRITE, payload, total);
@@ -318,6 +344,8 @@ EXPORT char *savestream_write(int argc, char **argv) {
 EXPORT char *savestream_finish(int argc, char **argv) {
 	session_t *s = session_arg(argc, argv);
 	if (!s) return ret_str("ERR:bad session");
+	/* Records of the field exports that no write took along yet. */
+	if (waiting[s - sessions].n) savestream_write(1, argv);
 	if (!drain_pending(s) || s->pending_error[0]) {
 		send_request(s, OP_ABORT, "", 0); read_reply(s);
 		return ret_str(s->pending_error);
@@ -418,6 +446,388 @@ EXPORT char *savestream_close(int argc, char **argv) {
 	if (send_request(s, OP_QUIT, "", 0)) read_reply(s);
 	close_session(s);
 	return ret_str("OK");
+}
+
+/* ---------- fields read from the running world ----------
+ *
+ * The exports below are called with "byond:" and take the game's own values, so
+ * a thing's fields go from the world into the batch without a DM loop over its
+ * vars, a scratch savefile and that file's text. The engine's functions are
+ * looked up in the engine that loaded this library; without them
+ * savestream_native() answers 0 and the game keeps its own way.
+ *
+ *   savestream_native()                       -> 1 when the engine's functions are there
+ *   savestream_table(names, defaults, flags)  -> number of a type's field table, 0 on failure
+ *   savestream_tables_reset()                 -> drops every table (a new world in this process)
+ *   savestream_flags(table, names, flags)     -> 1: sets the flags of the fields named
+ *   savestream_changed(thing, table)          -> list: "name", then the fields that differ from their default;
+ *                                                or null, then the changed fields whose flags the game has yet to set
+ *   savestream_put_fields(id, thing, table, path, names)
+ *                                             -> writes the type and every plain field named; returns a list of
+ *                                                the names left to the game, null for none, 0 on failure
+ *   savestream_put_value(id, path, value)     -> 1 when the value was written, 0 when the game has to
+ *   savestream_put_scalars(id, path, list)    -> 1 when the list held only plain keys and values and was written
+ *
+ * What they write waits in the session and goes ahead of the next savestream_write. */
+
+#ifdef _WIN32
+typedef unsigned long u4c;
+#else
+typedef uint32_t u4c;
+#endif
+typedef _Bool byond_bool; /* the engine's C++ bool */
+typedef struct { unsigned char type, junk[3]; union { u4c ref; float num; } data; } bval;
+#define B_NULL 0x00
+#define B_STR 0x06
+#define B_LIST 0x0F
+#define B_NUM 0x2A
+
+static struct {
+	int state; /* 0 not looked up, 1 there, -1 missing */
+	byond_bool (*read_var)(const bval *, u4c, bval *);
+	byond_bool (*read_list)(const bval *, bval *, u4c *);
+	byond_bool (*read_assoc)(const bval *, bval *, u4c *);
+	byond_bool (*new_list)(bval *);
+	byond_bool (*write_list)(const bval *, const bval *, u4c);
+	byond_bool (*to_text)(const bval *, char *, u4c *);
+	u4c (*str_id)(const char *);
+	void (*decref)(const bval *);
+	void (*incref)(const bval *);
+} eng;
+
+static void *engine_symbol(const char *name) {
+#ifdef _WIN32
+	HMODULE m = GetModuleHandleA("byondcore.dll");
+	return m ? (void *)GetProcAddress(m, name) : NULL;
+#else
+	static void *lib;
+	void *p = dlsym(RTLD_DEFAULT, name);
+	if (p) return p;
+	if (!lib) lib = dlopen("libbyond.so", RTLD_NOW | RTLD_NOLOAD);
+	return lib ? dlsym(lib, name) : NULL;
+#endif
+}
+static int engine_ready(void) {
+	if (eng.state) return eng.state > 0;
+	eng.state = -1;
+	struct { const char *name; void *to; } want[] = {
+		{ "Byond_ReadVarByStrId", &eng.read_var }, { "Byond_ReadList", &eng.read_list },
+		{ "Byond_ReadListAssoc", &eng.read_assoc }, { "Byond_CreateList", &eng.new_list },
+		{ "Byond_WriteList", &eng.write_list }, { "Byond_ToString", &eng.to_text },
+		{ "Byond_GetStrId", &eng.str_id },
+		{ "ByondValue_DecRef", &eng.decref }, { "ByondValue_IncRef", &eng.incref },
+	};
+	for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
+		void *p = engine_symbol(want[i].name);
+		if (!p) return 0;
+		memcpy(want[i].to, &p, sizeof p);
+	}
+	eng.state = 1;
+	return 1;
+}
+static void drop(const bval *v) { if (v->type != B_NUM && v->type != B_NULL) eng.decref(v); }
+static bval num_value(float f) { bval v; memset(&v, 0, sizeof v); v.type = B_NUM; v.data.num = f; return v; }
+static bval null_value(void) { bval v; memset(&v, 0, sizeof v); return v; }
+/* The engine takes a returned value in EDX:EAX on Windows, as MSVC returns an
+ * 8-byte struct. mingw would ask for a hidden pointer instead and crash the
+ * server, so the exports return the same 8 bytes as an integer there. */
+#ifdef _WIN32
+typedef unsigned long long handed_value;
+static handed_value hand_over(bval v) { handed_value h; memcpy(&h, &v, sizeof h); return h; }
+typedef char bval_is_8_bytes[sizeof(bval) == sizeof(handed_value) ? 1 : -1];
+#else
+typedef bval handed_value;
+static handed_value hand_over(bval v) { return v; }
+#endif
+#define NATIVE(name) \
+	static bval name##_value(u4c n, bval v[]); \
+	EXPORT handed_value name(u4c n, bval v[]) { return hand_over(name##_value(n, v)); } \
+	static bval name##_value(u4c n, bval v[])
+static int same_value(const bval *a, const bval *b) {
+	if (a->type != b->type) return 0;
+	if (a->type == B_NUM) return a->data.num == b->data.num;
+	return a->type == B_NULL || a->data.ref == b->data.ref;
+}
+/* Type paths: mob, obj, turf, area and datum prototypes and the root types. */
+static int path_type(int t) { return (t >= 0x08 && t <= 0x0B) || t == 0x20; }
+static int plain_type(int t) { return t == B_NULL || t == B_NUM || t == B_STR || path_type(t); }
+
+/* The value's own text, straight into the buffer: 0 when the engine has none. */
+static char *grab; static size_t grab_cap;
+static int value_text(const bval *v, size_t *n) {
+	u4c len = (u4c)grab_cap;
+	if (!grab_cap || !eng.to_text(v, grab, &len)) {
+		if (grab_cap && !len) return 0;
+		if (!grab_cap) { len = 0; eng.to_text(v, NULL, &len); if (!len) len = 256; }
+		size_t cap = grab_cap ? grab_cap : 4096;
+		while (cap < len) cap *= 2;
+		char *p = realloc(grab, cap);
+		if (!p) return 0;
+		grab = p; grab_cap = cap; len = (u4c)cap;
+		if (!eng.to_text(v, grab, &len)) return 0;
+	}
+	*n = strlen(grab);
+	return 1;
+}
+/* One value as a wire token: 0 when it holds something only the game can write. */
+static int put_plain(text_t *b, const bval *v) {
+	size_t n;
+	if (v->type == B_NULL) { text_put(b, "N", 1); return 1; }
+	if (v->type == B_NUM) {
+		float f = v->data.num;
+		if (f != f) { text_str(b, "Fnan;"); return 1; }
+		if (f - f != 0) { text_str(b, f > 0 ? "Finf;" : "F-inf;"); return 1; }
+		char h[40]; int k = snprintf(h, sizeof h, "F%.9g;", (double)f);
+		text_put(b, h, (size_t)k);
+		return 1;
+	}
+	if (v->type != B_STR && !path_type(v->type)) return 0;
+	if (!value_text(v, &n)) return 0;
+	text_head(b, v->type == B_STR ? 'S' : 'P', n, ':');
+	text_put(b, grab, n);
+	return 1;
+}
+/* A list's items in one array, keys alone or key and value by turns. */
+static bval *list_items(const bval *list, int pairs, u4c *count) {
+	byond_bool (*read)(const bval *, bval *, u4c *) = pairs ? eng.read_assoc : eng.read_list;
+	u4c len = 0;
+	read(list, NULL, &len);
+	bval *items = malloc((len + 1) * sizeof *items);
+	if (!items) return NULL;
+	if (len && !read(list, items, &len)) { free(items); return NULL; }
+	*count = len;
+	return items;
+}
+static void drop_items(bval *items, u4c n) { if (items) { for (u4c i = 0; i < n; i++) drop(&items[i]); free(items); } }
+
+static int put_any(text_t *b, const bval *v, int depth) {
+	if (v->type != B_LIST) return put_plain(b, v);
+	if (depth > 8) return 0;
+	u4c n = 0;
+	bval *items = list_items(v, 1, &n);
+	if (!items) return 0;
+	int ok = 1;
+	text_head(b, 'L', n / 2, ';');
+	for (u4c i = 0; ok && i + 1 < n; i += 2) {
+		const bval *key = &items[i], *value = &items[i + 1];
+		ok = put_any(b, key, depth + 1);
+		if (!ok) break;
+		/* A number or null in a plain list has no value of its own. */
+		if (value->type == B_NULL || key->type == B_NUM || key->type == B_NULL) text_put(b, ".", 1);
+		else { text_put(b, "=", 1); ok = put_any(b, value, depth + 1); }
+	}
+	drop_items(items, n);
+	return ok;
+}
+
+/* ---- field tables ---- */
+#define FIELD_RUNTIME 1  /* never saved */
+#define FIELD_ASK 2      /* the game decides for each thing */
+#define FIELD_DEFAULT 4  /* left out at its default even when named */
+#define FIELD_NO_NULL 8  /* left out when null */
+#define FIELD_UNKNOWN 16 /* the game has not said yet which of these it is */
+typedef struct { u4c name; bval initial; unsigned char flags; unsigned short text_len; char *text; } field_t;
+typedef struct { field_t *f; u4c n; unsigned short *hash; u4c mask; } table_t;
+static table_t *tables; static u4c table_count, table_cap;
+
+static u4c hash_id(u4c id) { return (id * 2654435761u) >> 7; }
+static field_t *find_field(table_t *t, u4c name) {
+	for (u4c i = hash_id(name) & t->mask;; i = (i + 1) & t->mask) {
+		if (!t->hash[i]) return NULL;
+		field_t *f = &t->f[t->hash[i] - 1];
+		if (f->name == name) return f;
+	}
+}
+
+static session_t *session_value(const bval *v) {
+	if (v->type != B_NUM) return NULL;
+	int id = (int)v->data.num;
+	return id < 1 || id > MAX_SESSIONS || !sessions[id - 1].used ? NULL : &sessions[id - 1];
+}
+static u4c name_name, name_type;
+
+NATIVE(savestream_native) { (void)n; (void)v; return num_value(engine_ready()); }
+
+NATIVE(savestream_tables_reset) {
+	(void)n; (void)v;
+	/* The strings belong to the world that ended: only the memory goes. */
+	for (u4c i = 0; i < table_count; i++) { for (u4c k = 0; k < tables[i].n; k++) free(tables[i].f[k].text); free(tables[i].f); free(tables[i].hash); }
+	table_count = 0;
+	name_name = name_type = 0;
+	for (int i = 0; i < MAX_SESSIONS; i++) waiting[i].n = 0;
+	return num_value(1);
+}
+
+NATIVE(savestream_table) {
+	if (n < 3 || !engine_ready()) return num_value(0);
+	u4c names = 0, initials = 0, flags = 0;
+	bval *a = list_items(&v[0], 0, &names), *b = list_items(&v[1], 0, &initials), *c = list_items(&v[2], 0, &flags);
+	bval out = num_value(0);
+	if (!a || !b || !c || names != initials || names != flags || !names || names > 60000) goto done;
+	if (table_count == table_cap) {
+		u4c cap = table_cap ? table_cap * 2 : 256;
+		table_t *p = realloc(tables, cap * sizeof *p);
+		if (!p) goto done;
+		tables = p; table_cap = cap;
+	}
+	table_t t; memset(&t, 0, sizeof t);
+	u4c size = 64; while (size < names * 2) size *= 2;
+	t.f = calloc(names, sizeof *t.f); t.hash = calloc(size, sizeof *t.hash); t.mask = size - 1; t.n = names;
+	if (!t.f || !t.hash) { free(t.f); free(t.hash); goto done; }
+	for (u4c i = 0; i < names; i++) {
+		field_t *f = &t.f[i];
+		size_t len = 0;
+		f->name = a[i].data.ref; f->initial = b[i]; f->flags = (unsigned char)c[i].data.num;
+		if (a[i].type == B_STR && value_text(&a[i], &len)) f->text = malloc(len + 1);
+		if (!f->text) { for (u4c k = 0; k < i; k++) free(t.f[k].text); free(t.f); free(t.hash); goto done; }
+		memcpy(f->text, grab, len + 1); f->text_len = (unsigned short)len;
+		u4c at = hash_id(f->name) & t.mask;
+		while (t.hash[at]) at = (at + 1) & t.mask;
+		t.hash[at] = (unsigned short)(i + 1);
+	}
+	/* Names and defaults stay referenced: they are compared for as long as the world runs. */
+	for (u4c i = 0; i < names; i++) { eng.incref(&a[i]); if (b[i].type != B_NUM && b[i].type != B_NULL) eng.incref(&b[i]); }
+	tables[table_count++] = t;
+	out = num_value((float)table_count);
+done:
+	drop_items(a, names); drop_items(b, initials); drop_items(c, flags);
+	return out;
+}
+
+static bval *found; static u4c found_cap;
+static int room_for(u4c n) {
+	if (n <= found_cap) return 1;
+	u4c cap = found_cap ? found_cap : 256; while (cap < n) cap *= 2;
+	bval *p = realloc(found, cap * sizeof *p);
+	if (!p) return 0;
+	found = p; found_cap = cap;
+	return 1;
+}
+static table_t *table_value(const bval *v) {
+	return v->type == B_NUM && v->data.num >= 1 && v->data.num <= table_count ? &tables[(u4c)v->data.num - 1] : NULL;
+}
+static bval name_value(u4c id) { bval v; memset(&v, 0, sizeof v); v.type = B_STR; v.data.ref = id; return v; }
+
+NATIVE(savestream_flags) {
+	table_t *t = n > 2 && engine_ready() ? table_value(&v[0]) : NULL;
+	if (!t) return num_value(0);
+	u4c names = 0, flags = 0;
+	bval *a = list_items(&v[1], 0, &names), *b = list_items(&v[2], 0, &flags);
+	int ok = a && b && names == flags;
+	for (u4c i = 0; ok && i < names; i++) {
+		field_t *f = a[i].type == B_STR ? find_field(t, a[i].data.ref) : NULL;
+		if (f) f->flags = (unsigned char)b[i].data.num;
+	}
+	drop_items(a, names); drop_items(b, flags);
+	return num_value((float)ok);
+}
+
+NATIVE(savestream_changed) {
+	table_t *t = n > 1 && engine_ready() ? table_value(&v[1]) : NULL;
+	if (!t || !room_for(t->n + 1)) return null_value();
+	if (!name_name) name_name = eng.str_id("name");
+	u4c count = 0, asks = 0;
+	found[count++] = name_value(name_name);
+	for (u4c i = 0; i < t->n; i++) {
+		field_t *f = &t->f[i];
+		if (f->flags & FIELD_RUNTIME || f->name == name_name) continue;
+		bval x;
+		if (!eng.read_var(&v[0], f->name, &x)) return null_value();
+		int same = same_value(&x, &f->initial);
+		drop(&x);
+		if (same) continue;
+		if (f->flags & FIELD_UNKNOWN) {
+			if (!asks) { found[0] = null_value(); count = 1; }
+			asks++;
+		} else if (asks) continue;
+		found[count++] = name_value(f->name);
+	}
+	bval out;
+	if (!eng.new_list(&out)) return null_value();
+	eng.write_list(&out, found, count);
+	return out;
+}
+
+/* W<length>:<path>/<name> */
+static void put_path(text_t *b, const char *path, size_t plen, const char *name, size_t nlen) {
+	text_head(b, 'W', plen + 1 + nlen, ':');
+	text_put(b, path, plen); text_put(b, "/", 1); text_put(b, name, nlen);
+}
+
+NATIVE(savestream_put_fields) {
+	session_t *s = n > 4 && engine_ready() ? session_value(&v[0]) : NULL;
+	table_t *t = s ? table_value(&v[2]) : NULL;
+	size_t plen;
+	if (!t || !value_text(&v[3], &plen) || plen >= 200) return num_value(0);
+	char path[200]; memcpy(path, grab, plen + 1);
+	u4c count = 0, left = 0;
+	bval *names = list_items(&v[4], 0, &count);
+	if (!names || !room_for(count + 1)) { drop_items(names, count); return num_value(0); }
+	text_t *b = &waiting[s - sessions];
+	size_t start = b->n;
+	int ok = 1;
+	bval x;
+	if (!name_type) name_type = eng.str_id("type");
+	ok = eng.read_var(&v[1], name_type, &x);
+	if (ok) { put_path(b, path, plen, "type", 4); ok = put_plain(b, &x); drop(&x); }
+	for (u4c i = 0; ok && i < count; i++) {
+		field_t *f = names[i].type == B_STR ? find_field(t, names[i].data.ref) : NULL;
+		if (f && f->flags & FIELD_RUNTIME) continue;
+		if (!f || f->flags & (FIELD_ASK | FIELD_UNKNOWN) || !eng.read_var(&v[1], f->name, &x)) { found[left++] = names[i]; continue; }
+		if (!plain_type(x.type)) found[left++] = names[i];
+		else if (!(f->flags & FIELD_NO_NULL && x.type == B_NULL) && !(f->flags & FIELD_DEFAULT && same_value(&x, &f->initial))) {
+			put_path(b, path, plen, f->text, f->text_len);
+			ok = put_plain(b, &x);
+		}
+		drop(&x);
+	}
+	bval out = null_value();
+	if (!ok || b->failed) { b->n = start; out = num_value(0); }
+	else if (left && eng.new_list(&out)) eng.write_list(&out, found, left);
+	drop_items(names, count);
+	return out;
+}
+
+NATIVE(savestream_put_value) {
+	session_t *s = n > 2 && engine_ready() ? session_value(&v[0]) : NULL;
+	size_t plen;
+	if (!s || !value_text(&v[1], &plen)) return num_value(0);
+	text_t *b = &waiting[s - sessions];
+	size_t start = b->n;
+	text_head(b, 'W', plen, ':'); text_put(b, grab, plen);
+	if (!put_any(b, &v[2], 0) || b->failed) { b->n = start; return num_value(0); }
+	return num_value(1);
+}
+
+NATIVE(savestream_put_scalars) {
+	session_t *s = n > 2 && engine_ready() ? session_value(&v[0]) : NULL;
+	size_t plen;
+	if (!s || v[2].type != B_LIST) return num_value(0);
+	u4c count = 0;
+	bval *items = list_items(&v[2], 1, &count);
+	if (!items) return num_value(0);
+	int ok = 1;
+	for (u4c i = 0; ok && i < count; i++) ok = plain_type(items[i].type);
+	text_t *b = &waiting[s - sessions];
+	size_t start = b->n;
+	if (ok && value_text(&v[1], &plen)) {
+		char h[80];
+		text_head(b, 'W', plen, ':'); text_put(b, grab, plen);
+		int k = snprintf(h, sizeof h, "L4;S4:kind=S7:scalarsS6:length=F%lu;S4:keys=", (unsigned long)(count / 2));
+		text_put(b, h, (size_t)k);
+		for (int half = 0; ok && half < 2; half++) {
+			if (half) text_str(b, "S6:values=");
+			text_head(b, 'L', count / 2, ';');
+			for (u4c i = 0; ok && i + 1 < count; i += 2) {
+				int bare = items[i].type == B_NUM || items[i].type == B_NULL;
+				if (half && bare) text_put(b, "N", 1); else ok = put_plain(b, &items[i + half]);
+				text_put(b, ".", 1);
+			}
+		}
+	} else ok = 0;
+	drop_items(items, count);
+	if (!ok || b->failed) { b->n = start; return num_value(0); }
+	return num_value(1);
 }
 
 /* ---------- file jobs ----------
