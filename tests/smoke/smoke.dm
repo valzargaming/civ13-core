@@ -445,6 +445,15 @@ var/global/list/smoke_timer_hits = null
 /datum/agent_api/smoke_rate/rate_limit_for(datum/agent_identity/A)
 	return custom_rate
 
+/datum/smoke_secrets
+	var/relay_token = "hush-1"
+	var/webhook_address = "https://hush-2"
+	var/list/session_keys = list("hush-3")
+	var/api_key = null
+	var/swing_token = 3
+	var/author = "Ann"
+	var/list/settings = list("region" = "south", "token" = "hush-4", "tokens" = list("hush-5"))
+
 /proc/smoke_agent(datum/agent_api/api, agent, token, action, list/args, addr = "127.0.0.1:5000")
 	var/list/input = list("agent" = agent, "token" = token, "action" = action, "request_id" = "r1")
 	if (args)
@@ -2052,6 +2061,30 @@ var/global/smoke_failed = FALSE
 	var/datum/discord_link/keyed = new
 	keyed.key = "secret-key"
 	smoke_check(!findtext(json_encode(smoke_agent(api, "bot", good, "get_vars", list("target" = REF(keyed)))), "secret-key"), "the core's own service keys are never readable")
+	// These checks ask more in one tick than the request limit allows.
+	var/datum/agent_identity/bot_id = api.agents["bot"]
+	bot_id.rate_count = 0
+	var/datum/smoke_secrets/secrets = new
+	var/list/secrets_ref = list("target" = REF(secrets))
+	var/list/secrets_seen = smoke_agent(api, "bot", good, "get_vars", secrets_ref)["result"]["vars"]
+	smoke_check(secrets_seen["relay_token"]["protected"] && secrets_seen["webhook_address"]["protected"] && secrets_seen["session_keys"]["protected"], "a summary says a secret is set without showing it")
+	smoke_check(secrets_seen["swing_token"] == 3 && secrets_seen["author"] == "Ann" && isnull(secrets_seen["api_key"]), "counters, empty secrets and names that only look alike stay readable")
+	var/list/named = smoke_agent(api, "bot", good, "get_vars", list("target" = REF(secrets), "names" = list("relay_token", "session_keys", "settings")))
+	smoke_check(named["ok"] && !findtext(json_encode(named), "hush") && findtext(json_encode(named), "south"), "named reads hide secrets, also inside lists, and show the rest of the list")
+	smoke_check(smoke_agent(api, "bot", good, "set_var", list("target" = REF(secrets), "name" = "relay_token", "value" = null))["error"] == "locked_var" && smoke_agent(api, "bot", good, "set_var", list("target" = REF(secrets), "name" = "api_key", "value" = "x"))["error"] == "locked_var" && smoke_agent(api, "bot", good, "set_var", list("target" = REF(secrets), "name" = "swing_token", "value" = 4))["ok"], "set_var refuses secrets, whose old value it would log, and still changes a counter")
+	var/list/paged_vars = list()
+	var/page_at = 0
+	var/pages = 0
+	while (!isnull(page_at) && ++pages < 50)
+		var/list/page = smoke_agent(api, "bot", good, "get_vars", list("target" = REF(secrets), "offset" = page_at, "limit" = 4))["result"]
+		smoke_check(page["total"] == length(secrets.vars) && length(page["vars"]) <= 4, "a page holds at most its limit and tells the total")
+		for (var/paged_name in page["vars"])
+			smoke_check(!(paged_name in paged_vars), "no variable is on two pages")
+			paged_vars += paged_name
+		page_at = page["next_offset"]
+	smoke_check(pages > 1 && length(paged_vars) == length(secrets_seen), "pages together hold every variable of the summary")
+	smoke_check(isnull(smoke_agent(api, "bot", good, "get_vars", list("target" = REF(secrets), "offset" = 9999))["result"]["next_offset"]) && smoke_agent(api, "bot", good, "get_vars", list("target" = REF(secrets), "limit" = 0))["error"] == "bad_args" && smoke_agent(api, "bot", good, "get_vars", list("target" = REF(secrets), "offset" = "x"))["error"] == "bad_args", "a page past the end is the last one, and bad paging is refused")
+	bot_id.rate_count = 0
 	for (var/attempt in 1 to 5)
 		smoke_agent(api, "bot", "wrongwrongwrongwrongwrongwrong00", "status", null, "10.0.0.9:1")
 	smoke_check(smoke_agent(api, "bot", good, "status", null, "10.0.0.9:1")["error"] == "locked_out" && smoke_agent(api, "bot", good, "status")["ok"], "five failed logins lock that address out and no other")

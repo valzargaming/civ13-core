@@ -114,7 +114,7 @@ into storeys:
 | Storey pieces and storey gameplay (lofts, decks, rock storeys) | Each game's own types (Civ13 `code/modules/multiz`, PS13 `dwarfs/code/modules/storeys`), on the core's place helpers | Stays in games |
 | Generic sparse saver (per-level untouched-tile baselines) | New | Being built |
 | Chat translation: players read other players' words in their own language (server side, cached, rate limited) | `core/modules/chat/chat_translate.dm` | In core |
-| Agent API: authenticated world/Topic control for LLM players, staff tools and bots (scopes, lockout, rate limit, audit; game actions by subtype) | `core/modules/agent/agent_api.dm` | In core |
+| Agent API: authenticated world/Topic control for LLM players, staff tools and bots (scopes, lockout, rate limit, audit, secrets hidden by name, variables read in pages; game actions by subtype) | `core/modules/agent/agent_api.dm` | In core |
 | Agent jobs: proc calls that answer at once or run as a job the agent follows | `core/modules/agent/agent_jobs.dm` | In core |
 | Agent characters and admin verb calls | Each game's own bodies and staff ranks, built as `/datum/agent_action` subtypes (Civ13 `code/modules/agent_control`) | Stays in games |
 | Ask for Help: questions to a helper bridge through a spool folder, hashed accounts, per-account and global limits, conversation turns | `core/modules/help/player_help.dm` | In core |
