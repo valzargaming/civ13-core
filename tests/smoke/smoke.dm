@@ -980,6 +980,7 @@ var/global/smoke_tracks_watched = FALSE
 	smoke_check(!idler.limbs_breathe() && isnull(idler.limb_rig), "nobody breathes whose game doesn't say so")
 	idler.at_ease = TRUE
 	smoke_check(idler.limbs_breathe() && idler.limb_rig.breathing && idler.limb_rig.mode == LIMBS_IDLE, "whoever stands about breathes")
+	smoke_check(!idler.alpha && limbs_own_alpha(idler) == 255 && limbs_own_alpha(image(null)) == 255, "and is as solid as before to whoever asks")
 	var/obj/effect/limb_rig/rig = idler.limb_rig
 	var/datum/limb_joints/J = rig.joints
 	var/list/still = list("r_thigh", "l_thigh", "r_shin", "l_shin", "r_skirt", "l_skirt")

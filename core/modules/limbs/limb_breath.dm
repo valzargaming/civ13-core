@@ -47,6 +47,11 @@
 			poses += list(level ? list("breath" = level, "nod" = 0.45 * level) : list())
 	return poses
 
+/// Returns the alpha of A, a thing or a picture. A body whose limbs move, as those of whoever stands and breathes do, is see-through behind them, and this is what it has without them.
+/proc/limbs_own_alpha(A)
+	var/mob/M = A
+	return istype(M) && M.limb_rig && !M.alpha ? M.limb_rig.kept_alpha : A:alpha
+
 /// Returns how long a breath of this body takes, in tenths of a second. A game may have it quicker for somebody who has been running.
 /obj/effect/limb_rig/proc/breath_time()
 	return rand(LIMB_BREATH_SHORTEST, LIMB_BREATH_LONGEST)

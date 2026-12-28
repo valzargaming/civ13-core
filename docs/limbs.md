@@ -129,7 +129,7 @@ Whoever stands and does nothing breathes: the chest fills, the shoulders and the
 
 A game says who breathes with `breathes()` on its rig, which is `FALSE` for all until then, and calls `M.limbs_breathe()` now and then for whoever stands in somebody's sight. That makes the rig. A rig that comes to rest breathes by itself, so whoever stops walking or has just struck goes on breathing. The mode is `LIMBS_IDLE`, so acts, stances, work and steps begin as if there were no rig, and end the breath. Pass `R.breathing` to `limb_idle_moves()` for the small movements on top of it.
 
-- The rig stays for as long as somebody stands, and the mob's own `alpha` is 0 all that time. Code that takes a picture of a mob, or asks whether it can be seen, has to go by `limb_rig.kept_alpha`.
+- The rig stays for as long as somebody stands, and the mob's own `alpha` is 0 all that time. Code that takes a picture of a mob, or asks whether it can be seen, has to go by `limbs_own_alpha(M)`.
 - Call `limbs_turned()` when the mob turns on the spot, or it turns up to 2 tenths of a second late.
 - In the flat view the pieces are drawn one by one without `KEEP_TOGETHER` (`group_pieces()`). Sixty people who breathe there leave 42 pictures a second without a graphics card, 27 with it, and 52 when they stand as one picture each. In a tilted view, where they are drawn directly, breathing costs no more than standing still.
 
