@@ -1843,7 +1843,87 @@ static void facts_stream(const char *needed, buf_t *reply) {
 	names_free(&ft.types); names_free(&ft.areas); names_free(&ft.zones); names_free(&ft.links); names_free(&ft.needed);
 }
 
+/* ---------- a shelf of entries (OP_PREFLIGHT with "shelf=") ----------
+ *
+ * The 512 entries of one shard in a form the library puts straight into the
+ * game's things: "E<entry>;" and then "<n>:<name><value>" for each field, in
+ * path order. A value is a wire token when it is null, a number, a path or
+ * plain text, or
+ *   G<list>;<n>;  a list of plain values: n times its key and its value
+ *   K<list>;      any other list
+ *   H<entry>;     a reference to an entry
+ *   C<n>;         the contents: n text tokens as they were saved
+ *   ?             something else: ask for the path itself */
+
+/* Text the engine takes as it stands: no text macros, no end in the middle. */
+static int clean_scalar(const value_t *v) {
+	if (v->kind == 'f') return !isnan(v->f) && !isinf(v->f);
+	if (v->kind == 's') return !memchr(v->s, 0xff, v->slen) && !memchr(v->s, 0, v->slen);
+	return v->kind == 'n' || v->kind == 'p';
+}
+static void shelf_scalar(buf_t *b, const value_t *v) {
+	if (v->kind == 'f') buf_fmt(b, "F%.9g;", (double)v->f);
+	else if (v->kind == 'n') buf_byte(b, 'N');
+	else emit_wire_string(b, v->kind == 's' ? 'S' : 'P', v->s, v->slen);
+}
+static int shelf_list(buf_t *b, uint64_t id) {
+	char path[48]; snprintf(path, sizeof path, "/lists/%llu", (unsigned long long)id);
+	int64_t at = find_path(path);
+	if (at < 0) return 0;
+	fseeko(in_file, (int64_t)roffs[at], SEEK_SET);
+	value_t v;
+	int ok = read_value(in_file, &v, 0);
+	uint64_t count = 0;
+	const value_t *keys = ok ? assoc_of(&v, "keys") : NULL, *values = ok ? assoc_of(&v, "values") : NULL;
+	ok = keys && values && is_text(assoc_of(&v, "kind"), "scalars") && whole(assoc_of(&v, "length"), 0, &count) &&
+		keys->kind == 'l' && values->kind == 'l' && keys->count == count && values->count == count;
+	for (size_t i = 0; ok && i < count; i++) ok = clean_scalar(&keys->items[i].key) && clean_scalar(&values->items[i].key);
+	if (ok) {
+		buf_fmt(b, "G%llu;%llu;", (unsigned long long)id, (unsigned long long)count);
+		for (size_t i = 0; i < count; i++) { shelf_scalar(b, &keys->items[i].key); shelf_scalar(b, &values->items[i].key); }
+	}
+	value_free(&v);
+	return ok;
+}
+static void shelf_field(buf_t *b, const value_t *v, int is_content) {
+	uint64_t id;
+	const value_t *kind = v->kind == 'l' ? assoc_of(v, "kind") : NULL;
+	if (is_content && v->kind == 'l') {
+		int ok = 1;
+		for (size_t i = 0; ok && i < v->count; i++) ok = v->items[i].key.kind == 's' && clean_scalar(&v->items[i].key) && !v->items[i].has_assoc;
+		if (ok) {
+			buf_fmt(b, "C%llu;", (unsigned long long)v->count);
+			for (size_t i = 0; i < v->count; i++) shelf_scalar(b, &v->items[i].key);
+			return;
+		}
+	} else if (v->kind != 'l') {
+		if (clean_scalar(v)) { shelf_scalar(b, v); return; }
+	} else if (whole(assoc_of(v, "ref"), 1, &id)) {
+		if (is_text(kind, "entry")) { buf_fmt(b, "H%llu;", (unsigned long long)id); return; }
+		if (is_text(kind, "list")) { if (!shelf_list(b, id)) buf_fmt(b, "K%llu;", (unsigned long long)id); return; }
+	}
+	buf_byte(b, '?');
+}
+static void shelf_stream(const char *shard, buf_t *reply) {
+	uint64_t number, ref, last = 0;
+	if (!parse_u64_strict(shard, strlen(shard), &number)) { buf_str(reply, "ERR:bad shelf"); return; }
+	char prefix[48]; int plen = snprintf(prefix, sizeof prefix, "/entries/%llu/", (unsigned long long)number);
+	for (uint64_t i = seek_path(prefix); i < rcount && !strncmp(rpaths[i], prefix, (size_t)plen); i++) {
+		const char *entry = rpaths[i] + plen, *name = strchr(entry, '/');
+		value_t v;
+		if (!name || strchr(name + 1, '/') || !parse_u64_strict(entry, (size_t)(name - entry), &ref) || !ref) { reply->n = 0; buf_str(reply, "ERR:unexpected node on the shelf"); return; }
+		fseeko(in_file, (int64_t)roffs[i], SEEK_SET);
+		if (!read_value(in_file, &v, 0)) { value_free(&v); reply->n = 0; buf_str(reply, "ERR:corrupt value"); return; }
+		if (ref != last) buf_fmt(reply, "E%llu;", (unsigned long long)ref);
+		last = ref; name++;
+		buf_fmt(reply, "%llu:%s", (unsigned long long)strlen(name), name);
+		shelf_field(reply, &v, !strcmp(name, "content"));
+		value_free(&v);
+	}
+}
+
 static void preflight_stream(const char *payload, buf_t *reply) {
+	if (payload && strncmp(payload, "shelf=", 6) == 0) { shelf_stream(payload + 6, reply); return; }
 	if (payload && strncmp(payload, "facts=", 6) == 0) { facts_stream(payload + 6, reply); return; }
 	if (payload && strncmp(payload, "parents=", 8) == 0) { facts_parents(payload + 8, reply); return; }
 	char *expected_gen = NULL;

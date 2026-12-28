@@ -51,6 +51,16 @@ The engine keeps every reference it hands out (516.1674 and later) until
 wrap a new export in `NATIVE()`, which sees to that. Try a changed shim on the
 Windows server too (under Wine if need be); a wrong return crashes it.
 
+On a read stream, `savestream_entry` names an entry's type and saved fields, and
+`savestream_restore` puts those fields into the thing the game made for it, in
+the order they were saved. It stops at each field the game has to put itself
+(links to things not loaded yet, contents, appearances) and goes on from there
+at the next call. The shim gets 512 entries at a time with
+`savestream_preflight`'s `shelf=<number>`, described in `savestream_helper.c`.
+The game needs a global proc `savestream_type(name)` that returns
+`text2path(name)`; without it, or with an older helper, `savestream_entry`
+answers null and the game reads the entry itself.
+
 ## Judging a level before loading it
 
 `savestream_preflight(id, "facts=<fields>")` lists, in one pass inside the
