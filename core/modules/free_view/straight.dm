@@ -724,6 +724,8 @@ var/global/free_view_raised_dirty = FALSE // TRUE when direct step_x/step_y writ
 		up = (high - (lifts[M] || 0)) * tip_of(1)
 		lifts[M] = high
 	end.Translate((G.a - 1) * by[1] + G.b * by[2], G.d * by[1] + (G.e - 1) * by[2] + up)
+	var/all = slide ? slide[3] + slide[4] - world.time : world.tick_lag
+	var/edge = up && slide ? climb_edge(M, up, slide, all) : 0
 	if (slide)
 		var/list/off = straight_slide_off(slide)
 		var/matrix/start = matrix(end)
@@ -734,28 +736,64 @@ var/global/free_view_raised_dirty = FALSE // TRUE when direct step_x/step_y writ
 		depth_sin = sin(depth_bearing)
 		depth_cos = cos(depth_bearing)
 	var/nearer = walks && slide ? order_slide_rows(M, depth_sin, depth_cos) : 0
-	if (nearer)
-		nearer = layer + nearer * TILT_ROW
-		I.layer = nearer
-		var/all = slide[3] + slide[4] - world.time
-		var/left = order_slide_left(M)
-		if (left + world.tick_lag < all)
-			var/list/there = list()
-			for (var/later in list(left, left + world.tick_lag))
-				var/list/off = straight_slide_off(slide, later)
-				var/matrix/at = matrix(end)
-				at.Translate((G.a - 1) * off[1] + G.b * off[2], G.d * off[1] + (G.e - 1) * off[2] - up * (1 - later / all))
-				there += at
-			animate(I, transform = there[1], layer = nearer, time = left)
-			animate(transform = there[2], layer = layer, time = world.tick_lag)
-			animate(transform = end, layer = layer, time = all - left - world.tick_lag)
+	if (nearer || edge)
+		if (nearer)
+			nearer = layer + nearer * TILT_ROW
+			I.layer = nearer
+		var/left = nearer ? order_slide_left(M) : 0
+		var/list/moments = list(all)
+		if (nearer && left + world.tick_lag < all)
+			moments = list(left, left + world.tick_lag, all)
 		else
-			animate(I, transform = end, layer = nearer, time = all)
+			left = all
+		if (edge)
+			var/at_edge = abs(edge)
+			var/k = 1
+			while (moments[k] < at_edge)
+				k++
+			if (moments[k] != at_edge)
+				moments.Insert(k, at_edge)
+		var/last = 0
+		for (var/k = 1 to moments.len)
+			var/later = moments[k]
+			var/matrix/at = end
+			if (later < all)
+				var/list/off = straight_slide_off(slide, later)
+				at = matrix(end)
+				at.Translate((G.a - 1) * off[1] + G.b * off[2], G.d * off[1] + (G.e - 1) * off[2] - up * climb_share(edge, later, all))
+			var/on = nearer && later <= left ? nearer : layer
+			if (k == 1)
+				animate(I, transform = at, layer = on, time = later)
+			else
+				animate(transform = at, layer = on, time = later - last)
+			last = later
+		if (nearer && left == all)
 			animate(layer = layer, time = world.tick_lag)
 	else
-		animate(I, transform = end, time = slide ? slide[3] + slide[4] - world.time : world.tick_lag)
+		animate(I, transform = end, time = all)
 	if (fades[I])
 		fade_run(I)
+
+/// Returns the decisecond of a slide of all deciseconds in which mob M, whose height changes by up in it, passes the foot of the steps or the edge of the deck: below 0 when it leaves them, 0 when it goes up or down all the way.
+/datum/free_view/proc/climb_edge(mob/M, up, list/slide, all)
+	var/list/S = M.straight_slide
+	if (slide.len > 4 || !S || !isnull(ground_base))
+		return 0
+	var/on = fv_on_climb(M)
+	if (on ? abs(up - on * tip_of(1)) > 1 : up > 0)
+		return 0
+	var/far = max(abs(S[1]), abs(S[2]))
+	if (far <= 17)
+		return 0
+	return all * (1 - 16 / far) * (on ? 1 : -1)
+
+/// Returns the share of the way up or down that is left in later deciseconds of a slide of all, with the edge from climb_edge().
+/datum/free_view/proc/climb_share(edge, later, all)
+	if (edge > 0)
+		return later <= edge ? 1 : (all - later) / (all - edge)
+	if (edge < 0)
+		return later >= -edge ? 0 : 1 + later / edge
+	return 1 - later / all
 
 #undef STRAIGHT_FAR
 #undef STRAIGHT_PARTS

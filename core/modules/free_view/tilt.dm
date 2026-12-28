@@ -2135,7 +2135,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		var/list/side_list
 		if (swing_tiles[T] || leaning_tiles[T])
 			side_list = list("front", "left", "right", "back")
-		else if (cull_back && !openings.len)
+		else if (cull_back)
 			side_list = list("front")
 			if (seen_sides & left_dir)
 				side_list += "left"
@@ -2178,16 +2178,18 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		var/texture = style ? style[1] : fv_wall_texture(wall)
 		var/ground = !opening && !isturf(wall) && !wall.loc // a stand-in for solid ground that no atom stands for: it hangs on the tile and hides nothing
 		var/atom/hung = s || lintel || ground ? base : (opening || wall)
-		var/buried_top = !stub && !lintel && ((s < max_s && walls["[s + 1]"]) || (s == top && has_roof))
+		var/buried_top = !stub && ((s < max_s && walls["[s + 1]"]) || (s == top && has_roof))
+		if (lintel && buried_top)
+			tall++ // it reaches under what is over it, or dots of what is behind show along the joint
 		var/need_over = !s && !lintel && !ground
 		// A door, window or built wall is hidden by a picture of its own: the game may hide it too, from a storey over it, and of the pictures that hide one thing a client draws only the newest.
 		if (need_over && !isturf(hung))
 			. += list(blank_piece(hung))
 			need_over = FALSE
 		var/emitted_over = FALSE
+		// A door or a pane is seen on the two sides of the wall it goes through, not on an end of the wall that stands free beside an open door.
+		var/on_front = opening && !stub && (door_way(opening) == SOUTH) == !(quarter % 180)
 		for (var/side in next)
-			if (cull_back && !opening && ((side == "left" && !(seen_sides & left_dir)) || (side == "right" && !(seen_sides & right_dir))))
-				continue
 			var/atom/end = next_open[side]["[s]"]
 			if ((next[side]["[s]"] || (end && (opening || stub))) && (stub || next_cut[side] > s) && (!end || !fv_is_door_atom(end) || door_in_wall(end)))
 				continue
@@ -2197,7 +2199,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			var/use_over = buried_top && need_over && !emitted_over
 			if (use_over)
 				emitted_over = TRUE
-			. += list(raised_piece(hung, stub ? null : opening, tilt_darken(inside ? style[4] : colour, side == "front" ? 0.1 : 0.3), side, up, tall, TILT_FACE, s, use_over, faced, inside ? style[3] : texture))
+			. += list(raised_piece(hung, stub || (side == "front" || side == "back") != on_front ? null : opening, tilt_darken(inside ? style[4] : colour, side == "front" ? 0.1 : 0.3), side, up, tall, TILT_FACE, s, use_over, faced, inside ? style[3] : texture))
 		if (!buried_top)
 			var/list/lid = opening || lintel ? null : fv_wall_top(T, wall)
 			. += list(raised_piece(hung, null, lid ? lid[2] : tilt_darken(colour, 0.4), "top", up + tall, 0, TILT_TOP, s, need_over, opening || lintel ? map_turn_atom_turf(wall) : null, lid ? lid[1] : null))
