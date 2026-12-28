@@ -302,7 +302,8 @@
 				seen = seen[i]
 				var/list/P = seen[3]
 				if (left)
-					P = limb_pose_other_hand(P)
+					// Side on only the arms change places; from the front the whole body does.
+					P = (R.facing & (EAST | WEST)) ? limb_pose_other_hand(P) : limb_pose_mirrored(P)
 				if (sits)
 					P = P.Copy()
 					P["r_leg"] = 0
@@ -410,7 +411,7 @@
 	return ..()
 
 /// A held thing pointed at an angle, part of the way from the turn the arm gives it.
-/obj/effect/limb_rig/person/held_pointed(s, list/hold, list/at, turn, amount, angle, sign)
+/obj/effect/limb_rig/person/held_pointed(s, list/hold, list/at, turn, amount, angle, sign, slide)
 	var/image/I = owner && held_images ? held_images[s] : null
 	if (!istype(I) || !holds[s])
 		return ..()
@@ -451,6 +452,8 @@
 		length = 1 - ((shape & LIMB_HELD_LONG) ? 0.5 : 0.3) * amount * max(0, cos(angle))
 		if (shape & LIMB_HELD_BOW)
 			width = 1 - 0.4 * amount
+	if (slide && read[3])
+		length *= 1 + slide * amount / read[3] // drawn longer, so that no gap opens where the hand was
 	if (width == 1 && length == 1)
 		return limb_joint_matrix(hold[1], hold[2], at, turn)
 	var/matrix/M = matrix()

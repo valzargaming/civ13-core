@@ -28,11 +28,11 @@ var/global/list/limb_strokes_kept = null
 	var/side = facing & (EAST | WEST)
 	switch (kind)
 		if ("chop")
-			return side ? list(150, 158, 12, 24) : list(125, 130, 0, 20)
+			return side ? list(74, 150, 158, 121, 12, 24) : (facing == NORTH ? list(35, 50, 54, 25, -15, 0) : list(60, 140, 146, 80, -5, 15))
 		if ("mine")
-			return side ? list(168, 174, -24, 6) : list(165, 172, 0, 24)
+			return side ? list(71, 168, 174, 124, -24, 6) : (facing == NORTH ? list(4, 8, 10, 4, 0, 4) : list(60, 168, 172, 80, 0, 20))
 		if ("dig")
-			return side ? list(-48, -22, 58, -28) : list(0, 20, 66, 20)
+			return side ? list(-48, -22, 58, -28) : list(0, 14, facing == NORTH ? 60 : 66, 20)
 		if ("hammer")
 			return side ? list(125, 0, 45) : list(120, 5, 55)
 		if ("saw")
@@ -54,6 +54,10 @@ var/global/list/limb_strokes_kept = null
 		if ("fish")
 			return side ? list(32, 46) : list(135, 150)
 
+/// Returns the rest of a pose with both hands on a long handle, seen from the front or behind: how much shorter the right and the left arm are drawn so that the hands meet, and how far the thing reaches out of the right one.
+/proc/limb_haft(right, left, reach)
+	return list("r_ashort" = right, "l_ashort" = left, "r_slide" = reach)
+
 /// Returns the motions limb_work_strokes() finishes.
 /proc/limb_work_motions(kind, facing)
 	var/side = facing & (EAST | WEST)
@@ -66,28 +70,53 @@ var/global/list/limb_strokes_kept = null
 			// Round from the shoulder and in, both hands on the haft.
 			if (side)
 				return list(
-					list(4, "ease", limb_pose(ra = 150, re = 34, la = 138, le = 40, lean = -9 * f) + brace),
+					list(1.6, "in", limb_pose(ra = 100, re = 22, la = 91, le = 27, lean = 2 * f) + brace),
+					list(2.4, "out", limb_pose(ra = 150, re = 34, la = 138, le = 40, lean = -9 * f) + brace),
 					list(1, "line", limb_pose(ra = 154, re = 34, la = 142, le = 40, lean = -10 * f) + brace),
-					list(1.6, "in", limb_pose(ra = 74, re = 8, la = 68, le = 14, lean = 13 * f) + brace, "#a87a48"),
+					list(0.8, "in", limb_pose(ra = 134, re = 28, la = 124, le = 34, lean = -4 * f) + brace),
+					list(0.8, "line", limb_pose(ra = 74, re = 8, la = 68, le = 14, lean = 13 * f) + brace, "#a87a48"),
 					list(2.4, "out", limb_pose(ra = 66, re = 14, la = 60, le = 18, lean = 9 * f) + brace))
+			if (facing == NORTH)
+				return list(
+					list(1.6, "in", limb_pose(ra = 170, re = 30, la = 240, le = 16, lean = -4, hip = 0.5) + limb_haft(2.5, -3, 4) + brace),
+					list(2.4, "out", limb_pose(ra = 126, re = 36, la = 244, le = 16, lean = -9, hip = 1.5) + limb_haft(2, -5.5, 4) + brace),
+					list(1, "line", limb_pose(ra = 128, re = 36, la = 244, le = 16, lean = -10, hip = 1.5) + limb_haft(2, -5.5, 4) + brace),
+					list(0.8, "in", limb_pose(ra = 168, re = 30, la = 234, le = 22, lean = -3, hip = 0.5) + limb_haft(1.5, -3, 4) + brace),
+					list(0.8, "line", limb_pose(ra = 210, re = 20, la = 214, le = 40, lean = 6, hip = -1.5, nod = 1.5) + limb_haft(0.5, 2, 5) + brace, "#a87a48"),
+					list(2.4, "out", limb_pose(ra = 202, re = 20, la = 232, le = 24, lean = 3, hip = -1) + limb_haft(3, 0.5, 4) + brace))
 			return list(
-				list(4, "ease", limb_pose(ra = 128, re = 34, la = 34, le = -140, lean = 9, hip = -1.5) + brace),
-				list(1, "line", limb_pose(ra = 131, re = 34, la = 36, le = -142, lean = 10, hip = -1.5) + brace),
-				list(1.6, "in", limb_pose(ra = 34, re = -92, la = 44, le = -66, lean = -9, hip = 1.5, nod = 1) + brace, "#a87a48"),
-				list(2.4, "out", limb_pose(ra = 40, re = -80, la = 40, le = -66, lean = -4, hip = 1) + brace))
+				list(1.6, "in", limb_pose(ra = 44, re = -60, la = 258, le = 18, lean = 4, hip = -0.5) + limb_haft(2, -2.5, 3) + brace),
+				list(2.4, "out", limb_pose(ra = 122, re = 36, la = 246, le = 16, lean = 9, hip = -1.5) + limb_haft(2.5, -5.5, 3) + brace),
+				list(1, "line", limb_pose(ra = 124, re = 36, la = 246, le = 16, lean = 10, hip = -1.5) + limb_haft(2.5, -5.5, 3) + brace),
+				list(0.8, "in", limb_pose(ra = 200, re = 60, la = 252, le = 20, lean = 3, hip = -0.5) + limb_haft(5, -2, 3) + brace),
+				list(0.8, "line", limb_pose(ra = 288, re = 28, la = 262, le = 40, lean = -6, hip = 1.5, nod = 1) + limb_haft(2, 2, 3) + brace, "#a87a48"),
+				list(2.4, "out", limb_pose(ra = 288, re = 56, la = 272, le = 20, lean = -3, hip = 1) + limb_haft(3.5, 0, 3) + brace))
 		if ("mine")
 			// Straight up overhead, then down with the whole back.
 			if (side)
 				return list(
-					list(4, "ease", limb_pose(ra = 172, re = 24, la = 164, le = 26, lean = -10 * f, head = -4 * f) + brace),
+					list(1.6, "in", limb_pose(ra = 105, re = 19, la = 98, le = 21, lean = 4 * f, head = -2 * f) + brace),
+					list(2.4, "out", limb_pose(ra = 172, re = 24, la = 164, le = 26, lean = -10 * f, head = -4 * f) + brace),
 					list(1, "line", limb_pose(ra = 176, re = 26, la = 168, le = 28, lean = -11 * f, head = -4 * f) + brace),
-					list(1.6, "in", limb_pose(ra = 52, re = 6, la = 46, le = 10, lean = 24 * f, head = 4 * f) + brace, "#a8a49c"),
+					list(0.8, "in", limb_pose(ra = 145, re = 21, la = 137, le = 23, lean = -2 * f, head = -2 * f) + brace),
+					list(0.8, "line", limb_pose(ra = 52, re = 6, la = 46, le = 10, lean = 24 * f, head = 4 * f) + brace, "#a8a49c"),
 					list(2.4, "out", limb_pose(ra = 60, re = 16, la = 54, le = 18, lean = 14 * f) + brace))
+			if (facing == NORTH)
+				// The head hides the hands as they come down, and the pick bites into what is in front, above it on the screen.
+				return list(
+					list(1.6, "in", limb_pose(ra = 200, re = 30, la = 206, le = 30) + limb_haft(-3, -1, 5) + brace),
+					list(2.4, "out", limb_pose(ra = 172, re = 60, la = 180, le = 62, nod = -1) + limb_haft(-8, -6, 7) + brace),
+					list(1, "line", limb_pose(ra = 172, re = 58, la = 180, le = 60, nod = -1) + limb_haft(-8.6, -6.4, 7) + brace),
+					list(0.8, "in", limb_pose(ra = 200, re = 30, la = 206, le = 30, nod = 1) + limb_haft(-3, -1, 5) + brace),
+					list(0.8, "line", limb_pose(ra = 216, re = 8, la = 226, le = 8, nod = 3, squash = 0.06) + limb_haft(0.5, 2, 4) + brace, "#a8a49c"),
+					list(2.4, "out", limb_pose(ra = 210, re = 12, la = 220, le = 12, nod = 1) + limb_haft(-0.5, 1, 4) + brace))
 			return list(
-				list(4, "ease", limb_pose(ra = 156, re = 24, la = 156, le = 24, nod = -1) + brace),
-				list(1, "line", limb_pose(ra = 160, re = 22, la = 160, le = 22, nod = -1) + brace),
-				list(1.6, "in", limb_pose(ra = 24, re = -58, la = 24, le = -58, nod = 3, squash = 0.05) + brace, "#a8a49c"),
-				list(2.4, "out", limb_pose(ra = 34, re = -84, la = 34, le = -84, nod = 1) + brace))
+				list(1.6, "in", limb_pose(ra = 230, re = 8, la = 246, le = 8) + limb_haft(2, 2.5, 4) + brace),
+				list(2.4, "out", limb_pose(ra = 164, re = 66, la = 166, le = 76, nod = -1) + limb_haft(-9, -8, 5) + brace),
+				list(1, "line", limb_pose(ra = 164, re = 64, la = 166, le = 74, nod = -1) + limb_haft(-9.4, -8.4, 5) + brace),
+				list(0.8, "in", limb_pose(ra = 222, re = 8, la = 236, le = 8, nod = 1) + limb_haft(1.5, 2, 4) + brace),
+				list(0.8, "line", limb_pose(ra = 304, re = 8, la = 288, le = 8, nod = 3, squash = 0.06) + limb_haft(0.5, 2, 4) + brace, "#a8a49c"),
+				list(2.4, "out", limb_pose(ra = 286, re = 8, la = 266, le = 8, nod = 1) + limb_haft(2.5, 3, 4) + brace))
 		if ("dig")
 			// Push the blade in, lever it, throw the earth over the shoulder.
 			if (side)
@@ -96,11 +125,12 @@ var/global/list/limb_strokes_kept = null
 					list(2, "ease", limb_pose(ra = 24, re = 30, la = 50, le = 20, lean = 26 * f) + brace),
 					list(3, "out", limb_pose(ra = 74, re = 40, la = 96, le = 30, lean = -10 * f) + brace),
 					list(2.5, "ease", limb_pose(ra = 50, re = 10, la = 66, le = 10, lean = 6 * f) + brace))
+			var/away = facing == NORTH ? -1 : 1
 			return list(
-				list(2.5, "in", limb_pose(ra = 26, re = -52, la = 20, le = -40, nod = 3, squash = 0.05) + brace, "#6b4c30"),
-				list(2, "ease", limb_pose(ra = 34, re = -86, la = 26, le = -50, nod = 3, lean = -4) + brace),
-				list(3, "out", limb_pose(ra = 40, re = -118, la = 84, le = 24, lean = 9, hip = -2) + brace),
-				list(2.5, "ease", limb_pose(ra = 34, re = -80, la = 40, le = -40, lean = 2) + brace))
+				list(2.5, "in", limb_pose(ra = 302, re = 32, la = 284, le = 20, nod = 3, squash = 0.05) + limb_haft(-0.5, 1.5, 4) + brace, "#6b4c30"),
+				list(2, "ease", limb_pose(ra = 314, re = 20, la = 286, le = 32, nod = 3, lean = -3 * away) + limb_haft(-1, 0.5, 4) + brace),
+				list(3, "out", limb_pose(ra = 70, re = 8, la = 266, le = 20, lean = 9 * away, hip = -2 * away) + limb_haft(4, -3, 4) + brace),
+				list(2.5, "ease", limb_pose(ra = 306, re = 36, la = 274, le = 36, lean = 2 * away) + limb_haft(4, 0, 4) + brace))
 		if ("hammer")
 			if (side)
 				return list(

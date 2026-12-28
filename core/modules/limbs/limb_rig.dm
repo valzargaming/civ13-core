@@ -577,8 +577,8 @@
 		return -wrist * sign * max(0, sign * fore)
 	return fore * grip
 
-/// The transform of a held thing whose pose points it (r_aim, l_aim). hold is where it is taken hold of, at where that goes and turn what held_turn() said.
-/obj/effect/limb_rig/proc/held_pointed(s, list/hold, list/at, turn, amount, angle, sign)
+/// The transform of a held thing whose pose points it (r_aim, l_aim). hold is where it is taken hold of, at where that goes, turn what held_turn() said and slide how many pixels farther it reaches.
+/obj/effect/limb_rig/proc/held_pointed(s, list/hold, list/at, turn, amount, angle, sign, slide)
 	return limb_joint_matrix(hold[1], hold[2], at, turn)
 
 /// Adds the transforms of a game's own pieces to out. fists has "r" and "l" = list(x, y) of the middle of each hand.
@@ -1169,7 +1169,7 @@ var/global/list/limb_tracks_moving = null
 			var/turn = held_turn(s, P, fore, sgn)
 			var/tx = fx + (hold[1] - elbow_x) * apart
 			var/ty = fy + (hold[2] - J.fist_y) * apart
-			held = P["[s]_aim"] ? held_pointed(s, hold, list(tx, ty), turn, P["[s]_aim"], P["[s]_angle"], sgn) : limb_joint_matrix_xy(hold[1], hold[2], tx, ty, turn)
+			held = P["[s]_aim"] ? held_pointed(s, hold, list(tx, ty), turn, P["[s]_aim"], P["[s]_angle"], sgn, P["[s]_slide"]) : limb_joint_matrix_xy(hold[1], hold[2], tx, ty, turn)
 		if (held_over(s))
 			// Flip left-to-right before applying held (same as matrix(-1, 0, 0, 0, 1, 0) * held).
 			held.a = -held.a
@@ -1228,7 +1228,7 @@ var/global/list/limb_tracks_moving = null
 
 /// The numbers of a pose that belong to the trunk, the head and the arms.
 /proc/limb_upper_numbers()
-	var/static/list/numbers = list("lean", "head", "nod", "tip", "r_arm", "r_elbow", "l_arm", "l_elbow", "r_ashort", "l_ashort", "r_aim", "l_aim", "r_angle", "l_angle")
+	var/static/list/numbers = list("lean", "head", "nod", "tip", "r_arm", "r_elbow", "l_arm", "l_elbow", "r_ashort", "l_ashort", "r_aim", "l_aim", "r_angle", "l_angle", "r_slide", "l_slide")
 	return numbers
 
 /// Moves the pieces to one pose for every side the body is seen from.
@@ -1265,6 +1265,7 @@ var/global/list/limb_tracks_moving = null
 		if (abs(from_u["spin"]) >= 360)
 			from_u = pose.Copy()
 			from_u["spin"] %= 360
+		from_u = limb_arms_near(from_u, target)
 		if (has_active_betweens())
 			tell("strike", list(from_u, target, time, kind, only))
 		move_now = list(from_u, target, time, kind, world.time)
@@ -1293,6 +1294,10 @@ var/global/list/limb_tracks_moving = null
 	if (spun)
 		from = pose.Copy()
 		from["spin"] %= 360
+	var/list/near = limb_arms_near(from, target)
+	if (near != from)
+		from = near
+		spun = TRUE
 	if (has_active_betweens())
 		tell("strike", list(from, target, time, kind, only))
 	move_now = list(from, target, time, kind, world.time)
@@ -1552,6 +1557,20 @@ var/global/list/limb_tracks_moving = null
 		abs(target["l_leg"] - from["l_leg"]),
 		abs(target["l_leg"] + target["l_knee"] - from["l_leg"] - from["l_knee"]))
 	return max(kind == "line" ? 1 : 4, round(widest / LIMB_TWEEN_DEGREES) + 1)
+
+/// Returns the pose a move to target starts from, with each arm counted the shorter way round. An arm raised past straight up comes down across the body, and hangs at 360 as it does at 0.
+/proc/limb_arms_near(list/from, list/target)
+	. = from
+	var/static/list/arms = null
+	if (!arms)
+		arms = list("r_arm", "l_arm")
+	for (var/k in arms)
+		var/a = from[k]
+		var/b = target[k]
+		if ((a > 190 || b > 190) && abs(b - a) > 180)
+			if (. == from)
+				. = from.Copy()
+			.[k] = a + (b > a ? 360 : -360)
 
 /// Returns the pose so far along a move, 0 to 1.
 /proc/limb_pose_between(list/from, list/target, t)

@@ -2,7 +2,7 @@
 // stands upright. A pose that points its thing ("aim" and "angle") needs to know which way its picture lies, so the line
 // from the hand to the far end is read from the picture's own pixels, once.
 
-/// Icon, state, facing and kind = list(degrees clockwise from straight up that a held picture points, side its edge is on).
+/// Icon, state, facing and kind = list(degrees clockwise from straight up that a held picture points, side its edge is on, pixels it reaches out of the hand).
 var/global/list/limb_axis_cache = null
 #define LIMB_AXIS_CACHE_MOST 2000
 
@@ -10,10 +10,10 @@ var/global/list/limb_axis_cache = null
 // pistol lies level with the hand while the barrel slants, and the far corner of an
 // axe is its edge. So a barrel is the line through the muzzle that meets most of the
 // picture, and a handle such a line near the hand.
-/// Returns list(the way a held picture points in degrees clockwise from straight up, the side of that its edge is on: 1 clockwise, -1 the other, 0 for neither).
+/// Returns list(the way a held picture points in degrees clockwise from straight up, the side of that its edge is on: 1 clockwise, -1 the other, 0 for neither, the pixels it reaches out of the hand).
 /proc/limb_held_axis(image/I, facing, list/hold, kind, size = 32)
 	if (!I || !I.icon)
-		return list(0, 0)
+		return list(0, 0, 0)
 	var/key = "\ref[I.icon]-[I.icon_state]-[facing]-[hold[1]]-[hold[2]]-[I.pixel_x]-[I.pixel_y]-[kind]-[size]"
 	LAZYINITLIST(limb_axis_cache)
 	if (!limb_axis_cache[key])
@@ -64,7 +64,7 @@ var/global/list/limb_axis_cache = null
 		var/edge = many ? across / many : 0
 		if (limb_axis_cache.len > LIMB_AXIS_CACHE_MOST)
 			limb_axis_cache.Cut(1, LIMB_AXIS_CACHE_MOST / 2)
-		limb_axis_cache[key] = list(axis, kind == "gun" || abs(edge) < 0.5 ? 0 : (edge > 0 ? 1 : -1))
+		limb_axis_cache[key] = list(axis, kind == "gun" || abs(edge) < 0.5 ? 0 : (edge > 0 ? 1 : -1), best)
 	return limb_axis_cache[key]
 
 /// Returns list(way, pixels beside the hold) of the line within some degrees of axis that meets most of a picture: back from the muzzle, or out along a handle when there is none.

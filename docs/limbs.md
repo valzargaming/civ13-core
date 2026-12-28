@@ -112,6 +112,8 @@ The movements are lists of poses, shared by every game and named in these files:
 
 A game adds movements of its own through the `limb_act_moves(act)` hook, which is asked first. Say what is in a hand with `held_shape(s)`, so that a sword points where it strikes and a pick swings by its handle.
 
+A round of work is written out for each way of facing, with the same number of strokes for all of them, because a turning view shows several sides at once. For two hands on a long handle add `limb_haft(right, left, reach)` to a stroke: it draws the arms longer or shorter so that the hands meet, and the thing longer, as if held nearer the end of its handle. An arm above 180 comes down across the body instead of out to the side.
+
 ### Resting on the ground
 
 `limb_floor_ways()` names six ways to rest on bare ground: `cross-legged`, `legs out`, `knees up`, `kneeling`, `lounging` and `on the back`. `settle_down(name)` goes down into one with a hand to the ground, or shifts to it from another without standing up, and `get_up()` stands up again. The arms are free meanwhile: acts, stances and work go on over it as in a chair.
