@@ -244,7 +244,7 @@ var/global/list/limb_strokes_kept = null
 					return list(list(2, "ease", A + stand), list(2, "ease", B + stand))
 				if ("gather")
 					var/list/C = side ? limb_pose(ra = 30, re = 100, la = 40, le = 40, lean = 10 * f) : limb_pose(ra = 40, re = -126, la = 30, le = -90, nod = 1, lean = 3)
-					var/list/D = side ? limb_pose(ra = 74, re = -8, la = 40, le = 40, lean = 26 * f) : limb_pose(ra = 40, re = -24, la = 30, le = -90, nod = 3, lean = -6)
+					var/list/D = side ? limb_pose(ra = 70, la = 40, le = 40, lean = 26 * f) : limb_pose(ra = 40, re = -24, la = 30, le = -90, nod = 3, lean = -6)
 					return list(list(3, "ease", D + stand), list(3, "ease", C + stand), list(1.5, "line", C + stand))
 				if ("search")
 					var/list/C = side ? limb_pose(ra = 82, re = 0, la = 30, le = 30, lean = 24 * f) : limb_pose(ra = 60, re = -30, la = 30, le = -70, nod = 2, lean = 5)
@@ -279,7 +279,7 @@ var/global/list/limb_strokes_kept = null
 		if ("pour")
 			return list(
 				list(4, "ease", side ? limb_pose(ra = 78, re = 24, la = 40, le = 30, lean = 5 * f) : limb_pose(ra = 60, re = -70, la = 28, le = -60, lean = -3, nod = 1)),
-				list(8, "line", side ? limb_pose(ra = 92, re = -14, la = 40, le = 30, lean = 8 * f) : limb_pose(ra = 74, re = -104, la = 28, le = -60, lean = -5, nod = 2)))
+				list(8, "line", side ? limb_pose(ra = 82, la = 40, le = 30, lean = 8 * f) : limb_pose(ra = 74, re = -104, la = 28, le = -60, lean = -5, nod = 2)))
 		if ("read")
 			var/list/held = side ? limb_pose(ra = 40, re = 68, la = 38, le = 70, head = 10 * f) : limb_pose(ra = 26, re = -100, la = 26, le = -100, nod = 1.5)
 			var/list/leaf = side ? limb_pose(ra = 40, re = 68, la = 56, le = 80, head = 10 * f) : limb_pose(ra = 26, re = -100, la = 40, le = -134, nod = 1.5)
