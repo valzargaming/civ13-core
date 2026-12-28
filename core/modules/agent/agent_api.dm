@@ -16,6 +16,9 @@
 // the person a shared client acts for (a phone panel, a bot user): it only labels log lines and
 // grants nothing.
 //
+// Text and lists under a name that says they are a secret (secret_name()) answer {"protected": true}
+// wherever get_vars meets them, also inside lists, and set_var refuses them.
+//
 // Actions are /datum/agent_action subtypes with a name, a scope and perform(); a game adds its own by
 // subtyping. The core has discover, status, get_vars and set_var, and call_proc and job
 // (agent_jobs.dm).
@@ -27,6 +30,8 @@
 #define AGENT_API_RATE_PER_SECOND 30
 #define AGENT_API_MAX_TEXT 4096
 #define AGENT_API_MAX_LIST 200
+#define AGENT_API_PAGE 200
+#define AGENT_API_MAX_PAGE 500
 // BYOND holds replies <= 4096 bytes for ~100ms before sending; swift=1 pads short replies with trailing spaces.
 #define AGENT_API_SWIFT_BYTES 4200
 #define CORE_HAS_AGENT_API 1
@@ -212,6 +217,16 @@ var/global/datum/agent_api/agent_api_instance = null
 			return TRUE
 #endif
 	return FALSE
+
+/// TRUE when a variable or list key called name says that it holds a secret: a token, password, webhook
+/// or service key. Matches whole words, so "author" and "keyboard" stay readable. Games add their own names.
+/datum/agent_api/proc/secret_name(name)
+	var/static/regex/secret = regex(@"(^|_)(tokens?|secrets?|passwords?|passwd|passphrases?|credentials?|webhooks?|api_?keys?|(access|bot|comms|presence|private|relay|roster|session|topic)_keys?)(_|$)", "i")
+	return istext(name) && secret.Find(name) ? TRUE : FALSE
+
+/// TRUE when value must not be shown under name. Counters, flags, objects and empty values may be.
+/datum/agent_api/proc/conceals(name, value)
+	return ((istext(value) || islist(value)) && length(value) && secret_name(name)) ? TRUE : FALSE
 
 /// TRUE when an agent may read the variable name on target but not change it.
 /datum/agent_api/proc/locked_var(target, name)
@@ -466,7 +481,7 @@ var/global/datum/agent_api/agent_api_instance = null
 			var/assoc_value = isnum(key) ? null : L[key]
 			if (!isnull(assoc_value))
 				assoc = TRUE
-			pairs += list(list(encode(key, depth + 1), encode(assoc_value, depth + 1)))
+			pairs += list(list(encode(key, depth + 1), conceals(key, assoc_value) ? list("protected" = TRUE) : encode(assoc_value, depth + 1)))
 		var/list/flat = list()
 		for (var/list/pair in pairs)
 			flat += list(assoc ? pair : pair[1])
@@ -620,6 +635,9 @@ var/global/datum/agent_api/agent_api_instance = null
 	name = "get_vars"
 	scope = "vars_read"
 
+/// args: target, and either names (at most 100) or nothing for a summary of every variable. A summary too
+/// large for one answer is read in pages: offset (variables to skip) and limit (1 to 500, 200 when left out).
+/// A page also answers with total and next_offset, which is null on the last one.
 /datum/agent_action/get_vars/perform(datum/agent_api/api, datum/agent_identity/A, list/req)
 	var/target = api.resolve(req["target"])
 	var/list/V = api.vars_of(target)
@@ -637,14 +655,37 @@ var/global/datum/agent_api/agent_api_instance = null
 			else if (!(var_name in V))
 				out[var_name] = list("missing" = TRUE)
 			else
-				out[var_name] = api.encode(V[var_name])
-	else
-		for (var/var_name in V)
-			if (api.protected_var(target, var_name))
-				continue
-			var/value = V[var_name]
+				var/value = V[var_name]
+				out[var_name] = api.conceals(var_name, value) ? list("protected" = TRUE) : api.encode(value)
+		return list("target" = target == "global" ? "global" : api.encode(target), "vars" = out)
+	var/paged = !isnull(req["offset"]) || !isnull(req["limit"])
+	var/first = 0
+	var/last = length(V)
+	if (paged)
+		var/offset = isnull(req["offset"]) ? 0 : req["offset"]
+		var/limit = isnull(req["limit"]) ? AGENT_API_PAGE : req["limit"]
+		if (!isnum(offset) || !isnum(limit) || offset < 0 || limit < 1 || limit > AGENT_API_MAX_PAGE)
+			agent_fail("bad_args", "offset must be 0 or more and limit 1 to [AGENT_API_MAX_PAGE]")
+		first = round(offset)
+		last = min(last, first + round(limit))
+	var/at = 0
+	for (var/var_name in V)
+		if (++at <= first)
+			continue
+		if (at > last)
+			break
+		if (api.protected_var(target, var_name))
+			continue
+		var/value = V[var_name]
+		if (api.conceals(var_name, value))
+			out[var_name] = list("protected" = TRUE)
+		else
 			out[var_name] = islist(value) ? list("list_len" = length(value)) : api.encode(value, 2)
-	return list("target" = target == "global" ? "global" : api.encode(target), "vars" = out)
+	var/list/answer = list("target" = target == "global" ? "global" : api.encode(target), "vars" = out)
+	if (paged)
+		answer["total"] = length(V)
+		answer["next_offset"] = last < length(V) ? last : null
+	return answer
 
 /datum/agent_action/set_var
 	name = "set_var"
@@ -665,6 +706,9 @@ var/global/datum/agent_api/agent_api_instance = null
 		agent_fail("bad_args", "value is required (null is allowed)")
 	var/value = api.decode(req["value"])
 	var/old = V[var_name]
+	// The answer and the log carry both values.
+	if (api.conceals(var_name, old) || api.conceals(var_name, value))
+		agent_fail("locked_var", "[var_name] cannot be edited by agents")
 	V[var_name] = value
 	api.audit(A, "set_var", "[target == "global" ? "global" : "[target] ([agent_ref(target)])"].[var_name]: [agent_plain_text("[old]")] -> [agent_plain_text("[value]")]")
 	return list("name" = var_name, "old" = api.encode(old), "new" = api.encode(V[var_name]))
@@ -675,4 +719,6 @@ var/global/datum/agent_api/agent_api_instance = null
 #undef AGENT_API_RATE_PER_SECOND
 #undef AGENT_API_MAX_TEXT
 #undef AGENT_API_MAX_LIST
+#undef AGENT_API_PAGE
+#undef AGENT_API_MAX_PAGE
 #undef AGENT_API_SWIFT_BYTES
