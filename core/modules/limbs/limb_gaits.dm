@@ -3,11 +3,20 @@
 // The game tells the rig of every move it draws, with its pixels and time, through limbs_moved(). That sets how
 // fast the legs go: one round of both legs covers a fixed stretch of ground, so feet do not skate. A gait is one
 // looping animation, sent again only when the pace, the way faced or the gait changes.
+//
+// Walking, jogging and sprinting are steps (limb_step_pose()): a foot that has landed stays where it is on the ground
+// while the body goes over it, and the hip swings the other leg forward meanwhile. The faster somebody goes, the
+// shorter a foot is down. A foot lands and leaves on a key of the round, because the pieces go evenly between two keys.
 
 /// Tenths of a second after the last move before the legs stop.
 #define LIMB_GAIT_STOP 1.5
 /// Most gait tracks kept before forgetting the older half.
 #define LIMB_GAIT_TRACKS_MOST 1000
+/// Share by which somebody may go faster or slower before the steps are worked out again.
+#define LIMB_STEP_WAVER 0.1
+/// Pixels from the ankle back to the heel and forward to the toes of a shoe side on.
+#define LIMB_HEEL 2
+#define LIMB_TOES 4
 
 /// Gait = list(degrees a leg swings, pixels of ground one round covers, shortest round in tenths of a second).
 var/global/list/limb_gait_sizes = null
@@ -20,6 +29,9 @@ var/global/list/limb_gait_tracks = null
 	var/tmp/gait_round = 0
 	var/tmp/gait_start = 0
 	var/tmp/gait_until = 0
+	/// Keys of the round a foot is on the ground, for a gait made of steps, and the speed they were worked out for.
+	var/tmp/gait_down = 0
+	var/tmp/gait_speed = 0
 
 /// Returns a gait's sizes, or null for a gait there is none of. A game adds its own with core_hooks().limb_gaits().
 /proc/limb_gait_size(gait)
@@ -57,10 +69,15 @@ var/global/list/limb_gait_tracks = null
 /obj/effect/limb_rig/proc/stepped(new_gait, speed, time)
 	var/list/size = limb_gait_size(new_gait)
 	var/length = min(16, max(size[3], round(size[2] / speed, 0.5)))
+	var/list/step = joints && limb_step_size(new_gait)
+	var/down = 0
+	if (step)
+		down = limb_step_keys(step, speed, joints.hip_y - joints.foot_y)
+		length = limb_step_round(step, speed, joints.hip_y - joints.foot_y, down)
 	var/way = limb_facing(owner.dir)
 	gait_until = world.time + time + LIMB_GAIT_STOP
 	// A pace that wavers a little does not start the animation again.
-	if (mode == LIMBS_GAIT && gait == new_gait && facing == way && abs(length - gait_round) <= gait_round * 0.2)
+	if (mode == LIMBS_GAIT && gait == new_gait && facing == way && (step ? gait_down && abs(speed - gait_speed) <= gait_speed * LIMB_STEP_WAVER : abs(length - gait_round) <= gait_round * 0.2))
 		return
 	var/phase = 0
 	if (mode == LIMBS_GAIT)
@@ -70,10 +87,12 @@ var/global/list/limb_gait_tracks = null
 	if (facing != way)
 		face_all(way, FALSE)
 		turned_away()
-	gait = new_gait
 	gait_round = length
+	gait_speed = speed
 	gait_start = world.time - phase * length / LIMB_KEYS
 	for (var/obj/effect/limb_rig/R in rigs())
+		R.gait = new_gait
+		R.gait_down = down
 		R.gait_loop(phase, length, arms_busy())
 
 /// Runs the limbs round this gait from the key phase, or only the legs while the arms are busy. length is the time one round takes.
@@ -202,7 +221,7 @@ var/global/list/limb_gait_tracks = null
 	var/holder = pose_holder_key(null)
 	var/key = null
 	if (holder)
-		key = "[which] [holder]"
+		key = "[which] [gait_down] [holder]"
 		LAZYINITLIST(limb_gait_tracks)
 		if (limb_gait_tracks[key])
 			return limb_gait_tracks[key]
@@ -214,7 +233,145 @@ var/global/list/limb_gait_tracks = null
 			limb_gait_tracks.Cut(1, LIMB_GAIT_TRACKS_MOST / 2)
 		limb_gait_tracks[key] = .
 
-/// Returns the pose of a gait at an angle of its round. The right leg is forward at 90 and lifted at 0.
+// ---- Steps ----
+
+/// Returns the numbers of a gait made of steps, or null for any other. Pixels are for a leg of 11, and shorter legs take shorter steps:
+///   ground       pixels the body goes over a foot while it is down
+///   round        the round it is easiest in, in tenths of a second: how long a foot is down is chosen to come near it
+///   least, most  keys of the round a foot is down
+///   ahead        share of that ground a foot lands ahead of the hips
+///   landing, loaded, leaving   degrees the knee is bent as the foot lands, more under the weight, and as it leaves
+///   fold, lift, tuck   degrees the knee folds and the thigh rises on the way forward, and how much shorter the leg is then so that the toes clear the ground
+///   arm, arm_middle, elbow, elbow_more   degrees an arm swings each way and about where, how far the elbow is bent and how much more in front
+///   lean, twist  degrees the trunk leans forward, and the shoulders turn against the hips
+///   reach, rise, sway   from the front, pixels a foot goes up and down the screen, how high it is picked up, and how far the hips go over the foot on the ground
+/proc/limb_step_size(gait)
+	var/static/list/sizes = null
+	if (!sizes)
+		sizes = list(
+			"walk" = list("ground" = 15, "round" = 4, "least" = 3, "most" = 5, "ahead" = 0.47, "landing" = 5, "loaded" = 12, "leaving" = 26, "fold" = 46, "lift" = 5, "tuck" = 0.09,
+				"arm" = 24, "arm_middle" = -3, "elbow" = 20, "elbow_more" = 9, "lean" = 2, "twist" = 7, "reach" = 1.7, "rise" = 2, "sway" = 0.5),
+			"jog" = list("ground" = 16, "round" = 3.8, "least" = 2, "most" = 3, "ahead" = 0.45, "landing" = 10, "loaded" = 16, "leaving" = 26, "fold" = 84, "lift" = 16, "tuck" = 0.05,
+				"arm" = 32, "arm_middle" = -6, "elbow" = 74, "elbow_more" = 16, "lean" = 6, "twist" = 10, "reach" = 2, "rise" = 3.8, "sway" = 0.4),
+			"sprint" = list("ground" = 17.5, "round" = 3, "least" = 2, "most" = 2, "ahead" = 0.43, "landing" = 10, "loaded" = 14, "leaving" = 30, "fold" = 98, "lift" = 34, "tuck" = 0,
+				"arm" = 44, "arm_middle" = -4, "elbow" = 84, "elbow_more" = 18, "lean" = 11, "twist" = 13, "reach" = 2.2, "rise" = 5, "sway" = 0.4))
+	return sizes[gait]
+
+/// Returns how many keys of the round a foot is down for somebody with legs of leg pixels at a speed in pixels per tenth of a second: whatever brings the round nearest the easiest one.
+/proc/limb_step_keys(list/step, speed, leg)
+	var/best = null
+	var/easy = step["round"] * sqrt(leg / 11) // shorter legs step quicker
+	for (var/keys = step["least"] to step["most"])
+		var/length = step["ground"] * leg / 11 * LIMB_KEYS / keys / speed
+		var/off = max(length / easy, easy / length)
+		if (isnull(best) || off < best)
+			best = off
+			. = keys
+
+/// Returns the round of those steps, in tenths of a second: the body goes just as far as the foot on the ground stays behind.
+/proc/limb_step_round(list/step, speed, leg, keys)
+	return clamp(step["ground"] * leg / 11 * LIMB_KEYS / keys / speed, 2, 16)
+
+/// Returns list(degrees of the thigh, degrees of the knee, how much longer) for a leg on the ground, part (0 to 1) of the way from landing to leaving.
+/// The place of the shoe is given and the joints follow from it. There is no ankle, so the shoe rocks from the heel onto the toes.
+/proc/limb_step_stand(list/step, part, thigh, shin)
+	var/leg = thigh + shin
+	var/shoe = sqrt(leg / 11)
+	var/bend = step["landing"] + step["loaded"] * sin(180 * part) + (step["leaving"] - step["landing"]) * max(0, 2 * part - 1) ** 2
+	var/bent_x = shin * sin(bend)
+	var/bent_y = thigh + shin * cos(bend)
+	var/bent = arctan(bent_y, bent_x)
+	var/spot = step["ground"] * leg / 11 * (step["ahead"] - part)
+	var/x
+	var/y
+	var/hip
+	var/tilt = 0
+	for (var/i = 1 to 6)
+		var/sole = tilt > 0 ? LIMB_HEEL * shoe : -LIMB_TOES * shoe
+		x = spot - sole * (1 - cos(tilt))
+		y = leg - sole * sin(tilt)
+		hip = arctan(y, x) + bent
+		tilt = hip - bend
+	return list(hip, -bend, sqrt(x * x + y * y) / sqrt(bent_x * bent_x + bent_y * bent_y))
+
+/// Returns the same for a leg at a key of the round, counted from when its foot lands. down is the keys it stays on the ground.
+/proc/limb_step_leg(list/step, key, down, thigh, shin)
+	key = key %% LIMB_KEYS
+	if (key <= down)
+		return limb_step_stand(step, key / down, thigh, shin)
+	// Brought forward from the hip: the thigh leads, the knee folds under it and opens again before the foot comes down.
+	var/list/off = limb_step_stand(step, 1, thigh, shin)
+	var/list/on = limb_step_stand(step, 0, thigh, shin)
+	var/part = (key - down) / (LIMB_KEYS - down)
+	var/eased = part * part * (3 - 2 * part)
+	var/folded = part < 0.4 ? part / 0.4 : (1 - part) / 0.6
+	return list(
+		off[1] + (on[1] - off[1]) * eased + step["lift"] * sin(180 * part ** 1.5),
+		off[2] + (on[2] - off[2]) * eased - step["fold"] * sin(90 * folded) ** 1.3,
+		1 + (off[3] - 1) * max(0, 1 - 2 * part) + (on[3] - 1) * max(0, 2 * part - 1) - step["tuck"] * sin(180 * part))
+
+/// Returns the pose of a gait made of steps at an angle of its round, for a body with these joints. The right foot lands at 90 and the left at 270; down is the keys a foot stays on the ground.
+/proc/limb_step_pose(gait, angle, facing, down, datum/limb_joints/J)
+	var/list/step = limb_step_size(gait)
+	var/thigh = J.hip_y - J.knee_y
+	var/shin = J.knee_y - J.foot_y
+	var/leg = thigh + shin
+	var/side = facing & (EAST | WEST)
+	var/ahead = facing == EAST ? 1 : -1
+	var/near = facing == SOUTH ? 1 : -1
+	var/calm = gait == "walk"
+	var/list/P = list("steady" = 2)
+	for (var/s in list("r", "l"))
+		var/turned = angle + (s == "r" ? 270 : 90) // from when this foot lands
+		var/key = (turned %% 360) * LIMB_KEYS / 360
+		// The arm goes against the leg of its side, the forearm a little after it.
+		var/swing = -cos(turned)
+		var/late = -cos(turned - 25)
+		if (side)
+			var/list/at = limb_step_leg(step, key, down, thigh, shin)
+			P["[s]_leg"] = at[1]
+			P["[s]_knee"] = at[2]
+			P["[s]_short"] = (1 - at[3]) * leg
+			P["[s]_arm"] = step["arm_middle"] + step["arm"] * swing
+			P["[s]_elbow"] = step["elbow"] + step["elbow_more"] * late
+			continue
+		// Towards or away from the viewer a step goes down and up the screen: evenly while the foot is down.
+		var/away = step["reach"] * leg / 11
+		if (key <= down)
+			P["[s]_short"] = -near * away * (1 - 2 * key / down)
+		else
+			var/part = (key - down) / (LIMB_KEYS - down)
+			var/up = step["rise"] * leg / 11 * sin(180 * part ** 0.85)
+			// The heel goes up behind, then the knee comes up in front.
+			var/knee = near > 0 ? up * part : 0
+			P["[s]_lift"] = knee
+			P["[s]_short"] = up - knee + near * away * cos(180 * part)
+		P["[s]_arm"] = calm ? 4 : (gait == "jog" ? 20 : 26)
+		P["[s]_elbow"] = (calm ? -2 : (gait == "jog" ? -34 : -50)) - (calm ? 3 : 10) * late * near
+		P["[s]_ashort"] = 0.9 * (1 + (calm ? 1 : 1.6) * swing * near)
+	if (side)
+		P["lean"] = step["lean"] * ahead
+		P["head"] = step["lean"] * -0.7 * ahead
+		P["twist"] = -step["twist"] * cos(angle + 270 - 12)
+		P["swish"] = 2 * cos(angle + 270)
+	else
+		// The hips go over the foot on the ground, and the shoulders the other way.
+		var/over = near * cos(angle + 270 - down * 180 / LIMB_KEYS)
+		P["hip"] = -step["sway"] * over
+		P["lean"] = 1.5 * over
+		P["head"] = -1.5 * over
+		P["swish"] = 6 * cos(angle + 270 - 40)
+	return P
+
+/// Returns the pose of a gait made of steps for this body as it walks now, or null for any other gait.
+/obj/effect/limb_rig/proc/step_pose(which, angle)
+	if (!gait_down || !joints || !limb_step_size(which))
+		return null
+	return limb_step_pose(which, angle, facing, gait_down, joints)
+
+// ---- Poses ----
+
+/// Returns the pose of a gait that is not made of steps at an angle of its round, or the simple swing of one that is, for a game to build on. The right leg is forward at 90 and lifted at 0.
 /proc/limb_gait_pose(which, angle, facing)
 	var/s = sin(angle)
 	var/c = cos(angle)
@@ -271,3 +428,6 @@ var/global/list/limb_gait_tracks = null
 
 #undef LIMB_GAIT_STOP
 #undef LIMB_GAIT_TRACKS_MOST
+#undef LIMB_STEP_WAVER
+#undef LIMB_HEEL
+#undef LIMB_TOES

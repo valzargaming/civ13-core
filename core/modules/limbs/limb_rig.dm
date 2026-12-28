@@ -605,7 +605,7 @@
 
 /// The pose of a gait at an angle of its round, for the way this rig faces.
 /obj/effect/limb_rig/proc/gait_pose(which, angle)
-	return limb_gait_pose(which, angle, facing)
+	return step_pose(which, angle) || limb_gait_pose(which, angle, facing)
 
 /// Called when a piece's track is animated while core_hooks().limb_tracks_watched() is TRUE (main rig only).
 /obj/effect/limb_rig/proc/on_track_played(part, list/track, time, kind)
@@ -1126,6 +1126,10 @@ var/global/list/limb_tracks_moving = null
 	out["head"] = limb_joint_matrix_xy(mid, J.neck_y, neck_x, neck_y - P["nod"], head_ang)
 
 	var/list/fists = list()
+	// Shoulders turned against the hips: side on one goes forward and the other back, from the front they come nearer to each other.
+	var/twist = P["twist"]
+	var/sh_ahead = twist && side ? J.shoulder_out * sin(twist) * mirror : 0
+	var/sh_wide = twist && !side ? cos(twist) : 1
 	var/sh_hand = J.shoulder_y - J.hand_y
 	var/sh_dy = J.shoulder_y - J.waist_y
 	var/el_sh = J.elbow_y - J.shoulder_y
@@ -1141,7 +1145,7 @@ var/global/list/limb_tracks_moving = null
 		var/length = 1 - P["[s]_ashort"] / sh_hand
 		var/upper = lean + sgn * P["[s]_arm"]
 		var/fore = upper + sgn * P["[s]_elbow"]
-		var/sh_dx = shoulder_x - mid
+		var/sh_dx = (shoulder_x - mid) * sh_wide + (s == "l" ? sh_ahead : -sh_ahead)
 		var/sx = sh_dx * lean_cos + sh_dy * lean_sin + waist_x
 		var/sy = sh_dy * lean_cos - sh_dx * lean_sin + waist_y
 		out["[s]_upper"] = limb_joint_matrix_xy(shoulder_x, J.shoulder_y, sx, sy, upper, 1, length)
@@ -1254,7 +1258,7 @@ var/global/list/limb_tracks_moving = null
 
 /// The numbers of a pose that belong to the trunk, the head and the arms.
 /proc/limb_upper_numbers()
-	var/static/list/numbers = list("lean", "head", "nod", "tip", "r_arm", "r_elbow", "l_arm", "l_elbow", "r_ashort", "l_ashort", "r_aim", "l_aim", "r_angle", "l_angle", "r_slide", "l_slide")
+	var/static/list/numbers = list("lean", "head", "nod", "tip", "twist", "r_arm", "r_elbow", "l_arm", "l_elbow", "r_ashort", "l_ashort", "r_aim", "l_aim", "r_angle", "l_angle", "r_slide", "l_slide")
 	return numbers
 
 /// Moves the pieces to one pose for every side the body is seen from.
@@ -1582,7 +1586,7 @@ var/global/list/limb_tracks_moving = null
 		abs(target["r_leg"] + target["r_knee"] - from["r_leg"] - from["r_knee"]),
 		abs(target["l_leg"] - from["l_leg"]),
 		abs(target["l_leg"] + target["l_knee"] - from["l_leg"] - from["l_knee"]))
-	return max(kind == "line" ? 1 : 4, round(widest / LIMB_TWEEN_DEGREES) + 1)
+	return max(kind == "line" ? 1 : ((kind == "whip" || kind == "follow") ? 8 : 4), round(widest / LIMB_TWEEN_DEGREES) + 1)
 
 /// Returns the pose a move to target starts from, with each arm counted the shorter way round. An arm raised past straight up comes down across the body, and hangs at 360 as it does at 0.
 /proc/limb_arms_near(list/from, list/target)
@@ -1615,8 +1619,9 @@ var/global/list/limb_tracks_moving = null
 /// Returns joint name = transform after each step of a move.
 /obj/effect/limb_rig/proc/move_stages(list/from, list/target, kind, steps)
 	. = list()
+	var/whipped = kind == "whip" || kind == "follow"
 	for (var/i = 1 to steps - 1)
-		. += list(work_out_pose(limb_pose_between(from, target, limb_ease(i / steps, kind))))
+		. += list(work_out_pose(whipped ? limb_pose_whipped(from, target, i / steps, kind) : limb_pose_between(from, target, limb_ease(i / steps, kind))))
 	. += list(pose_matrices(target))
 
 /// Returns joint name = list of list(transform, share of the time) for a move from first through stages.

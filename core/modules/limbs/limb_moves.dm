@@ -48,6 +48,7 @@ var/global/list/limb_act_cache = null
 			P["head"] = -P["head"]
 			P["spin"] = -P["spin"]
 			P["x"] = -P["x"]
+			P["hip"] = -P["hip"]
 		return left ? limb_pose_other_hand(P) : P
 	P = way == NORTH && behind ? behind : front
 	P = P.Copy()

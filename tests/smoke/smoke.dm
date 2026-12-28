@@ -1124,6 +1124,132 @@ var/global/smoke_failed = FALSE
 	qdel(worker)
 	smoke_check(QDELETED(hands), "and the limbs go with whoever goes")
 
+/datum/limb_joints/smoke_short
+	hip_y = -8.5
+	knee_y = -12
+
+/// Returns what is wrong with a gait made of steps at a speed in pixels per tenth of a second, or null. round_time stands in for the round the game works out.
+/proc/smoke_step_fault(obj/effect/limb_rig/R, gait, speed, round_time)
+	var/datum/limb_joints/J = R.joints
+	var/list/step = limb_step_size(gait)
+	var/leg = J.hip_y - J.foot_y
+	var/down = limb_step_keys(step, speed, leg)
+	var/length = round_time || limb_step_round(step, speed, leg, down)
+	var/shoe = sqrt(leg / 11)
+	var/list/keys = list()
+	var/list/poses = list()
+	for (var/i = 0 to LIMB_KEYS)
+		var/list/P = limb_step_pose(gait, i * 360 / LIMB_KEYS, EAST, down, J)
+		poses += list(P)
+		keys += list(R.work_out_pose(P))
+		if (P["r_leg"] < -32 || P["r_leg"] > 100 || P["r_knee"] < -135 || P["r_knee"] > 0 || abs(P["r_arm"]) > 60 || P["r_elbow"] < 0 || P["r_elbow"] > 125)
+			return "a joint past its limit at key [i]"
+		if (P["r_short"] < -0.15 * leg)
+			return "a leg stretched too far at key [i]"
+		if (i > 0)
+			var/list/before = poses[i]
+			if (abs(P["r_leg"] - before["r_leg"]) > 50 || abs(P["r_knee"] - before["r_knee"]) > 65 || abs(P["r_arm"] - before["r_arm"]) > 40)
+				return "a joint that snaps at key [i]"
+	var/list/first = keys[1]
+	for (var/joint in first)
+		if (!smoke_same_matrix(first[joint], keys[LIMB_KEYS + 1][joint]))
+			return "a round that does not close at the [joint]"
+	// Between two keys the pieces go evenly. Whichever end of the shoe is on the ground stays where it is while the body goes on.
+	var/list/least = list(null, null)
+	var/list/most = list(null, null)
+	for (var/tenth = 0 to down * 10)
+		var/at = 2 + tenth / 10 // the right foot lands at key 2
+		var/key = round(at)
+		var/list/one = keys[key % LIMB_KEYS + 1]
+		var/list/two = keys[(key + 1) % LIMB_KEYS + 1]
+		var/matrix/A = one["r_shin"]
+		var/matrix/B = two["r_shin"]
+		var/share = at - key
+		var/low = null
+		for (var/end = 1 to 2)
+			var/x = -J.hip_back + (end == 1 ? -2 : 4) * shoe
+			var/px = (A.a * x + A.b * J.foot_y + A.c) * (1 - share) + (B.a * x + B.b * J.foot_y + B.c) * share + speed * length * tenth / 10 / LIMB_KEYS
+			var/py = (A.d * x + A.e * J.foot_y + A.f) * (1 - share) + (B.d * x + B.e * J.foot_y + B.f) * share - J.foot_y
+			low = isnull(low) ? py : min(low, py)
+			if (py < 0.35)
+				least[end] = isnull(least[end]) ? px : min(least[end], px)
+				most[end] = isnull(most[end]) ? px : max(most[end], px)
+		if (abs(low) > 1.2)
+			return "a foot [round(low, 0.1)] pixels off the ground at key [at]"
+	for (var/end = 1 to 2)
+		if (most[end] - least[end] > 0.75)
+			return "a foot that slides [round(most[end] - least[end], 0.1)] pixels"
+
+/// Steps with feet that stay where they land, and blows that go through the body joint by joint.
+/proc/smoke_steps()
+	var/mob/smoke_dancer/worker/walker = new(locate(2, 2, 1))
+	var/obj/effect/limb_rig/person/R = walker.limbs()
+	R.facing = EAST
+	var/list/odd = list()
+	var/datum/limb_joints/tall = R.joints
+	for (var/type in list(/datum/limb_joints, /datum/limb_joints/smoke_short))
+		R.joints = new type
+		var/list/paces = list("walk" = list(4, 8, 11.2), "jog" = list(8, 10.7, 17.3), "sprint" = list(16, 23.4))
+		for (var/gait in paces)
+			for (var/speed in paces[gait])
+				var/fault = smoke_step_fault(R, gait, speed)
+				if (fault)
+					odd += "[gait] at [speed]: [fault]"
+	R.joints = tall
+	smoke_check(!odd.len, "feet stay where they land, and joints within their limits ([odd.Join("; ")])")
+	smoke_check(findtext(smoke_step_fault(R, "walk", 11.2, 5), "slides"), "a round too slow for the ground is found out")
+	smoke_check(limb_step_keys(limb_step_size("walk"), 5, 11) > limb_step_keys(limb_step_size("walk"), 11.2, 11) && limb_step_keys(limb_step_size("walk"), 11.2, 11) > limb_step_keys(limb_step_size("sprint"), 23.4, 11), "the faster, the shorter a foot is down")
+	var/obj/effect/limb_rig/beside = R.seen_from(90)
+	walker.dir = EAST
+	walker.limbs_moved("walk", 32, 0, 2.85)
+	smoke_check(R.gait_down == 3 && beside.gait_down == 3 && R.gait_pose("walk", 90)["steady"] == 2, "a walk is made of steps, from every side")
+	var/began = R.gait_start
+	walker.limbs_moved("walk", 32, 0, 3)
+	smoke_check(R.gait_start == began && R.gait_round < 3.7, "a pace that wavers a little goes on")
+	walker.limbs_moved("sprint", 32, 0, 1.37)
+	smoke_check(R.gait == "sprint" && beside.gait == "sprint" && beside.gait_down == 2, "another gait is taken up from every side at once")
+	walker.limbs_moved("sneak", 32, 0, 6)
+	smoke_check(!R.gait_down && R.gait_pose("sneak", 90)["r_elbow"] == 50, "the other gaits are as they were")
+	// In a blow the back foot stays put, and the hips go before the arm, the arm before the elbow and the elbow before the blade.
+	for (var/act in list("jab", "slash"))
+		for (var/type in list(/datum/limb_joints, /datum/limb_joints/smoke_short))
+			var/datum/limb_joints/J = new type
+			R.joints = J
+			var/list/from = list()
+			var/foot = null
+			var/slid = 0
+			for (var/list/move in limb_act_moves(act, EAST, FALSE))
+				for (var/i = 1 to 8)
+					var/list/P = move[2] in list("whip", "follow") ? limb_pose_whipped(from, move[3], i / 8, move[2]) : limb_pose_between(from, move[3], limb_ease(i / 8, move[2]))
+					var/matrix/M = R.work_out_pose(P)["r_shin"]
+					var/x = M.a * -J.hip_back + M.b * J.foot_y + M.c
+					foot = isnull(foot) ? x : foot
+					slid = max(slid, abs(x - foot))
+				from = move[3]
+			smoke_check(slid < 0.75, "the back foot stays where it is in a [act] ([slid] pixels)")
+		R.joints = tall
+		var/list/east = limb_act_moves(act, EAST, FALSE)
+		var/list/west = limb_act_moves(act, WEST, FALSE)
+		for (var/i = 1 to east.len)
+			var/matrix/there = R.work_out_pose(east[i][3])["torso"]
+			var/matrix/mirrored = R.work_out_pose(west[i][3])["torso"]
+			smoke_check(abs(there.c + mirrored.c) < 0.01 && abs(there.b + mirrored.b) < 0.01, "a [act] to the left mirrors one to the right")
+	var/list/hanging = limb_pose()
+	var/list/raised = limb_point(limb_pose(ra = 100, re = 100, hip = 100), 100)
+	raised["twist"] = 100
+	var/list/half = limb_pose_whipped(hanging, raised, 0.6, "whip")
+	smoke_check(half["twist"] > half["r_arm"] && half["r_arm"] > half["r_elbow"] && half["r_elbow"] > half["r_angle"], "a whip goes from the trunk out to the hand")
+	half = limb_pose_whipped(hanging, raised, 0.5, "follow")
+	smoke_check(half["twist"] > half["r_arm"] && half["r_arm"] > half["r_elbow"] && half["r_elbow"] > half["r_angle"], "and comes to rest in that order")
+	for (var/kind in list("whip", "follow"))
+		var/list/end = limb_pose_whipped(hanging, raised, 1, kind)
+		smoke_check(end["twist"] == 100 && abs(end["r_arm"] - 100) < 0.01 && abs(end["r_angle"] - 100) < 0.01, "a [kind] ends where it should")
+	var/matrix/still = R.work_out_pose(limb_pose())["l_upper"]
+	var/matrix/turned = R.work_out_pose(list("twist" = 30))["l_upper"]
+	smoke_check(abs(turned.c - still.c - 3) < 0.01, "shoulders turn against the hips")
+	smoke_check(limb_pose_other_hand(raised)["twist"] == -100 && limb_pose_mirrored(raised)["twist"] == -100, "and the other way for the other hand")
+	qdel(walker)
+
 /proc/smoke_run()
 	// Lifecycle and weak references.
 	var/obj/smoke_item/I = new(locate(1, 1, 1))
@@ -1933,6 +2059,7 @@ var/global/smoke_failed = FALSE
 	smoke_check(unmoved == SOUTH && out_of_sight.facing == EAST && !out_of_sight.unseen && out_of_sight.pose["r_arm"] == 90, "a routine nobody sees keeps its time, and is put right when somebody looks")
 	qdel(out_of_sight)
 	smoke_floor()
+	smoke_steps()
 	rig = dancer.limbs()
 	rig.once(list(list(5, "ease", limb_pose(ra = 120))))
 	smoke_check(rig.mode == LIMBS_ONCE && !dancer.limbs_moved("walk", 0, 32, 5), "a step does not break off a movement")

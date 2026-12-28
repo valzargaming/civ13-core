@@ -376,6 +376,7 @@
 	grip = main.grip
 	wrist = main.wrist
 	gait = main.gait
+	gait_down = main.gait_down
 	routine = main.routine
 	rounds = main.rounds
 	base_layer = main.base_layer

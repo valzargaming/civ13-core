@@ -57,8 +57,11 @@ R.rest()
 - List an arm with a shield on it in the state's `strapped`. Give a dance `wrist = 0.3` so that a raised blade stays off the face.
 - Call `limbs_dress()` whenever clothes or held things change.
 - The gaits are `walk`, `jog`, `sprint`, `sneak`, `crawl` and `scramble`. The pace of the legs follows the speed of the move.
+- A walk, a jog and a sprint are made of steps (`limb_step_pose()`). A foot stays where it lands: the knee and hip follow from it, and the round is worked out from the ground the body covers. A rig that overrides `gait_pose()` starts with `step_pose(which, angle) ||`, which is null for every other gait. The table in `limb_step_size()` holds each step's length, pace, lean and arm swing.
 - Give several people the same routine datum, beat and `start_at` and they move together.
-- Easing is `in` (speeds up), `out` (slows down), `line` (even) or `ease`.
+- Easing is `in` (speeds up), `out` (slows down), `line` (even) or `ease`. For a blow there are `whip`, in which the hips and trunk go first, then the upper arm, the forearm and the held thing, and `follow`, in which they come to rest in that order. Both need a stage of 1 or more.
+- `twist` turns the shoulders against the hips. In a pose with two hands on one handle the hands go with the shoulders, so leave it out there.
+- For a blow with planted feet, `limb_feet()` and `limb_feet_ahead()` (`limb_moves_fight.dm`) work the legs out from where the feet are. A foot that is 0 ahead in every pose stays put.
 - While `watched()` is FALSE a routine keeps its time and sends nothing. Call `limbs_revealed()` when your game shows a mob it had hidden from a player, or its limbs stay put until the next step.
 - The numbers of a pose are listed at the top of `limb_poses.dm`.
 - A game's own rig modes start at 10. Call `start(mode)` first; it ends whatever went on before and returns the run number to compare with `run` after each sleep.

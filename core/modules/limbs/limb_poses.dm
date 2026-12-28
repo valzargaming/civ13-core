@@ -3,6 +3,7 @@
 //   hip     pixels the hips swing to the right of the screen, feet planted
 //   lean    degrees the trunk leans clockwise from the hips
 //   head    degrees the head tilts clockwise; nod: pixels it drops
+//   twist   degrees the shoulders are turned against the hips, the left one forward; minus the right one
 //   r_arm, l_arm      degrees an arm is raised away from the body (forward, side on); 180 is straight up
 //   r_elbow, l_elbow  degrees the forearm bends further the same way
 //   r_leg, l_leg      degrees a thigh is raised, the same way
@@ -26,15 +27,15 @@
 /proc/limb_pose_numbers()
 	var/static/list/numbers = list("hip", "lean", "head", "nod", "r_arm", "r_elbow", "l_arm", "l_elbow", "r_leg", "r_knee", "l_leg", "l_knee",
 		"hop", "flare", "x", "y", "spin", "squash", "r_short", "l_short", "r_ashort", "l_ashort", "r_lift", "l_lift", "steady", "swish", "float", "tip",
-		"r_aim", "l_aim", "r_angle", "l_angle", "gather", "r_slide", "l_slide")
+		"r_aim", "l_aim", "r_angle", "l_angle", "gather", "r_slide", "l_slide", "twist")
 	return numbers
 
 /// Returns a text that is the same for two poses that look the same.
 /proc/limb_pose_key(list/P)
-	var/static/empty_key = "                                  "
+	var/static/empty_key = "                                   "
 	if (!P || !P.len)
 		return empty_key
-	return "[P["hip"]] [P["lean"]] [P["head"]] [P["nod"]] [P["r_arm"]] [P["r_elbow"]] [P["l_arm"]] [P["l_elbow"]] [P["r_leg"]] [P["r_knee"]] [P["l_leg"]] [P["l_knee"]] [P["hop"]] [P["flare"]] [P["x"]] [P["y"]] [P["spin"]] [P["squash"]] [P["r_short"]] [P["l_short"]] [P["r_ashort"]] [P["l_ashort"]] [P["r_lift"]] [P["l_lift"]] [P["steady"]] [P["swish"]] [P["float"]] [P["tip"]] [P["r_aim"]] [P["l_aim"]] [P["r_angle"]] [P["l_angle"]] [P["gather"]] [P["r_slide"]] [P["l_slide"]]"
+	return "[P["hip"]] [P["lean"]] [P["head"]] [P["nod"]] [P["r_arm"]] [P["r_elbow"]] [P["l_arm"]] [P["l_elbow"]] [P["r_leg"]] [P["r_knee"]] [P["l_leg"]] [P["l_knee"]] [P["hop"]] [P["flare"]] [P["x"]] [P["y"]] [P["spin"]] [P["squash"]] [P["r_short"]] [P["l_short"]] [P["r_ashort"]] [P["l_ashort"]] [P["r_lift"]] [P["l_lift"]] [P["steady"]] [P["swish"]] [P["float"]] [P["tip"]] [P["r_aim"]] [P["l_aim"]] [P["r_angle"]] [P["l_angle"]] [P["gather"]] [P["r_slide"]] [P["l_slide"]] [P["twist"]]"
 
 /// Returns TRUE for the joints of the trunk, the head and the arms, which can do one thing while the legs do another.
 /proc/limb_upper(joint)
@@ -58,7 +59,7 @@
 			if ("l_")
 				.["r_" + copytext(k, 3)] = P[k]
 			else
-				.[k] = (k == "hip" || k == "lean" || k == "head" || k == "x") ? -P[k] : P[k]
+				.[k] = (k == "hip" || k == "lean" || k == "head" || k == "x" || k == "twist") ? -P[k] : P[k]
 
 /// Returns a pose with only the arms swapped, for something held in the other hand side on.
 /proc/limb_pose_other_hand(list/P)
@@ -75,6 +76,8 @@
 	.["l_angle"] = P["r_angle"]
 	.["r_slide"] = P["l_slide"]
 	.["l_slide"] = P["r_slide"]
+	if (P["twist"])
+		.["twist"] = -P["twist"]
 
 /// Returns the way a four-way icon shows for a direction.
 /proc/limb_facing(direction)
@@ -83,6 +86,7 @@
 	return direction || SOUTH
 
 /// Returns how far along a move is, 0 to 1, for an even share of its time: "in" speeds up, "out" slows down, "line" is even, anything else eases both ways.
+/// "whip" and "follow" go through the body one joint after the other (limb_pose_whipped()).
 /proc/limb_ease(t, kind)
 	switch (kind)
 		if ("in")
@@ -92,6 +96,28 @@
 		if ("line")
 			return t
 	return (1 - cos(t * 180)) / 2
+
+/// Returns the pose so far along a move in which every joint has a time of its own, at an even share t (0 to 1) of its time.
+/// In a "whip" the hips and the trunk go first, then the upper arms, the forearms and last what the hands hold, and all of it
+/// is fastest at the end. In a "follow" they come to rest in that order.
+/proc/limb_pose_whipped(list/from, list/target, t, kind)
+	var/static/list/late = null
+	if (!late)
+		late = list("r_arm" = 1, "l_arm" = 1, "r_ashort" = 2, "l_ashort" = 2, "r_elbow" = 2, "l_elbow" = 2, "r_slide" = 2, "l_slide" = 2, "r_angle" = 3, "l_angle" = 3)
+	. = list()
+	for (var/k in from | target)
+		var/a = from[k]
+		var/b = target[k]
+		if (!a && !b)
+			continue
+		var/after = late[k]
+		var/done
+		if (kind == "whip")
+			done = after ? max(0, t - 0.14 * after) / (1 - 0.14 * after) : min(1, t / 0.85)
+			done = after ? done * done : (1 - cos(done * 180)) / 2
+		else
+			done = 1 - (1 - min(1, t / (0.55 + 0.15 * after))) ** 2
+		.[k] = a + (b - a) * done
 
 /// Turns point x, y clockwise by degrees about 0, 0 and returns list(x, y).
 /proc/limb_turned(x, y, degrees)
