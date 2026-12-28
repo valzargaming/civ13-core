@@ -526,6 +526,11 @@ var/global/list/free_view_avg_colours = null
 /datum/map_turn/free_view/on_waited(time)
 	return
 
+/// Returns how much higher than its layer the client draws what an area wears near turf T: a layer for every 8192 rows from
+/// the map's south edge. Measured on 516.1694, the same whichever way the view faces.
+/proc/free_view_area_lift(turf/T)
+	return T ? (T.y * 32 + T.x) / 262144 : 0
+
 // ---------------------------------------------------------------------------
 // One player's turned / 2.5D view datum
 
@@ -533,6 +538,10 @@ var/global/list/free_view_avg_colours = null
 	var/client/owner = null
 	var/datum/map_turn/free_view/turner = null // owned unless overridden by fv_get_turner()
 	var/tilt_plane = 0 // cached core_hooks().free_view_tilt_plane() for zero-cost hot-path comparisons
+	/// The plane on which the tilted view draws the weather of areas, or null to leave it on their own. A plane that is
+	/// drawn anyway, such as the ground's, saves the client a hidden picture for the weather.
+	var/weather_plane = null
+	var/weather_layer = 0 // its layer there, over all that it falls on
 	var/chat_plane = null // cached core_hooks().free_view_chat_plane()
 	var/fv_tiles_ic = null // cached core_hooks().free_view_tiles_icon()
 	var/fv_walls_ic = null // cached core_hooks().free_view_walls_icon()
@@ -870,6 +879,10 @@ var/global/list/free_view_avg_colours = null
 	return FALSE
 
 /datum/free_view/proc/fv_weather_area_stands(area/A)
+	return FALSE
+
+/// Returns TRUE when the tilted view draws the weather that area A wears on weather_plane, whichever way it lies.
+/datum/free_view/proc/fv_weather_shows(area/A)
 	return FALSE
 
 /datum/free_view/proc/fv_drawn_elsewhere(atom/A)
@@ -1288,6 +1301,7 @@ var/global/list/free_view_avg_colours = null
 /// Draws the leg in hand on the planes and on everything that stands.
 /datum/free_view/proc/draw()
 	leg_nodes = null
+	text_plane_on = !!text_plane_wanted()
 	var/datum/map_turn/free_view/T = fv_get_turner()
 	planes = istype(T) ? T.turned_for_view(-off_quarter(turn_to), turn_time) : list()
 	var/list/angles = leg_angles()
@@ -1309,6 +1323,8 @@ var/global/list/free_view_avg_colours = null
 	for (var/image/I in texts)
 		run_text(I, angles, each)
 	draw_raised(angles, each)
+	if (mirrors)
+		mirrors_draw(angles, each)
 	fv_draw_hills(angles, each)
 	beams_draw(angles, each)
 	fv_draw_north(angles, each)
@@ -1352,6 +1368,10 @@ var/global/list/free_view_avg_colours = null
 
 /// Turns picture I upright through angles, caching plain-transform matrix lists by rise and lift.
 /datum/free_view/proc/run_upright(image/I, list/angles, each, rise, matrix/own, list/sets, lift = 0, list/alphas = null, list/states = null)
+	if (mirrors && mirrors[I])
+		mirror_run_upright(mirrors[I], angles, each, rise, own, lift, states)
+	if (mirror_only)
+		return
 	var/plain = !own || (own.a == 1 && !own.b && !own.c && !own.d && own.e == 1 && !own.f)
 	var/key = "[rise],[lift]"
 	var/list/M = plain ? sets[key] : null
@@ -1373,6 +1393,11 @@ var/global/list/free_view_avg_colours = null
 
 /// Takes up overhead text I from its first frame.
 /datum/free_view/proc/stand_text(image/I)
+	take_text(I)
+	text_plane_use()
+
+/// Notes overhead text I and stands it upright, without waking the plane it is on.
+/datum/free_view/proc/take_text(image/I)
 	texts[I] = TRUE
 	var/list/angles = leg_angles()
 	run_text(I, angles, leg_each(angles))
@@ -1382,6 +1407,8 @@ var/global/list/free_view_avg_colours = null
 
 /// Removes all pictures (or with crossing, only quarter-dependent ones).
 /datum/free_view/proc/clear_pictures(crossing = FALSE)
+	if (!crossing)
+		mirrors_clear()
 	var/list/kept = list()
 	if (owner && (shown.len || repaint.len))
 		var/list/gone = list()
@@ -1767,6 +1794,7 @@ var/global/list/free_view_avg_colours = null
 								fresh += pic[FREE_PIC_IMAGE]
 								kept[at] = pic
 	if (areas.len)
+		var/falls_on = tilted && !isnull(weather_plane) ? weather_layer - free_view_area_lift(centre) : null
 		for (var/atom/A as anything in areas)
 			if ((hidden && hidden[A]) || (never && never[A.type]) || kept[A] || solid[A] || others[A])
 				continue
@@ -1778,10 +1806,17 @@ var/global/list/free_view_avg_colours = null
 			var/list/had = shown[A]
 			if (had && had[FREE_PIC_LOOK] == A.appearance && had[FREE_PIC_DIR] == A.dir)
 				kept[A] = had
+				var/image/falls = had[FREE_PIC_IMAGE]
+				if (!isnull(falls_on) && abs(falls.layer - falls_on) > 0.02) // the player has come some 160 rows further
+					falls.layer = falls_on
 				continue
 			if (had)
 				gone += had[FREE_PIC_IMAGE]
 			var/list/pic = way == FREE_VIEW_STANDS ? standing_picture(A) : lying_picture(A, TRUE)
+			if (!isnull(falls_on))
+				var/image/falling = pic[FREE_PIC_IMAGE]
+				falling.plane = weather_plane
+				falling.layer = falls_on
 			if (way == FREE_VIEW_STANDS)
 				raise_picture(A, pic, angles, each, sets)
 			else if (repaint[A])
@@ -1825,6 +1860,8 @@ var/global/list/free_view_avg_colours = null
 	if (cuts_moved)
 		cuts_moved = FALSE
 		owner.creature_depth_refresh()
+	mirrors_look(tiles, angles, each, crossing)
+	text_plane_look()
 	cuts_were = null
 	images_seen = owner.images.len
 	floors_up.Cut()
@@ -2003,14 +2040,14 @@ var/global/list/free_view_avg_colours = null
 			continue
 		if (I.override)
 			var/atom/at = I.loc
-			if (!at || (hidden && hidden[at]) || (trees && trees[at]))
+			if (!at || (hidden && hidden[at]) || (trees && trees[at]) || creatures[at] == I)
 				continue
 			.[at] = TRUE
 		else if (has_chat && I.plane == chat_plane)
 			if (said[I])
 				texts[I] = TRUE
 			else if (I.loc)
-				stand_text(I)
+				take_text(I)
 
 /// Collects appearances around the player to precache before the first turn starts.
 /datum/free_view/proc/turned_ahead()
@@ -2049,9 +2086,11 @@ var/global/list/free_view_avg_colours = null
 	var/list/los_images = fv_los_hidden()
 	if (others[A] || (los_images && los_images[A]))
 		return 0
-	if (isarea(A))
-		return leaning && fv_weather_area_stands(A) ? FREE_VIEW_STANDS : 0
 	var/tilted = owner.view_squash != 1
+	if (isarea(A))
+		if (!leaning || (tilted && !isnull(weather_plane) && !fv_weather_shows(A)))
+			return 0
+		return fv_weather_area_stands(A) ? FREE_VIEW_STANDS : (tilted && !isnull(weather_plane) ? FREE_VIEW_LIES : 0)
 	if (isturf(A))
 		if (tilted && fv_is_wall_turf(A) && view_storey >= 0 && sites[A] && sites[A][1]["0"] == A && tilt_cut(A) >= 0)
 			return 0
@@ -2086,11 +2125,13 @@ var/global/list/free_view_avg_colours = null
 		if (owner)
 			for (var/list/piece as anything in solids[A][3])
 				owner.images -= piece[1]
+				mirror_drop(piece[1])
 		solids -= A
 	var/list/pic = shown[A]
 	if (!pic)
 		return
 	shown -= A
+	mirror_drop(pic[FREE_PIC_IMAGE])
 	if (owner)
 		owner.images -= pic[FREE_PIC_IMAGE]
 	if (beams[A])

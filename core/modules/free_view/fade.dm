@@ -151,6 +151,7 @@
 				person_back(M)
 		else if (!fades_out(I) && moves_with_storey(M, M.loc, -1))
 			fade_to(I, 0, TRUE)
+			person_replaced(M, I)
 			if (I.vis_contents.len)
 				aim_person(M, I)
 		else
