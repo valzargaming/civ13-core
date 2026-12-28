@@ -1,15 +1,27 @@
 // Pictures of an outfit for players who see a body between two quarters (limb_between.dm).
 //
 // A character's icon has four ways. What a body looks like in between is made from the two pictures beside it, a piece at a
-// time: every row of a piece is taken for an ellipse, as wide as the row in the one picture and as deep as in the other. Turned,
-// each column shows the spot of the ellipse nearest the viewer, with the colour of whichever picture sees that spot better.
-// So no clothes need new sprites.
+// time, so no clothes need new sprites. The two together give the outline: every row of a piece is taken for an ellipse, as wide
+// as the row in the one picture and as deep as in the other.
+//
+// The colours of a piece all come from the nearer picture, or from the front or back halfway between the two. The four ways are
+// shaded each for itself, light down the middle and dark at the edges, so half a leg of the one beside half a leg of the other
+// looks like two legs. Limbs keep their shading where it is. On the trunk and the head, what is in the middle (buttons, a tie,
+// the face) moves to the side the body is turned to. Only the head shows some of the other picture: a strip at the side that
+// comes into view, with the hair beside the face, or the cheek beside the back of the head.
 
 /// Tenths of a second such pictures are sent to the players before they are shown.
 #define LIMB_BETWEEN_SENT 15
 /// Lower tick_usage caps so optional between-quarter cutting never spikes busy turn ticks.
 #define LIMB_BETWEEN_BUSY 30
 #define LIMB_BETWEEN_PACK_BUSY 25
+/// How far the middle of the trunk and the head moves, as a share of where an ellipse would have it. All the way, the far eye would be round the corner.
+#define LIMB_BETWEEN_SLIDE 0.62
+/// Columns of the side picture left out at its edge before the strip a turned head shows of it: the back of the head, and the brow, eye and nose.
+#define LIMB_BETWEEN_NAPE 1
+#define LIMB_BETWEEN_BROW 3
+/// A row of the trunk or the head with fewer columns than this grows no wider. On the back of the head it hangs, as a ponytail does, and moves as a whole.
+#define LIMB_BETWEEN_HANGING 5
 
 /datum/limb_outfit
 	/// Degrees between two quarters = list(icon with a state "piece-way" for each way of the first quarter, when every player has had time to fetch it).
@@ -51,7 +63,6 @@
 		pixels = list()
 	var/w1 = cos(degrees)
 	var/w2 = sin(degrees)
-	var/reach = tan(90 - degrees)
 	var/static/list/cardinals = null
 	if (!cardinals)
 		cardinals = list(SOUTH, EAST, NORTH, WEST)
@@ -67,7 +78,7 @@
 				pictures[part] = skirt_pic
 				continue
 			limb_cut_pause(LIMB_BETWEEN_BUSY, 30)
-			var/icon/piece = between_picture(part, way, next, degrees, src_icon, w1, w2, reach)
+			var/icon/piece = between_picture(part, way, next, degrees, src_icon, w1, w2)
 			finished["[part]-[way]"] = piece
 			pictures[part] = piece
 		// The whole body too, for somebody who stands still.
@@ -214,71 +225,108 @@ var/global/list/limb_blank_icons = null
 		. = I
 
 /// Returns the picture of a piece seen from degrees past the quarter where it shows way one, on the way to the next, where it shows way two.
-/datum/limb_outfit/proc/between_picture(part, one, two, degrees, icon/src_icon = null, w1 = null, w2 = null, reach = null)
+/datum/limb_outfit/proc/between_picture(part, one, two, degrees, icon/src_icon = null, w1 = null, w2 = null)
 	var/size = joints.icon_size
 	var/icon/made = icon(limb_blank_icon(mask_icon))
-	var/list/first = pixels_of(part, one, src_icon)
-	var/list/second = pixels_of(part, two, src_icon)
 	if (isnull(w1))
 		w1 = cos(degrees)
 		w2 = sin(degrees)
-		// The picture that is nearer shows more of the way round, or the eye of the other one would come on top of its own two.
-		reach = tan(90 - degrees)
-	var/axis1 = (one & (EAST | WEST)) ? 0 : joints.middle
-	var/axis2 = (two & (EAST | WEST)) ? 0 : joints.middle
+	// Which of the two gives the colours. What is in the middle of the first moves to the right on the way to the second.
+	var/of_first = degrees == 45 ? !!(one & (NORTH | SOUTH)) : degrees < 45
+	var/way = of_first ? one : two
+	var/list/colours = pixels_of(part, way, src_icon)
+	var/list/others = pixels_of(part, of_first ? two : one, src_icon)
+	var/near = of_first ? w1 : w2
+	var/far = of_first ? w2 : w1
+	var/upright = way & (NORTH | SOUTH)
+	var/near_axis = upright ? joints.middle : 0
+	var/far_axis = upright ? 0 : joints.middle
 	var/half = size / 2
+	var/head = part == "head"
+	var/round_part = head || part == "torso"
+	var/from_behind = head && way == NORTH
+	var/slide = 0
+	var/moved = 0
+	if (round_part && upright)
+		// The same for every row, or a face would come apart.
+		var/rows = 0
+		var/depth = 0
+		for (var/y = 1 to size)
+			var/list/A = colours[y]
+			var/list/B = others[y]
+			if (A && B)
+				rows++
+				depth += B[2] - B[1] + 1
+				// How far the middle of this row moves, for the back of the head.
+				moved += near * ((A[1] + A[2] - 1) / 2 - half - near_axis) + far * ((B[1] + B[2] - 1) / 2 - half - far_axis) - ((A[1] + A[2] - 1) / 2 - half)
+		if (rows)
+			slide = round(far * depth / rows / 2 * LIMB_BETWEEN_SLIDE, 1)
+			if (!of_first)
+				slide = -slide
+			moved = round(moved / rows, 1)
 	for (var/y = 1 to size)
-		var/list/A = first[y]
-		var/list/B = second[y]
-		if (!A && !B)
-			continue
-		// A row that shows in one of them only is as deep as it is wide.
+		var/list/A = colours[y]
+		var/list/B = others[y]
+		if (!A && (!B || round_part))
+			continue // what hangs in front of a head is not seen from behind it, and where the trunk has nothing another piece shows
+		// The row with the colours.
 		var/list/row = A || B
-		var/a = (row[2] - row[1] + 1) / 2
-		row = B || A
-		var/b = (row[2] - row[1] + 1) / 2
-		var/r1 = w1 * a
-		var/r2 = w2 * b
-		var/R = sqrt(r1 * r1 + r2 * r2)
-		var/inv_R = 1 / R
-		var/ar1 = a * inv_R * r1
-		var/ar2 = a * inv_R * r2
-		var/br2 = b * inv_R * r2
-		var/br1 = b * inv_R * r1
-		var/p_split = -2
-		if (A && B)
-			var/ratio = reach * a / b
-			ratio *= ratio
-			p_split = (1 - ratio) / (1 + ratio)
-		else if (!A)
-			p_split = 2
-		// The middle of the row from the middle of the icon.
-		var/mid1 = A ? (A[1] + A[2] - 1) / 2 - half : axis1
-		var/mid2 = B ? (B[1] + B[2] - 1) / 2 - half : axis2
-		var/at = w1 * (mid1 - axis1) + w2 * (mid2 - axis2)
-		var/half_at = half + at
-		var/from = max(1, round(half_at - R, 1) + 1)
-		var/upto = min(size, max(round(half_at + R, 1), round(half_at, 1) + 1))
-		var/A1 = A ? A[1] : 0
-		var/A2 = A ? A[2] : 0
-		var/B1 = B ? B[1] : 0
-		var/B2 = B ? B[2] : 0
-		var/offA = 3 - A1
-		var/offB = 3 - B1
-		var/mid1_p = mid1 + half + 1
-		var/mid2_p = mid2 + half + 1
+		var/first = row[1]
+		var/last = row[2] - first
+		var/narrow = round_part && last + 1 < LIMB_BETWEEN_HANGING
+		var/hanging = from_behind && narrow
+		var/from
+		var/upto
+		if (from_behind)
+			// The brow and the nose of the side picture would stick out beside the hair, so this keeps the outline of the back.
+			from = first + moved + (hanging ? slide : 0)
+			upto = from + last
+		else
+			// A row that shows in one of them only is as deep as it is wide.
+			var/a = (row[2] - row[1] + 1) / 2
+			var/list/deep = B || A
+			var/b = (deep[2] - deep[1] + 1) / 2
+			// The middle of the row from the middle of the icon.
+			var/near_middle = A ? (A[1] + A[2] - 1) / 2 - half : near_axis
+			var/far_middle = B ? (B[1] + B[2] - 1) / 2 - half : far_axis
+			var/middle = half + near * (near_middle - near_axis) + far * (far_middle - far_axis)
+			var/radius = narrow ? a : sqrt(near * near * a * a + far * far * b * b)
+			// A row that ends halfway across a column takes it in, on either side.
+			from = 1 - round(radius - middle + 0.01, 1)
+			upto = max(round(middle + radius, 1), round(middle, 1) + 1)
+		var/wide = upto - from
+		var/plain = !round_part || hanging || wide < 2 || last < 2
+		var/spare = (wide - last) / 2
+		// The strip of the other picture that comes into view.
+		var/strip = 0
+		var/strip_wide = 0
+		if (head && slide && !plain && B)
+			strip_wide = B[2] - B[1] + 1
+			if (abs(strip_wide - last - 1) <= 2 && last + 1 >= LIMB_BETWEEN_HANGING)
+				strip = from_behind ? LIMB_BETWEEN_BROW : LIMB_BETWEEN_NAPE
 		var/run_from = 0
 		var/run_colour = null
-		for (var/x = from to upto + 1)
+		for (var/x = max(1, from) to min(size, upto) + 1)
 			var/colour = null
-			if (x <= upto)
-				// Where this column cuts the ellipse: twice, and the nearer spot shows.
-				var/p = clamp((x - 0.5 - half_at) * inv_R, -1, 1)
-				var/q = sqrt(1 - p * p)
-				if (p >= p_split)
-					colour = A[offA + clamp(round(mid1_p + p * ar1 - q * ar2), A1, A2)]
+			if (x <= upto && x <= size)
+				var/column = x - from
+				if (plain)
+					column = min(last, round((column + 0.5) * (last + 1) / (wide + 1)))
 				else
-					colour = B[offB + clamp(round(mid2_p + p * br2 + q * br1), B1, B2)]
+					var/slid = column - slide - spare
+					slid = slide >= 0 ? round(slid + 0.5) : -round(0.5 - slid)
+					if (strip && (slide > 0 ? slid < 1 : slid >= last))
+						var/off = strip + (slide > 0 ? column : wide - column)
+						if (off < strip_wide)
+							colour = B[slide > 0 ? 3 + off : 2 + strip_wide - off]
+					if (from_behind)
+						column = clamp(slid, 0, last)
+					else if (column && column < wide)
+						column = clamp(slid, 1, last - 1)
+					else if (column)
+						column = last // the edges keep their shade
+				if (!colour)
+					colour = row[3 + column]
 			if (colour == run_colour)
 				continue
 			if (run_colour)
@@ -287,6 +335,10 @@ var/global/list/limb_blank_icons = null
 			run_colour = colour
 	return made
 
+#undef LIMB_BETWEEN_SLIDE
+#undef LIMB_BETWEEN_NAPE
+#undef LIMB_BETWEEN_BROW
+#undef LIMB_BETWEEN_HANGING
 #undef LIMB_BETWEEN_SENT
 #undef LIMB_BETWEEN_BUSY
 #undef LIMB_BETWEEN_PACK_BUSY
