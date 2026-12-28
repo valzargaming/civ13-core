@@ -1575,7 +1575,7 @@ static void pf_free(preflight_t *pf) {
 	free(pf->list_refs.v);
 }
 
-/* ---------- facts of a level (OP_PREFLIGHT with "facts=1") ----------
+/* ---------- facts of a level (OP_PREFLIGHT with "facts=") ----------
  *
  * What a loader has to know about a level before it trusts it, each thing
  * once: the types in it, the areas and zones its values name, which entries
