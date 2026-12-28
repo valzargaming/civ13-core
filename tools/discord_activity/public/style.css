@@ -88,6 +88,11 @@ nav button[aria-pressed="true"] { color: var(--accent-ink); background: var(--ac
 #signin a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border: 1px solid var(--accent); border-radius: var(--radius-sm); color: var(--accent-ink); background: var(--accent); font-weight: 600; text-decoration: none; }
 #signin a:hover { background: var(--accent-strong); }
 #character { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+#browser-voice { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#voice-talk[aria-pressed="true"], #voice-team[aria-pressed="true"] { color: var(--accent-ink); background: var(--sage); border-color: var(--sage); }
+#voice-connect[aria-pressed="true"] { color: var(--accent-ink); background: var(--sage); border-color: var(--sage); }
+#voice-mute[aria-pressed="true"], #voice-deafen[aria-pressed="true"] { color: var(--heading); background: var(--bg-warm); border-color: var(--danger); }
+#voice-status:empty { display: none; }
 #who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 label { display: flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--text-muted); font-size: 14px; }
 select { color: var(--heading); background: var(--bg-deep); border: 1px solid var(--line-strong); padding: 0 8px; }
