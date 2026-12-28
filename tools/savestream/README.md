@@ -51,6 +51,17 @@ The engine keeps every reference it hands out (516.1674 and later) until
 wrap a new export in `NATIVE()`, which sees to that. Try a changed shim on the
 Windows server too (under Wine if need be); a wrong return crashes it.
 
+## Judging a level before loading it
+
+`savestream_preflight(id, "facts=<fields>")` lists, in one pass inside the
+helper, what a loader has to check in a level: every type, the entries in
+order, the areas, zones and level links it names, the furthest turf, and which
+entries hold the asked fields. A level that breaks the format gets a `B` line
+that says why instead. `savestream_preflight(id, "parents=<entries>")` names
+the holder of each entry, up to the ground. The replies are described at their
+block in `savestream_helper.c`. The game decides from them, and can still walk
+the level itself when the answer is not a clear yes.
+
 ## Building & Testing
 
 ```bash
