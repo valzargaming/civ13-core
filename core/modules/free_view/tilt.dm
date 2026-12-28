@@ -2158,7 +2158,8 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		var/up = s * TILT_STOREY
 		var/atom/opening = openings["[s]"]
 		var/alone = opening && fv_is_door_atom(opening) && !door_in_wall(opening)
-		if (s && floors["[s]"] && !walls["[s]"] && (!opening || alone))
+		// For an opening walls holds what its wall is built of. A door that stands alone shows the floor it stands on.
+		if (s && floors["[s]"] && (opening ? alone : !walls["[s]"]))
 			. += fv_is_lift_car(floors["[s]"]) ? fv_lift_pieces(floors["[s]"], NORTH | SOUTH | EAST | WEST, up, s) : list(floor_piece(T, floors["[s]"], up, s))
 			if (floor_edge)
 				. += edge_pieces(T, floors["[s]"], up, s, !cull_back || (seen_sides & left_dir), !cull_back || (seen_sides & right_dir))
