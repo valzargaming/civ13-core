@@ -1554,6 +1554,8 @@ test('browser voice gateway codec, sealed token, CSWSH, and RFC 6455 framing', a
   // Origin check (CSWSH prevention)
   assert.equal(isAllowedVoiceOrigin({ headers: { host: '127.0.0.1:1234', origin: 'http://127.0.0.1:1234' } }), true);
   assert.equal(isAllowedVoiceOrigin({ headers: { host: '127.0.0.1:1234', origin: 'https://play.example.com' } }, { publicUrl: 'https://play.example.com' }), true);
+  assert.equal(isAllowedVoiceOrigin({ headers: { host: 'evil.example', 'x-forwarded-host': 'evil.example', origin: 'https://evil.example' } }, { publicUrl: 'https://play.example.com' }), false);
+  assert.equal(isAllowedVoiceOrigin({ headers: { host: '127.0.0.1:1234', origin: 'http://127.0.0.1:1234' } }, { publicUrl: 'https://play.example.com' }), false);
   assert.equal(isAllowedVoiceOrigin({ headers: { host: '127.0.0.1:1234', origin: 'https://alt.example.com' } }, { allowedOrigins: ['https://alt.example.com'] }), true);
   assert.equal(isAllowedVoiceOrigin({ headers: { host: '127.0.0.1:1234' } }), false);
   assert.equal(isAllowedVoiceOrigin({ headers: { host: '127.0.0.1:1234', origin: 'https://evil.example' } }), false);
@@ -1580,6 +1582,14 @@ test('browser voice gateway codec, sealed token, CSWSH, and RFC 6455 framing', a
   const ok2 = dec.push(maskFrame(0x0, 'lo', { fin: true }));
   assert.equal(ok2.messages[0].payload.toString('utf8'), 'hello');
   assert.equal(new WsFrameDecoder({ maxBytes: 10 }).push(maskFrame(0x2, Buffer.alloc(20))).closeCode, 1009);
+  const fragFlood = new WsFrameDecoder({ maxBytes: 4096 });
+  assert.equal(fragFlood.push(maskFrame(0x1, '', { fin: false })).closeCode, null);
+  let floodCode = null;
+  for (let i = 0; i < 20; i++) {
+    const r = fragFlood.push(maskFrame(0x0, '', { fin: false }));
+    if (r.closeCode !== null) { floodCode = r.closeCode; break; }
+  }
+  assert.equal(floodCode, 1009);
 
   // RMAD v1 + TCP framing
   const rmad = encodeRmadPacket({ codec: CODEC_IMA_ADPCM, channels: 1, streamId: 7, seq: 3, sampleRate: 48000, frameCount: 480, ptsUs: 30000n, payload: Buffer.alloc(244, 0) });
@@ -1660,6 +1670,35 @@ test('public/voice.js IMA-ADPCM codec SNR and bounded additive multi-speaker mix
   // Resampler check
   const r = resampleLinear(new Float32Array([0, 0.5, 1]), 44100, 48000);
   assert.ok(r.length >= 3);
+
+  // Async cancellation race: disconnect() while getUserMedia() is pending stops the leaked mic track
+  const { BrowserVoiceClient } = await import('./public/voice.js');
+  const prevNav = globalThis.navigator;
+  const prevWin = globalThis.window;
+  let resolveMic, stopped = false;
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { mediaDevices: { getUserMedia: () => new Promise(res => { resolveMic = res; }) } },
+  });
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { AudioContext: class {} },
+  });
+  try {
+    const client = new BrowserVoiceClient();
+    const pending = client.connect({ view: 'abc', age: 1 });
+    client.disconnect();
+    resolveMic({ getTracks: () => [{ stop() { stopped = true; } }] });
+    assert.equal(await pending, false);
+    assert.equal(stopped, true);
+    assert.equal(client.state, 'idle');
+    assert.equal(client.connected, false);
+  } finally {
+    if (prevNav === undefined) delete globalThis.navigator;
+    else Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+    if (prevWin === undefined) delete globalThis.window;
+    else Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin });
+  }
 });
 
 test('browser voice WebSocket endpoint enforces auth/CSWSH and bridges IMA-ADPCM to RMAD TCP router', async () => {
@@ -1884,6 +1923,17 @@ test('browser voice WebSocket endpoint enforces auth/CSWSH and bridges IMA-ADPCM
     routerSock.write(wrapTcpVoiceFrame('r', remoteRmad));
     await new Promise(r => setTimeout(r, 80));
     assert.equal(msgs.filter(m => m.opcode === 0x2).length, beforeDeaf);
+
+    // Malformed upgrade URL must not crash the server
+    const badUrl = await new Promise((resolve, reject) => {
+      const sock = net.connect({ host: '127.0.0.1', port });
+      sock.on('connect', () => sock.write('GET http://[invalid HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n'));
+      let out = '';
+      sock.on('data', d => { out += d.toString(); });
+      sock.on('close', () => resolve(out));
+      sock.on('error', reject);
+    });
+    assert.ok(typeof badUrl === 'string');
 
     // Clean stop -> voice_detach sent
     ws.write(encodeClientWs(0x1, JSON.stringify({ type: 'stop' })));

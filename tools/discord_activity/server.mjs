@@ -1605,10 +1605,14 @@ export async function createApp(raw, options = {}) {
       if (!res.headersSent) send(req, res, 500, { error: 'failed', message: 'Something went wrong here.' });
     });
   });
+  if (voiceGateway) {
+    server.on('close', () => voiceGateway.closeAll());
+  }
   const hasMtgUpgrade = Boolean(mtgGateway && typeof mtgGateway.handleUpgrade === 'function');
   if (voiceGateway || hasMtgUpgrade) {
     server.on('upgrade', (req, socket, head) => {
-      const url = new URL(req.url, 'http://localhost');
+      let url;
+      try { url = new URL(req.url, 'http://localhost'); } catch { socket.destroy(); return; }
       if (voiceGateway && url.pathname === '/api/voice') {
         voiceGateway.handleUpgrade(req, socket, head).catch(() => {
           if (!socket.destroyed) socket.destroy();

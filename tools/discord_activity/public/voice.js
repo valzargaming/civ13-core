@@ -327,6 +327,7 @@ export class BrowserVoiceClient {
   #volume = 100;
   #activeChannel = null;
   #mixTimer = null;
+  #connectGen = 0;
   #onChange = null;
   #visibilityHandler = null;
   #pagehideHandler = null;
@@ -424,23 +425,33 @@ export class BrowserVoiceClient {
       return false;
     }
 
+    const gen = ++this.#connectGen;
     this.#setState('connecting', 'Requesting microphone...');
+    let stream;
     try {
-      this.#micStream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       });
     } catch {
-      this.#setState('error', 'Microphone permission was denied.');
+      if (gen === this.#connectGen) this.#setState('error', 'Microphone permission was denied.');
       return false;
     }
-
-    try {
-      this.#ctx = new Context({ sampleRate: DEFAULT_SAMPLE_RATE });
-    } catch {
-      this.#ctx = new Context();
+    if (gen !== this.#connectGen) {
+      for (const track of stream.getTracks()) track.stop();
+      return false;
     }
-    if (this.#ctx.state === 'suspended') {
-      await this.#ctx.resume().catch(() => {});
+    this.#micStream = stream;
+
+    let ctx;
+    try {
+      ctx = new Context({ sampleRate: DEFAULT_SAMPLE_RATE });
+    } catch {
+      ctx = new Context();
+    }
+    this.#ctx = ctx;
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => {});
+      if (gen !== this.#connectGen) return false;
     }
 
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -458,10 +469,11 @@ export class BrowserVoiceClient {
     addEventListener('pagehide', this.#pagehideHandler);
 
     ws.onopen = () => {
+      if (this.#ws !== ws || gen !== this.#connectGen) return;
       this.#sendControl({ type: 'start', view, age: 1 });
     };
     ws.onmessage = event => {
-      if (this.#ws !== ws) return;
+      if (this.#ws !== ws || gen !== this.#connectGen) return;
       if (typeof event.data === 'string') {
         let msg;
         try { msg = JSON.parse(event.data); } catch { return; }
@@ -470,7 +482,8 @@ export class BrowserVoiceClient {
           this.#codecId = msg.codec_id === CODEC_S16LE ? CODEC_S16LE : CODEC_IMA_ADPCM;
           this.#sampleRate = Number(msg.sample_rate) || DEFAULT_SAMPLE_RATE;
           this.#connected = true;
-          this.#startAudioGraph().catch(() => {
+          this.#startAudioGraph(gen).catch(() => {
+            if (gen !== this.#connectGen) return;
             this.#setState('error', 'Could not initialize audio processing.');
             this.disconnect();
           });
@@ -496,68 +509,73 @@ export class BrowserVoiceClient {
     return true;
   }
 
-  async #startAudioGraph() {
-    if (!this.#ctx || !this.#micStream) return;
-    this.#gainNode = this.#ctx.createGain();
-    this.#gainNode.gain.value = this.#deafened ? 0 : (this.#volume / 100);
-    this.#gainNode.connect(this.#ctx.destination);
+  async #startAudioGraph(gen) {
+    if (gen !== this.#connectGen || !this.#ctx || !this.#micStream) return;
+    const ctx = this.#ctx;
+    const gainNode = ctx.createGain();
+    gainNode.gain.value = this.#deafened ? 0 : (this.#volume / 100);
+    gainNode.connect(ctx.destination);
+    this.#gainNode = gainNode;
 
-    const source = this.#ctx.createMediaStreamSource(this.#micStream);
+    const source = ctx.createMediaStreamSource(this.#micStream);
     const onCapture = floats => this.#handleCapturedSamples(floats);
 
     let usedWorklet = false;
-    if (this.#ctx.audioWorklet && typeof AudioWorkletNode === 'function') {
+    if (ctx.audioWorklet && typeof AudioWorkletNode === 'function') {
       try {
-        await this.#ctx.audioWorklet.addModule('/voice-worklet.js');
-        const cap = new AudioWorkletNode(this.#ctx, 'civ13-voice-capture');
+        await ctx.audioWorklet.addModule('/voice-worklet.js');
+        if (gen !== this.#connectGen || this.#ctx !== ctx) return;
+        const cap = new AudioWorkletNode(ctx, 'civ13-voice-capture');
         cap.port.onmessage = event => {
           if (event.data instanceof Float32Array) onCapture(event.data);
         };
         source.connect(cap);
         this.#captureNode = cap;
 
-        const play = new AudioWorkletNode(this.#ctx, 'civ13-voice-playback', { numberOfInputs: 0, outputChannelCount: [1] });
-        play.connect(this.#gainNode);
+        const play = new AudioWorkletNode(ctx, 'civ13-voice-playback', { numberOfInputs: 0, outputChannelCount: [1] });
+        play.connect(gainNode);
         this.#playbackNode = play;
         usedWorklet = true;
       } catch {
+        if (gen !== this.#connectGen || this.#ctx !== ctx) return;
         usedWorklet = false;
       }
     }
 
-    if (!usedWorklet && typeof this.#ctx.createScriptProcessor === 'function') {
-      const cap = this.#ctx.createScriptProcessor(512, 1, 1);
-      const silent = this.#ctx.createGain();
+    if (gen !== this.#connectGen || this.#ctx !== ctx) return;
+    if (!usedWorklet && typeof ctx.createScriptProcessor === 'function') {
+      const cap = ctx.createScriptProcessor(512, 1, 1);
+      const silent = ctx.createGain();
       silent.gain.value = 0;
       cap.onaudioprocess = event => {
         onCapture(event.inputBuffer.getChannelData(0));
       };
       source.connect(cap);
       cap.connect(silent);
-      silent.connect(this.#ctx.destination);
+      silent.connect(ctx.destination);
       this.#captureNode = cap;
 
-      const play = this.#ctx.createScriptProcessor(512, 0, 1);
+      const play = ctx.createScriptProcessor(512, 0, 1);
       play.onaudioprocess = event => {
         const out = event.outputBuffer.getChannelData(0);
         out.fill(0);
-        if (this.#deafened) return;
-        const need = this.#ctx.sampleRate === this.#sampleRate ? out.length : Math.max(1, Math.round(out.length * this.#sampleRate / this.#ctx.sampleRate));
+        if (this.#deafened || this.#ctx !== ctx) return;
+        const need = ctx.sampleRate === this.#sampleRate ? out.length : Math.max(1, Math.round(out.length * this.#sampleRate / ctx.sampleRate));
         const mixed = this.#mixer.mix(need, 100);
         if (!mixed.length) return;
-        const finalPcm = this.#ctx.sampleRate === this.#sampleRate ? mixed : resampleLinear(mixed, this.#sampleRate, this.#ctx.sampleRate);
+        const finalPcm = ctx.sampleRate === this.#sampleRate ? mixed : resampleLinear(mixed, this.#sampleRate, ctx.sampleRate);
         out.set(finalPcm.subarray(0, out.length));
       };
-      play.connect(this.#gainNode);
+      play.connect(gainNode);
       this.#playbackNode = play;
     }
 
-    if (usedWorklet) {
+    if (usedWorklet && gen === this.#connectGen) {
       this.#mixTimer = setInterval(() => {
-        if (!this.#connected || this.#deafened || !this.#playbackNode) return;
+        if (gen !== this.#connectGen || !this.#connected || this.#deafened || !this.#playbackNode || this.#ctx !== ctx) return;
         const mixed = this.#mixer.mix(FRAME_SAMPLES_10MS, 100);
         if (!mixed.length) return;
-        const out = this.#ctx.sampleRate === this.#sampleRate ? mixed : resampleLinear(mixed, this.#sampleRate, this.#ctx.sampleRate);
+        const out = ctx.sampleRate === this.#sampleRate ? mixed : resampleLinear(mixed, this.#sampleRate, ctx.sampleRate);
         const copy = new Float32Array(out.length);
         copy.set(out);
         this.#playbackNode.port.postMessage(copy, [copy.buffer]);
@@ -601,6 +619,7 @@ export class BrowserVoiceClient {
   }
 
   #cleanup(resetState) {
+    this.#connectGen++;
     if (this.#visibilityHandler) {
       document.removeEventListener('visibilitychange', this.#visibilityHandler);
       this.#visibilityHandler = null;

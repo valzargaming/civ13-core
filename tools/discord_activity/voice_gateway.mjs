@@ -35,14 +35,17 @@ const SAFE_TOKEN_RE = /^[^\s\x00-\x1f\x7f]{16,256}$/;
 const SAFE_USER_RE = /^[A-Za-z0-9:_-]{1,64}$/;
 
 export const MAX_WS_FRAME_BYTES = 4096;
+export const MAX_WS_FRAGMENTS = 16;
 export const MAX_TCP_FRAME_BYTES = 65600;
 export const MAX_VOICE_SESSIONS = 32;
 export const MAX_FRAMES_PER_SEC = 150;
+export const MAX_CONTROL_PER_SEC = 30;
 export const MAX_TCP_BACKLOG_BYTES = 65536;
 export const MAX_WS_BACKLOG_BYTES = 131072;
 export const HANDSHAKE_TIMEOUT_MS = 5000;
 export const TOKEN_POLL_TIMEOUT_MS = 12000;
 export const TOKEN_POLL_INTERVAL_MS = 400;
+export const TOKEN_POLL_BACKOFF_MS = Object.freeze([400, 1000, 1500, 2000]);
 export const PING_INTERVAL_MS = 20000;
 export const PONG_TIMEOUT_MS = 45000;
 
@@ -371,6 +374,7 @@ export class WsFrameDecoder {
       }
       if (opcode === 0x0) {
         if (this.fragOpcode === null) return { messages, closeCode: 1002 };
+        if (this.fragParts.length >= MAX_WS_FRAGMENTS) return { messages, closeCode: 1009 };
         this.fragLength += len;
         if (this.fragLength > this.maxBytes) return { messages, closeCode: 1009 };
         this.fragParts.push(payload);
@@ -419,8 +423,8 @@ export function isAllowedVoiceOrigin(req, { publicUrl = null, allowedOrigins = [
   } catch {
     return false;
   }
-  if (publicUrl && origin === publicUrl) return true;
   if (allowedOrigins.includes(origin)) return true;
+  if (publicUrl) return origin === publicUrl;
   const first = v => String(Array.isArray(v) ? v[0] : v ?? '').split(',')[0].trim();
   const host = first(req.headers['x-forwarded-host']) || first(req.headers.host);
   if (!host || !/^(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(?::\d{1,5})?$/.test(host)) return false;
@@ -438,6 +442,7 @@ export function isAllowedVoiceOrigin(req, { publicUrl = null, allowedOrigins = [
 async function fetchSealedToken(tokenUrl, key, { fetchImpl = globalThis.fetch, signal = null } = {}) {
   const tokenId = voiceTokenId(key);
   const deadline = Date.now() + TOKEN_POLL_TIMEOUT_MS;
+  let attempt = 0;
   while (Date.now() < deadline && !signal?.aborted) {
     const res = await fetchImpl(tokenUrl, {
       method: 'POST',
@@ -446,10 +451,17 @@ async function fetchSealedToken(tokenUrl, key, { fetchImpl = globalThis.fetch, s
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000),
     });
     if (res.status === 202) {
-      await new Promise(r => setTimeout(r, TOKEN_POLL_INTERVAL_MS));
+      await res.body?.cancel?.().catch(() => {});
+      const delay = TOKEN_POLL_BACKOFF_MS[Math.min(attempt, TOKEN_POLL_BACKOFF_MS.length - 1)];
+      attempt++;
+      if (Date.now() + delay >= deadline) break;
+      await new Promise(r => setTimeout(r, delay));
       continue;
     }
-    if (!res.ok) return { error: `Voice token service refused (${res.status}).` };
+    if (!res.ok) {
+      await res.body?.cancel?.().catch(() => {});
+      return { error: `Voice token service refused (${res.status}).` };
+    }
     const text = await res.text();
     if (text.length > 32768) return { error: 'Voice token response too large.' };
     let body;
@@ -528,7 +540,8 @@ export class BrowserVoiceGateway {
     if (upgrade !== 'websocket' || version !== '13' || !WS_KEY_RE.test(wsKey)) {
       return rejectUpgrade(socket, 400, 'Bad Request');
     }
-    const url = new URL(req.url, 'http://localhost');
+    let url;
+    try { url = new URL(req.url, 'http://localhost'); } catch { return rejectUpgrade(socket, 400, 'Bad Request'); }
     const viewId = url.searchParams.get('view');
     const viewer = this.viewerResolver(auth.user, viewId);
     if (!viewer) return rejectUpgrade(socket, 410, 'Gone');
@@ -570,14 +583,28 @@ export class BrowserVoiceGateway {
     let lastPong = Date.now();
     let frameTokens = MAX_FRAMES_PER_SEC;
     let lastRefill = Date.now();
+    let controlTokens = MAX_CONTROL_PER_SEC;
+    let lastControlRefill = Date.now();
 
     const sendWs = (opcode, payload) => {
       if (closed || wsSocket.destroyed) return false;
-      if (opcode === 0x2 && wsSocket.writableLength > MAX_WS_BACKLOG_BYTES) return false;
+      if (wsSocket.writableLength > MAX_WS_BACKLOG_BYTES) return false;
       try { wsSocket.write(encodeWsFrame(opcode, payload)); return true; } catch { return false; }
     };
     const sendJson = obj => sendWs(0x1, Buffer.from(JSON.stringify(obj), 'utf8'));
     const sendStatus = (state, message = '') => sendJson({ type: 'status', state, message });
+
+    const allowControl = () => {
+      const now = Date.now();
+      const elapsed = Math.max(0, now - lastControlRefill);
+      if (elapsed > 0) {
+        controlTokens = Math.min(MAX_CONTROL_PER_SEC, controlTokens + (elapsed / 1000) * MAX_CONTROL_PER_SEC);
+        lastControlRefill = now;
+      }
+      if (controlTokens < 1) return false;
+      controlTokens -= 1;
+      return true;
+    };
 
     const setPtt = next => {
       const clean = next && VOICE_CHANNELS.has(next) ? next : null;
@@ -778,6 +805,7 @@ export class BrowserVoiceGateway {
     };
 
     const handleControl = payload => {
+      if (!allowControl()) return;
       let msg;
       try { msg = JSON.parse(payload.toString('utf8')); } catch { return sendStatus('error', 'Malformed control message.'); }
       if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
