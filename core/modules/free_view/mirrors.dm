@@ -475,7 +475,7 @@
 				return (first + x) / 2
 
 /// Turns the mirror in rec of an upright picture through angles as run_upright() turns the picture.
-/datum/free_view/proc/mirror_run_upright(list/rec, list/angles, each, rise, matrix/own, lift, list/states)
+/datum/free_view/proc/mirror_run_upright(list/rec, list/angles, each, rise, matrix/own, lift, list/states, hung = 0)
 	var/down = 2 * (rec[MIRROR_GROUND] - rise) - lift
 	var/dx = 0
 	var/dy = 0
@@ -502,7 +502,7 @@
 			J.icon = I.icon
 	var/list/matrices = list()
 	for (var/k = 1 to angles.len)
-		var/matrix/M = free_view_upright(angles[k], rise, own, squash_at(k), down)
+		var/matrix/M = free_view_upright(angles[k], rise, own, squash_at(k), down, hung)
 		matrices += matrix(M.a, -M.b, M.c + dx, M.d, -M.e, M.f + dy)
 	free_view_run(J, matrices, each, null, states)
 

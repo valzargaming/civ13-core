@@ -126,8 +126,8 @@
 
 /// Returns the matrix that keeps a standing picture upright on a map drawn turned off its quarter by off degrees
 /// and then squashed to squash of its height: turned back by the same about its foot (rise pixels under its middle).
-/// lift is how far up the screen it is raised; own is the thing's own transform.
-/proc/free_view_upright(off, rise = 0, matrix/own = null, squash = 1, lift = 0)
+/// lift is how far up the screen it is raised; own is the thing's own transform. aside is how far right of its foot its middle is.
+/proc/free_view_upright(off, rise = 0, matrix/own = null, squash = 1, lift = 0, aside = 0)
 	var/matrix/M = own ? matrix(own) : matrix()
 	if (squash != 1)
 		M.Scale(1, 1 / squash)
@@ -136,6 +136,8 @@
 	var/up = (rise + lift) / squash
 	if (up || rise)
 		M.Translate(up * sin(off), up * cos(off) - rise)
+	if (aside)
+		M.Translate(aside * (cos(off) - 1), -aside * sin(off))
 	return M
 
 /// Returns the default ground-plane transform for off degrees off quarter and vertical squash.
@@ -910,6 +912,11 @@ var/global/list/free_view_avg_colours = null
 /datum/free_view/proc/fv_stood_person(mob/M)
 	return M.transform
 
+/// Returns list(x, y): how much of mob M's pixel_x and pixel_y only centres a picture wider than its tile, or null.
+/// The rest of them says where on its tile M stands, and turns with the map.
+/datum/free_view/proc/fv_mob_centred(mob/M)
+	return null
+
 /datum/free_view/proc/fv_swing_share(dt)
 	return 1
 
@@ -1367,18 +1374,18 @@ var/global/list/free_view_avg_colours = null
 	pic[FREE_PIC_AT] = A.loc
 
 /// Turns picture I upright through angles, caching plain-transform matrix lists by rise and lift.
-/datum/free_view/proc/run_upright(image/I, list/angles, each, rise, matrix/own, list/sets, lift = 0, list/alphas = null, list/states = null)
+/datum/free_view/proc/run_upright(image/I, list/angles, each, rise, matrix/own, list/sets, lift = 0, list/alphas = null, list/states = null, aside = 0)
 	if (mirrors && mirrors[I])
-		mirror_run_upright(mirrors[I], angles, each, rise, own, lift, states)
+		mirror_run_upright(mirrors[I], angles, each, rise, own, lift, states, aside)
 	if (mirror_only)
 		return
 	var/plain = !own || (own.a == 1 && !own.b && !own.c && !own.d && own.e == 1 && !own.f)
-	var/key = "[rise],[lift]"
+	var/key = aside ? "[rise],[lift],[aside]" : "[rise],[lift]"
 	var/list/M = plain ? sets[key] : null
 	if (!M)
 		M = list()
 		for (var/k = 1 to angles.len)
-			M += free_view_upright(angles[k], rise, plain ? null : own, squash_at(k), lift * tip_of(k))
+			M += free_view_upright(angles[k], rise, plain ? null : own, squash_at(k), lift * tip_of(k), aside)
 		if (plain)
 			sets[key] = M
 	run_shown(I, M, angles, each, alphas || (tips && I.loc && fv_storey_of(I.loc) > view_storey ? tip_fade() : null), states)
@@ -2428,7 +2435,17 @@ var/global/free_view_lying_count = 0
 			mats += tilt_face_matrix(place, angles[k], owner.view_squash, up, 0)
 		run_shown(I, mats, angles, each)
 		return
-	run_upright(I, angles, each, 0, fv_stood_person(M), sets, lift_of(M))
+	var/list/middle = creature_middle(I)
+	run_upright(I, angles, each, middle ? middle[2] : 0, fv_stood_person(M), sets, lift_of(M), aside = middle ? middle[1] : 0)
+
+/// Returns how far right of and above the middle of its tile the middle of creature image I is, as list(right, up), or null
+/// for one that fits its tile. The image has no icon of its own, only what is drawn on it, which is as big as the creature's icon.
+/datum/free_view/proc/creature_middle(image/I)
+	var/atom/A = I.loc
+	if (I.icon || !(I.pixel_w || I.pixel_z) || !istype(A) || !A.icon)
+		return null
+	var/list/size = free_view_icon_size(A.icon)
+	return list(I.pixel_w + (size[1] - 32) / 2, I.pixel_z + (size[2] - 32) / 2)
 
 /// Returns this player's live image of mob M, upright and depth-ordered on their turned screen.
 /datum/free_view/proc/creature_picture(mob/M)
@@ -2462,9 +2479,20 @@ var/global/free_view_lying_count = 0
 	var/want_py = soff ? soff[2] : 0
 	if (owner.view_squash != 1)
 		want_py -= fv_seat_pixel_y(M)
-	if (I.pixel_x != want_px || I.pixel_y != want_py)
+	var/list/centred = fv_mob_centred(M)
+	var/want_pw = 0
+	var/want_pz = 0
+	if (centred)
+		// These pixels lead from the tile to the corner of a wide picture, which is upright from every side: they go along the screen, not along the map.
+		want_pw = centred[1]
+		want_pz = centred[2]
+		want_px -= want_pw
+		want_py -= want_pz
+	if (I.pixel_x != want_px || I.pixel_y != want_py || I.pixel_w != want_pw || I.pixel_z != want_pz)
 		I.pixel_x = want_px
 		I.pixel_y = want_py
+		I.pixel_w = want_pw
+		I.pixel_z = want_pz
 		run = TRUE
 	if (!straight_at[M])
 		straight_at[M] = free_view_place(M)
