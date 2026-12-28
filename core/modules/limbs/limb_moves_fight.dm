@@ -323,12 +323,14 @@
 		if ("lunge")
 			// A rapier: the point runs out straight ahead, the front knee deep and the free hand thrown up behind.
 			var/list/guard = limb_point(limb_pose(ra = 26, re = 66, la = -104, le = -62, rl = 14, rk = -26, ll = -14, lk = -24, lean = -4), 6)
-			var/list/guard_f = limb_point(limb_pose(ra = 30, re = -40, la = 96, le = 66, rl = 12, rk = -20, ll = 14, lk = -20), 14)
+			var/list/guard_f = limb_point(limb_feet_ahead(limb_pose(ra = 30, re = -40, la = 96, le = 66), 0.7, -0.7), 14)
 			var/list/out = limb_point(limb_pose(ra = 92, re = 0, la = -78, le = 14, rl = 58, rk = -56, ll = -46, lk = 0, lean = 13, head = -6), 0)
-			var/list/out_f = limb_point(limb_pose(ra = 20, re = -28, la = 84, le = 6, rl = 14, rk = -56, ll = 30, lk = -6, hip = -1, lean = -3, nod = 2), 0)
+			// Towards the viewer the front foot comes down the screen and the back one stays up it, with the whole body lower.
+			var/list/out_f = limb_point(limb_feet_ahead(limb_pose(ra = 20, re = -28, la = 84, le = 6, hop = -1.8, lean = -3, nod = 1.4), 0.4, -3.2), 0)
 			out["r_ashort"] = -3
-			var/list/out_n = limb_seen_behind(out_f, 156, -10, 0)
-			return list(list(1, "out", guard, guard_f), list(0.8, "in", out, out_f, out_n), list(1.2, "line", out, out_f, out_n), list(1.2, "ease", guard, guard_f))
+			var/list/guard_n = limb_feet_ahead(guard_f.Copy(), -0.7, 0.7)
+			var/list/out_n = limb_feet_ahead(limb_seen_behind(out_f, 156, -10, 0), -4, -0.4)
+			return list(list(1, "out", guard, guard_f, guard_n), list(0.8, "in", out, out_f, out_n), list(1.2, "line", out, out_f, out_n), list(1.2, "ease", guard, guard_f, guard_n))
 		if ("cleave")
 			// A battle axe: from behind the shoulder down across the body, the knees giving with it.
 			var/list/up = limb_point(limb_pose(ra = 158, re = 50, la = 34, rl = 6, rk = -6, ll = -18, lk = -8, lean = -15, head = 8), 150)
@@ -370,6 +372,8 @@
 			var/list/up_f = limb_point(limb_pose(ra = 50, re = -14, la = 22, le = -40), 150)
 			var/list/hit = limb_point(limb_pose(ra = 82, re = 14, la = 14, le = 40, rl = 20, rk = -20, ll = -14, lk = -6, lean = 7, head = -3), -4)
 			var/list/hit_f = limb_point(limb_pose(ra = 34, re = -54, la = 24, le = -40, rl = 10, rk = -14, ll = 8, lk = -10, nod = 1), 6)
+			if (both)
+				limb_both_all(list(up, hit), list(up_f, hit_f))
 			var/list/up_n = limb_seen_behind(up_f, 112, 16, 40, both)
 			var/list/hit_n = limb_seen_behind(hit_f, 128, -26, 0, both)
 			return list(list(0.8, "out", up, up_f, up_n), list(0.6, "in", hit, hit_f, hit_n), list(0.7, "out", up, up_f, up_n), list(0.6, "in", hit, hit_f, hit_n), list(1, "line", hit, hit_f, hit_n))
@@ -472,8 +476,10 @@
 			var/list/out_f = limb_point(limb_pose(ra = 36, re = -50, la = 40, le = -10, rl = 12, rk = -18, ll = 11, lk = -14, hip = 1, lean = 5, nod = 1), -8)
 			var/list/home = limb_point(limb_pose(ra = 60, re = 80, la = 10, le = 40, rl = 20, rk = -16, ll = -18, lk = -12, lean = -5, head = 2), 58)
 			var/list/home_f = limb_point(limb_pose(ra = 56, re = -40, la = 26, le = -40, lean = -3), 70)
-			var/list/home_n = limb_seen_behind(home_f, 70, -20, 60)
-			return list(list(1, "out", back, back_f, limb_seen_behind(back_f, 130, 30, 70)), list(0.5, "in", out, out_f, limb_seen_behind(out_f, 130, -20, -8)), list(0.6, "out", home, home_f, home_n), list(1.4, "line", home, home_f, home_n))
+			if (both)
+				limb_both_all(list(back, out, home), list(back_f, out_f, home_f))
+			var/list/home_n = limb_seen_behind(home_f, 70, -20, 60, both)
+			return list(list(1, "out", back, back_f, limb_seen_behind(back_f, 130, 30, 70, both)), list(0.5, "in", out, out_f, limb_seen_behind(out_f, 130, -20, -8, both)), list(0.6, "out", home, home_f, home_n), list(1.4, "line", home, home_f, home_n))
 		if ("round punch")
 			// Knuckles: the fist comes round from outside with the hips behind it.
 			var/list/guard = limb_pose(ra = 20, re = 120, la = 56, le = 92, rl = 12, rk = -20, ll = -18, lk = -14, lean = -7, head = 3)

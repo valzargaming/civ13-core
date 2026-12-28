@@ -429,11 +429,12 @@ var/global/list/limb_gait_tracks = null
 		var/list/P = limb_pose(ra = 112 + 46 * s, re = 44 - 44 * s, la = 112 - 46 * s, le = 44 + 44 * s,
 			rl = 30 - 24 * s, rk = -44 + 34 * s, ll = 30 + 24 * s, lk = -44 - 34 * s, lean = 4 * s, head = -4 * s)
 		if (which == "scramble")
-			// On the back: pushed along by the heels and elbows.
-			P["r_arm"] = 48 + 20 * s
-			P["l_arm"] = 48 - 20 * s
-			P["r_elbow"] = -50
-			P["l_elbow"] = -50
+			// On the back: pushed along by the heels and elbows, which are out to the sides from above and behind the back from the side.
+			var/behind = (facing & (EAST | WEST)) ? -0.7 : 1
+			P["r_arm"] = behind * (48 + 20 * s)
+			P["l_arm"] = behind * (48 - 20 * s)
+			P["r_elbow"] = behind < 0 ? 48 : -50
+			P["l_elbow"] = P["r_elbow"]
 		P["steady"] = 2
 		return P
 	if (facing & (EAST | WEST))

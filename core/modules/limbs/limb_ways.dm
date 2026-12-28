@@ -20,7 +20,7 @@
 	var/list/limp = limb_step_like("walk", list("ground" = 13, "round" = 5, "least" = 5, "most" = 6, "arm" = 14, "twist" = 4))
 	limp["bad"] = limb_step_like("walk", list("ahead" = 0.55, "landing" = 4, "loaded" = 4, "leaving" = 8, "fold" = 18, "lift" = 3, "tuck" = 0.06, "rise" = 0.9))
 	return list(
-		"sneak" = limb_step_like("walk", list("ground" = 11, "round" = 5.5, "least" = 4, "most" = 6, "ahead" = 0.5, "fold" = 34, "lift" = 10, "tuck" = 0.04, "crouch" = 1.6,
+		"sneak" = limb_step_like("walk", list("ground" = 11, "round" = 5.5, "least" = 4, "most" = 6, "ahead" = 0.5, "fold" = 24, "lift" = 10, "tuck" = 0.04, "crouch" = 1.6,
 			"arm" = 14, "arm_middle" = 30, "elbow" = 54, "elbow_more" = 5, "out" = 9, "lean" = 14, "twist" = 5, "reach" = 1.3, "rise" = 1.8, "sway" = 0.6)),
 		"stroll" = limb_step_like("walk", list("round" = 5.2, "least" = 4, "arm" = 27, "arm_middle" = -4, "elbow" = 18, "twist" = 9, "sway" = 1.2)),
 		"panic run" = limb_step_size("sprint"),
