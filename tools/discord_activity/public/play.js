@@ -21,6 +21,7 @@ let aimCross = null, aimUrl = '', aimPointer = null; // dynamic gun aiming cross
 let link = null; // {scene, post(body), note(text), onState?()}, from app.js
 let playing = false, asleep = false, sending = false;
 let launcherVoice = false;
+let browserVoice = false, browserVoiceHandler = null;
 const voiceHeld = { talk: false, team: false };
 let line = []; // what the player did that isn't sent yet
 let recentCommands = []; // in-memory last 6 executed commands for the self context menu
@@ -187,13 +188,18 @@ function stand() {
   if (held.size) { held.clear(); walk(); }
   releaseVoice();
 }
+const hasVoice = () => launcherVoice || browserVoice;
 function setVoiceHeld(kind, on) {
-  const next = Boolean(on && playing && launcherVoice);
+  const next = Boolean(on && playing && hasVoice());
   if (voiceHeld[kind] === next) return;
   voiceHeld[kind] = next;
   const btn = $(kind === 'talk' ? 'voice-talk' : 'voice-team');
   if (btn) btn.setAttribute('aria-pressed', String(next));
-  if (playing) send({ do: kind === 'talk' ? 'voice_talk' : 'voice_team', held: next ? 1 : 0 });
+  if (browserVoice && browserVoiceHandler) {
+    browserVoiceHandler(voiceHeld.team ? 'r' : (voiceHeld.talk ? 'p' : null));
+  } else if (playing) {
+    send({ do: kind === 'talk' ? 'voice_talk' : 'voice_team', held: next ? 1 : 0 });
+  }
 }
 function releaseVoice() {
   setVoiceHeld('talk', false);
@@ -201,9 +207,18 @@ function releaseVoice() {
 }
 export function setLauncherVoice(active) {
   launcherVoice = Boolean(active);
-  if (!launcherVoice) releaseVoice();
+  if (!hasVoice()) releaseVoice();
   const talkBtn = $('voice-talk'), teamBtn = $('voice-team');
-  const show = launcherVoice && playing;
+  const show = hasVoice() && playing;
+  if (talkBtn) talkBtn.hidden = !show;
+  if (teamBtn) teamBtn.hidden = !show;
+}
+export function setBrowserVoice(active, onPtt = null) {
+  browserVoice = Boolean(active);
+  browserVoiceHandler = typeof onPtt === 'function' ? onPtt : null;
+  if (!hasVoice()) releaseVoice();
+  const talkBtn = $('voice-talk'), teamBtn = $('voice-team');
+  const show = hasVoice() && playing;
   if (talkBtn) talkBtn.hidden = !show;
   if (teamBtn) teamBtn.hidden = !show;
 }
@@ -211,7 +226,7 @@ for (const [id, kind] of [['voice-talk', 'talk'], ['voice-team', 'team']]) {
   const btn = $(id);
   if (!btn) continue;
   btn.addEventListener('pointerdown', event => {
-    if (event.button > 0 || !playing || !launcherVoice) return;
+    if (event.button > 0 || !playing || !hasVoice()) return;
     event.preventDefault();
     try { btn.setPointerCapture(event.pointerId); } catch { /* synthetic */ }
     setVoiceHeld(kind, true);
@@ -243,7 +258,7 @@ function talk(how) {
 }
 addEventListener('keydown', event => {
   if (!playing || $('live').hidden) return;
-  if (launcherVoice && !typing(event.target) && (event.key === 'F5' || event.key === 'F6' || event.key.toLowerCase() === PTT_KEY)) {
+  if (hasVoice() && !typing(event.target) && (event.key === 'F5' || event.key === 'F6' || event.key.toLowerCase() === PTT_KEY)) {
     event.preventDefault();
     if (!event.repeat) setVoiceHeld(event.key === 'F6' ? 'team' : 'talk', true);
     return;
@@ -1343,7 +1358,7 @@ function read(scene) {
 function buttons() {
   $('wake').hidden = !playing || !asleep || !offers(offered, 'wake');
   document.body.classList.toggle('playing', playing);
-  const showVoice = launcherVoice && playing;
+  const showVoice = hasVoice() && playing;
   if ($('voice-talk')) $('voice-talk').hidden = !showVoice;
   if ($('voice-team')) $('voice-team').hidden = !showVoice;
   if (!playing) {

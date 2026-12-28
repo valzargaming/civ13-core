@@ -18,6 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { Game, GameError } from './topic.mjs';
 import { IconFiles, pngOf, spriteOf } from './sprites.mjs';
+import { BrowserVoiceGateway, checkVoiceGatewayConfig, parseHostPort } from './voice_gateway.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FRAME_MS = 50;      // twenty frames a second for one viewer
@@ -274,7 +275,7 @@ function checkPluginPath(value, label) {
 
 /** Checks a config object and fills its defaults. */
 export function checkConfig(raw, defaults = {}) {
-  const c = { port: 47302, everyone: false, servers: [], players: [], hotel: null, hotel_root: null, modes_file: null, public_url: null, mtgpocket: null, ...raw };
+  const c = { port: 47302, everyone: false, servers: [], players: [], hotel: null, hotel_root: null, modes_file: null, public_url: null, mtgpocket: null, voice_gateway: null, ...raw };
   if (!Number.isInteger(c.port) || c.port < 0 || c.port > 65535) throw new Error('port must be a port number');
   if (!isId(c.application_id)) throw new Error('application_id must be the Discord application ID');
   if (!/^[0-9a-f]{64}$/i.test(c.public_key ?? '')) throw new Error("public_key must be the application's public key (64 hex characters)");
@@ -391,6 +392,7 @@ export function checkConfig(raw, defaults = {}) {
     throw new Error('public_dirs must be a list of folders');
   }
   c.public_dirs = [...publicDirs];
+  c.voice_gateway = checkVoiceGatewayConfig(c.voice_gateway ?? defaults.voiceGateway ?? null);
   return c;
 }
 
@@ -808,6 +810,7 @@ class Viewer {
   /** Ends the view, and every request still waiting on it. */
   close() {
     this.closed = true;
+    this.app.voiceGateway?.closeForView(this.id);
     for (const give of this.waiting.splice(0)) give({ same: true });
   }
 
@@ -853,6 +856,8 @@ export async function createApp(raw, options = {}) {
     planners: customPlanners = undefined,
     hotel: customHotel = undefined,
     mtgpocket: customMtgpocket = undefined,
+    voiceTokenResolver = null,
+    voiceFetch = undefined,
     repoRoot = path.join(HERE, '..', '..'),
     ...configDefaults
   } = options;
@@ -1129,6 +1134,8 @@ export async function createApp(raw, options = {}) {
 
   function authLogout(req, res) {
     if (req.method !== 'GET' && req.method !== 'POST') return send(req, res, 405, { error: 'method_not_allowed' });
+    const who = browserUser(req.headers);
+    if (who) voiceGateway?.closeForUser(who.user);
     res.setHeader('Set-Cookie', `${config.session_cookie}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);
     if (req.method === 'POST') return send(req, res, 200, { ok: true });
     return redirect(res, '/');
@@ -1359,12 +1366,32 @@ export async function createApp(raw, options = {}) {
     return JSON.parse(text || '{}');
   }
 
+  const voiceGateway = config.voice_gateway
+    ? new BrowserVoiceGateway(config.voice_gateway, {
+      publicUrl: config.public_url,
+      authResolver: req => {
+        const who = signedUser(req.headers, config.application_id, key) ?? browserUser(req.headers);
+        if (!who) return { ok: false, status: 401 };
+        if (!config.everyone && !config.servers.includes(who.server) && !config.players.includes(who.user)) {
+          return { ok: false, status: 403 };
+        }
+        return { ok: true, user: who.user, server: who.server };
+      },
+      viewerResolver: (user, viewId) => viewerFor(user, viewId),
+      tokenResolver: voiceTokenResolver,
+      ...(voiceFetch && { fetchImpl: voiceFetch }),
+    })
+    : null;
+  app.voiceGateway = voiceGateway;
+
   async function api(req, res, url) {
     if (req.method === 'GET' && url.pathname === '/api/auth/me') {
       const who = signedUser(req.headers, config.application_id, key) ?? browserUser(req.headers);
       return send(req, res, 200, { signed_in: Boolean(who), user: who?.user ?? null, login: '/auth/login' });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/logout') {
+      const who = browserUser(req.headers);
+      if (who) voiceGateway?.closeForUser(who.user);
       res.setHeader('Set-Cookie', `${config.session_cookie}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);
       return send(req, res, 200, { ok: true });
     }
@@ -1372,6 +1399,9 @@ export async function createApp(raw, options = {}) {
     if (!who) return send(req, res, 401, { error: 'signed_out', message: 'Sign in with Discord to use this page, or open it from Discord.', login: '/auth/login' });
     const { user, server } = who;
     if (!config.everyone && !config.servers.includes(server) && !config.players.includes(user)) return send(req, res, 403, { error: 'not_invited', message: "This app isn't open here yet." });
+    if (req.method === 'GET' && url.pathname === '/api/voice/config') {
+      return send(req, res, 200, voiceGateway ? voiceGateway.publicConfig() : { voice_enabled: false });
+    }
     if (req.method === 'GET' && url.pathname === '/api/games') {
       const list = [...games.values()].map(({ id, config: g, planners }) => ({ id, name: g.name, slots: g.slots, planners: Boolean(planners) }));
       return send(req, res, 200, { games: list });
@@ -1397,7 +1427,7 @@ export async function createApp(raw, options = {}) {
           primary: id === defaultGameId,
         };
       }));
-      return send(req, res, 200, { app_name: appTitle, default_mode: defaultGameId, modes: list });
+      return send(req, res, 200, { app_name: appTitle, default_mode: defaultGameId, voice_enabled: Boolean(voiceGateway), modes: list });
     }
     if (hotel && url.pathname.startsWith('/api/hotel/')) {
       return send(req, res, ...await hotel.answer(user, req.method, url, max => readBody(req, max), res));
@@ -1575,19 +1605,30 @@ export async function createApp(raw, options = {}) {
       if (!res.headersSent) send(req, res, 500, { error: 'failed', message: 'Something went wrong here.' });
     });
   });
-  if (mtgGateway && typeof mtgGateway.handleUpgrade === 'function') {
+  if (voiceGateway) {
+    server.on('close', () => voiceGateway.closeAll());
+  }
+  const hasMtgUpgrade = Boolean(mtgGateway && typeof mtgGateway.handleUpgrade === 'function');
+  if (voiceGateway || hasMtgUpgrade) {
     server.on('upgrade', (req, socket, head) => {
-      const url = new URL(req.url, 'http://localhost');
-      if (!url.pathname.startsWith('/ws/v1/matches/')) {
-        socket.destroy();
+      let url;
+      try { url = new URL(req.url, 'http://localhost'); } catch { socket.destroy(); return; }
+      if (voiceGateway && url.pathname === '/api/voice') {
+        voiceGateway.handleUpgrade(req, socket, head).catch(() => {
+          if (!socket.destroyed) socket.destroy();
+        });
         return;
       }
-      mtgGateway.handleUpgrade(req, socket, head).catch(() => {
-        if (!socket.destroyed) socket.destroy();
-      });
+      if (hasMtgUpgrade && url.pathname.startsWith('/ws/v1/matches/')) {
+        mtgGateway.handleUpgrade(req, socket, head).catch(() => {
+          if (!socket.destroyed) socket.destroy();
+        });
+        return;
+      }
+      socket.destroy();
     });
   }
-  return { server, config, viewers, hotel: Boolean(hotel), mtgpocket: Boolean(mtgGateway) };
+  return { server, config, viewers, hotel: Boolean(hotel), mtgpocket: Boolean(mtgGateway), voiceGateway };
 }
 
 /** Parses CLI flags for `server.mjs`. */
@@ -1627,17 +1668,33 @@ export function parseCliArgs(argv) {
   const publicDirs = values('--public-dir'); if (publicDirs.length) overrides.public_dirs = publicDirs;
   const repoRoot = value('--repo-root'); if (repoRoot) overrides.repo_root = repoRoot;
   const translatorUrl = value('--translator-url'); if (translatorUrl) overrides.translator_url = translatorUrl;
+  const voiceRouter = value('--voice-router');
+  const voiceTokenUrl = value('--voice-token-url');
+  const voiceWorld = value('--voice-world');
+  const voiceCodec = value('--voice-codec');
+  if (voiceRouter || voiceTokenUrl || voiceWorld || voiceCodec) {
+    overrides.voice_gateway = {
+      ...(voiceRouter ? parseHostPort(voiceRouter) : {}),
+      ...(voiceTokenUrl ? { token_url: voiceTokenUrl } : {}),
+      ...(voiceWorld ? { world: voiceWorld } : {}),
+      ...(voiceCodec ? { codec: voiceCodec } : {}),
+    };
+  }
   return { configPath: value('--config'), overrides };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const { configPath, overrides } = parseCliArgs(process.argv.slice(2));
   if (!configPath) {
-    console.error('Usage: node server.mjs --config <file> [--modes-file <file>] [--hotel <land id>] [--hotel-root <folder>] [--port <n>] [--game-id <id>] [--tgui-dir <dir>] [--tgui-regex <regex>] [--profile-origin <url>|--no-profile] [--translator-url <url>] [--session-cookie <name>] [--planners-module <path>|--no-planners] [--hotel-module <path>] [--hotel-dir <dir>] [--public-dir <dir>]');
+    console.error('Usage: node server.mjs --config <file> [--modes-file <file>] [--hotel <land id>] [--hotel-root <folder>] [--port <n>] [--game-id <id>] [--tgui-dir <dir>] [--tgui-regex <regex>] [--profile-origin <url>|--no-profile] [--translator-url <url>] [--voice-router <host:port>] [--voice-token-url <url>] [--voice-world <id>] [--voice-codec ima_adpcm|s16le] [--session-cookie <name>] [--planners-module <path>|--no-planners] [--hotel-module <path>] [--hotel-dir <dir>] [--public-dir <dir>]');
     process.exit(2);
   }
   const rawConfig = JSON.parse((await readFile(configPath, 'utf8')).replace(/^\ufeff/, ''));
-  const { server, config } = await createApp({ ...rawConfig, ...overrides });
+  const mergedConfig = { ...rawConfig, ...overrides };
+  if (rawConfig.voice_gateway && overrides.voice_gateway) {
+    mergedConfig.voice_gateway = { ...rawConfig.voice_gateway, ...overrides.voice_gateway };
+  }
+  const { server, config } = await createApp(mergedConfig);
   const label = config.app_name ?? Object.values(config.games)[0]?.name ?? DEFAULT_GAME_NAME;
   server.listen(config.port, '127.0.0.1', () => console.log(`${label} in Discord: listening on 127.0.0.1:${server.address().port}`));
 }

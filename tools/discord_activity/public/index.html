@@ -17,8 +17,15 @@
   <div id="character">
     <h1 id="who"></h1>
     <button id="stop" class="plain" hidden>Stop playing</button>
-    <button id="voice-talk" type="button" class="plain" aria-pressed="false" hidden title="Hold F5 or press and hold to talk to nearby players">Talk (F5)</button>
-    <button id="voice-team" type="button" class="plain" aria-pressed="false" hidden title="Hold F6 or press and hold to talk on team radio">Radio (F6)</button>
+    <button id="voice-talk" type="button" class="plain" aria-pressed="false" hidden title="Hold V or F5 or press and hold to talk to nearby players">Talk (V)</button>
+    <button id="voice-team" type="button" class="plain" aria-pressed="false" hidden title="Hold F6 or press and hold to talk on radio">Radio (F6)</button>
+    <span id="browser-voice" hidden>
+      <button id="voice-connect" type="button" class="plain" aria-pressed="false">Voice</button>
+      <button id="voice-mute" type="button" class="plain" aria-pressed="false" hidden>Mute</button>
+      <button id="voice-deafen" type="button" class="plain" aria-pressed="false" hidden>Deafen</button>
+      <label id="voice-loud" hidden>Voice <input id="voice-volume" type="range" min="0" max="200" step="5" value="100"></label>
+      <span id="voice-status" class="hint" role="status" aria-live="polite"></span>
+    </span>
     <label id="game-picker" hidden>Mode
       <select id="game"></select>
     </label>
@@ -194,6 +201,14 @@
     <div id="room"><div id="paper"></div></div>
   </div>
 </section>
+<dialog id="voice-age" aria-labelledby="voice-age-title">
+  <h2 id="voice-age-title">Join browser voice chat</h2>
+  <p>Confirm that you meet the minimum age requirement (13 or older, or higher where your country requires it) to use proximity and radio voice chat.</p>
+  <div class="row">
+    <button id="voice-age-ok" type="button">I confirm — join voice</button>
+    <button id="voice-age-cancel" type="button" class="plain">Cancel</button>
+  </div>
+</dialog>
 <dialog id="code" aria-labelledby="code-title">
   <h2 id="code-title"></h2>
   <p id="code-help" class="hint"></p>

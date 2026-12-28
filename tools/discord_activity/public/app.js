@@ -1,7 +1,8 @@
 // The page Discord opens: says hello to the Discord client, follows the character on view and
 // draws them, and starts or stops playing them (play.js).
 import { Painter, unpack } from './paint.js';
-import { connect, hear, isPlaying, join, offeredPresses, openSetup, quiet, setLauncherVoice, start, stop } from './play.js';
+import { connect, hear, isPlaying, join, offeredPresses, openSetup, quiet, setBrowserVoice, setLauncherVoice, start, stop } from './play.js';
+import { BrowserVoiceClient } from './voice.js';
 
 let plannersMod = null;
 async function loadPlanners() {
@@ -59,6 +60,7 @@ const AUTH_SAID = {
 };
 /** Shows the browser sign-in prompt instead of the Discord Activity message. */
 function promptSignIn(message, login = '/auth/login') {
+  voiceClient.disconnect();
   if (inDiscord || !signin) return say(message);
   const reason = params.get('auth');
   if (reason && AUTH_SAID[reason]) message = AUTH_SAID[reason];
@@ -296,6 +298,83 @@ if (launcherWebView && typeof launcherWebView.addEventListener === 'function') {
     }
   });
 }
+const browserVoiceWrap = $('browser-voice');
+const voiceConnectBtn = $('voice-connect'), voiceMuteBtn = $('voice-mute'), voiceDeafenBtn = $('voice-deafen');
+const voiceLoud = $('voice-loud'), voiceVolume = $('voice-volume'), voiceStatusEl = $('voice-status');
+const voiceAgeDialog = $('voice-age'), voiceAgeOk = $('voice-age-ok'), voiceAgeCancel = $('voice-age-cancel');
+const VOICE_AGE_KEY = 'civ13-voice-age-confirmed';
+let voiceConfig = null;
+const voiceClient = new BrowserVoiceClient({
+  onChange(st) {
+    setBrowserVoice(st.connected, ch => voiceClient.setPtt(ch));
+    if (voiceConnectBtn) {
+      voiceConnectBtn.setAttribute('aria-pressed', String(st.connected));
+      voiceConnectBtn.textContent = st.connected ? 'Leave voice' : (st.state === 'connecting' || st.state === 'waiting_token' ? 'Connecting...' : 'Voice');
+    }
+    if (voiceMuteBtn) {
+      voiceMuteBtn.hidden = !st.connected;
+      voiceMuteBtn.setAttribute('aria-pressed', String(st.muted));
+      voiceMuteBtn.textContent = st.muted ? 'Unmute' : 'Mute';
+    }
+    if (voiceDeafenBtn) {
+      voiceDeafenBtn.hidden = !st.connected;
+      voiceDeafenBtn.setAttribute('aria-pressed', String(st.deafened));
+      voiceDeafenBtn.textContent = st.deafened ? 'Undeafen' : 'Deafen';
+    }
+    if (voiceLoud) voiceLoud.hidden = !st.connected;
+    if (voiceVolume) voiceVolume.value = String(st.volume);
+    if (voiceStatusEl) voiceStatusEl.textContent = st.connected ? '' : (st.message || '');
+  },
+});
+function updateBrowserVoiceVisibility() {
+  if (!browserVoiceWrap) return;
+  const available = Boolean(voiceConfig?.voice_enabled && !inDiscord && !launcherWebView && isPlaying() && view);
+  browserVoiceWrap.hidden = !available;
+  if (!available && (voiceClient.connected || voiceClient.state === 'connecting' || voiceClient.state === 'waiting_token')) {
+    voiceClient.disconnect();
+  }
+}
+async function loadVoiceConfig() {
+  if (inDiscord || launcherWebView) return;
+  try {
+    const res = await ask('/api/voice/config');
+    if (res.status === 200 && res.body?.voice_enabled) {
+      voiceConfig = res.body;
+      updateBrowserVoiceVisibility();
+    }
+  } catch { /* voice disabled or unavailable */ }
+}
+async function confirmVoiceAge() {
+  try { if (sessionStorage.getItem(VOICE_AGE_KEY) === '1') return true; } catch { /* ignore */ }
+  if (!voiceAgeDialog) return false;
+  return new Promise(resolve => {
+    const finish = ok => {
+      voiceAgeDialog.close();
+      if (ok) { try { sessionStorage.setItem(VOICE_AGE_KEY, '1'); } catch { /* ignore */ } }
+      resolve(ok);
+    };
+    voiceAgeOk.onclick = () => finish(true);
+    voiceAgeCancel.onclick = () => finish(false);
+    voiceAgeDialog.oncancel = e => { e.preventDefault(); finish(false); };
+    voiceAgeDialog.showModal();
+  });
+}
+if (voiceConnectBtn) {
+  voiceConnectBtn.onclick = async () => {
+    if (voiceClient.connected || voiceClient.state === 'connecting' || voiceClient.state === 'waiting_token') {
+      voiceClient.disconnect();
+      return;
+    }
+    if (!view || !isPlaying() || !voiceConfig?.voice_enabled) return;
+    const confirmed = await confirmVoiceAge();
+    if (!confirmed) return;
+    await voiceClient.connect({ view, wsPath: voiceConfig.ws_path || '/api/voice', age: 1 });
+  };
+}
+if (voiceMuteBtn) voiceMuteBtn.onclick = () => voiceClient.setMuted(!voiceClient.muted);
+if (voiceDeafenBtn) voiceDeafenBtn.onclick = () => voiceClient.setDeafened(!voiceClient.deafened);
+if (voiceVolume) voiceVolume.oninput = () => voiceClient.setVolume(Number(voiceVolume.value));
+
 const birthJobWrap = $('birth-job-wrap'), birthJob = $('birth-job');
 const tabHub = $('tab-hub'), tabLive = $('tab-live'), tabPlan = $('tab-plan');
 const hubNotice = $('hub-notice'), hubFilters = $('hub-filters'), hubGrid = $('hub-grid'), hubRefresh = $('hub-refresh');
@@ -383,6 +462,7 @@ async function loadModes({ preserveSelection = true } = {}) {
     populateModePicker();
     applyGameFeatures(activeGame);
     renderHub();
+    loadVoiceConfig();
     return true;
   } catch {
     return true;
@@ -724,6 +804,7 @@ connect({
   },
   onState({ land: nextLand }) {
     currentLand = nextLand || null;
+    updateBrowserVoiceVisibility();
     reportLauncherState();
   },
 });
@@ -788,7 +869,7 @@ $('play').onclick = async () => {
 addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.repeat && !$('live').hidden && !$('play').hidden && !$('play').disabled && (event.target === document.body || event.target === canvas)) $('play').click();
 });
-$('stop').onclick = () => stop();
+$('stop').onclick = () => { voiceClient.disconnect(); stop(); };
 $('join').onclick = async () => {
   $('join').disabled = true;
   $('birth-said').textContent = '';

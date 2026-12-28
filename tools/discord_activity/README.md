@@ -160,6 +160,41 @@ where the one-time code is exchanged with S256 PKCE and no client secret.
 `GET /api/auth/me` reports whether the visitor is signed in. `POST /api/auth/logout` and
 `GET /auth/logout` clear the browser session.
 
+## Browser voice gateway (optional)
+
+Standalone web browser players can use proximity and radio voice through an authenticated
+WebSocket-to-RMAD v1 TCP bridge (`voice_gateway.mjs`) targeting a Rigmesh
+`ProximityVoiceServer`. It is **disabled by default**. Enable it with `voice_gateway` in
+config or CLI flags:
+
+```json
+{
+  "voice_gateway": {
+    "router_host": "127.0.0.1",
+    "router_port": 47400,
+    "token_url": "http://127.0.0.1:47401/voice/token",
+    "codec": "ima_adpcm",
+    "allowed_origins": []
+  }
+}
+```
+
+CLI overrides: `--voice-router host:port`, `--voice-token-url <url>`, `--voice-world <id>`,
+and `--voice-codec ima_adpcm|s16le`.
+
+- `GET /api/voice/config` returns non-secret capabilities (`voice_enabled`, `codec`,
+  `codec_id`, `sample_rate`, `frame_samples`, `ws_path`). `/api/modes` also includes
+  `voice_enabled`.
+- `GET /api/voice?view=<id>` upgrades to RFC 6455 WebSocket only after strict `Origin`
+  verification (CSWSH protection), Discord proxy signature or signed browser session cookie,
+  `servers`/`players`/`everyone` allowlist check, and ownership check on `view`.
+- Uses canonical Rigmesh `RMAD` v1 codec IDs (`0 = s16le`, `2 = ima_adpcm`), self-contained
+  mono IMA-ADPCM blocks (48 kHz, 480 samples / 10 ms), server-enforced `stream_id` and PTT
+  gating, bounded backpressure, and rate limiting.
+- `public/voice.js` + `public/voice-worklet.js` run cleanly under strict CSP (no inline
+  scripts or blob URLs), with `AudioWorklet` + `ScriptProcessorNode` fallback, a bounded
+  per-speaker jitter buffer (40 ms target / 80 ms cap), and additive multi-speaker mixing.
+
 ## Tests
 
 Run the standalone server, topic, sprite, and plugin tests (mocking `decodeDmi`, Topic TCP,

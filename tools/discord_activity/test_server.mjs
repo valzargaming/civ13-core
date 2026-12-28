@@ -1503,3 +1503,449 @@ test("a game window learns its place and gets the size it asks for", async () =>
   window.cef_to_byond('byond://winset?id=w&pos=5,5');
   assert.deepEqual(JSON.parse(JSON.stringify(told)), [{ op: 'size', width: 980, height: 700 }]);
 });
+
+test('browser voice gateway codec, sealed token, CSWSH, and RFC 6455 framing', async () => {
+  const { createCipheriv, hkdfSync, randomBytes } = await import('node:crypto');
+  const {
+    checkVoiceGatewayConfig,
+    CODEC_IMA_ADPCM,
+    decodeRmadPacket,
+    encodeRmadPacket,
+    isAllowedVoiceOrigin,
+    openSealedVoiceToken,
+    parseHostPort,
+    takeTcpVoiceFrames,
+    unwrapWsVoiceFrame,
+    voiceTokenId,
+    wrapTcpVoiceFrame,
+    WsFrameDecoder,
+  } = await import('./voice_gateway.mjs');
+
+  // Default disabled & validation
+  assert.equal(checkVoiceGatewayConfig(null), null);
+  assert.equal(checkVoiceGatewayConfig(false), null);
+  assert.equal(checkVoiceGatewayConfig(undefined), null);
+  const cfg = checkVoiceGatewayConfig({ router_port: 47400, allowed_origins: ['https://play.example.com'] });
+  assert.equal(cfg.router_host, '127.0.0.1');
+  assert.equal(cfg.codec, 'ima_adpcm');
+  assert.equal(cfg.codec_id, 2);
+  assert.throws(() => checkVoiceGatewayConfig({ router_port: 0 }));
+  assert.throws(() => checkVoiceGatewayConfig({ router_port: 47400, codec: 'opus' }));
+  assert.throws(() => checkVoiceGatewayConfig({ router_port: 47400, token_url: 'ftp://example.com/tok' }));
+  assert.deepEqual(parseHostPort('127.0.0.1:47400'), { router_host: '127.0.0.1', router_port: 47400 });
+  assert.deepEqual(parseHostPort('[::1]:47401'), { router_host: '::1', router_port: 47401 });
+  const cli = parseCliArgs(['--config', 'c.json', '--voice-router', '127.0.0.1:47400', '--voice-token-url', 'http://127.0.0.1:47401/voice/token', '--voice-world', 'gaia', '--voice-codec', 's16le']);
+  assert.deepEqual(cli.overrides.voice_gateway, { router_host: '127.0.0.1', router_port: 47400, token_url: 'http://127.0.0.1:47401/voice/token', world: 'gaia', codec: 's16le' });
+
+  // AES-256-GCM sealed token round-trip matching Civilizationbot VoiceLobbies::seal()
+  const key = 'V'.repeat(43);
+  const tokenId = voiceTokenId(key);
+  const sealKey = Buffer.from(hkdfSync('sha256', Buffer.from(key, 'utf8'), Buffer.alloc(0), Buffer.from('civ13-voice-seal', 'utf8'), 32));
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', sealKey, nonce);
+  cipher.setAAD(Buffer.from(tokenId, 'utf8'));
+  const plain = JSON.stringify({ server: 'gaia', user_id: ADA, rigmesh_user: ADA, rigmesh_token: 't'.repeat(48) });
+  const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const sealed = Buffer.concat([nonce, ct, cipher.getAuthTag()]).toString('base64');
+  assert.deepEqual(openSealedVoiceToken(key, tokenId, sealed), JSON.parse(plain));
+  assert.equal(openSealedVoiceToken('wrong-' + key, tokenId, sealed), null);
+  assert.equal(openSealedVoiceToken(key, '0'.repeat(64), sealed), null);
+
+  // Origin check (CSWSH prevention)
+  assert.equal(isAllowedVoiceOrigin({ headers: { host: '127.0.0.1:1234', origin: 'http://127.0.0.1:1234' } }), true);
+  assert.equal(isAllowedVoiceOrigin({ headers: { host: '127.0.0.1:1234', origin: 'https://play.example.com' } }, { publicUrl: 'https://play.example.com' }), true);
+  assert.equal(isAllowedVoiceOrigin({ headers: { host: 'evil.example', 'x-forwarded-host': 'evil.example', origin: 'https://evil.example' } }, { publicUrl: 'https://play.example.com' }), false);
+  assert.equal(isAllowedVoiceOrigin({ headers: { host: '127.0.0.1:1234', origin: 'http://127.0.0.1:1234' } }, { publicUrl: 'https://play.example.com' }), false);
+  assert.equal(isAllowedVoiceOrigin({ headers: { host: '127.0.0.1:1234', origin: 'https://alt.example.com' } }, { allowedOrigins: ['https://alt.example.com'] }), true);
+  assert.equal(isAllowedVoiceOrigin({ headers: { host: '127.0.0.1:1234' } }), false);
+  assert.equal(isAllowedVoiceOrigin({ headers: { host: '127.0.0.1:1234', origin: 'https://evil.example' } }), false);
+
+  // WS frame decoder rules
+  const maskFrame = (opcode, data, { fin = true, rsv = 0, masked = true } = {}) => {
+    const payload = Buffer.from(data);
+    const lenByte = payload.length < 126 ? payload.length : 126;
+    const hdr = Buffer.alloc(lenByte === 126 ? 4 : 2);
+    hdr[0] = (fin ? 0x80 : 0) | rsv | opcode;
+    hdr[1] = (masked ? 0x80 : 0) | lenByte;
+    if (lenByte === 126) hdr.writeUInt16BE(payload.length, 2);
+    if (!masked) return Buffer.concat([hdr, payload]);
+    const mask = Buffer.from([1, 2, 3, 4]);
+    const out = Buffer.from(payload);
+    for (let i = 0; i < out.length; i++) out[i] ^= mask[i & 3];
+    return Buffer.concat([hdr, mask, out]);
+  };
+  assert.equal(new WsFrameDecoder({ maxBytes: 4096 }).push(maskFrame(0x1, 'hi', { masked: false })).closeCode, 1002);
+  assert.equal(new WsFrameDecoder({ maxBytes: 4096 }).push(maskFrame(0x1, 'hi', { rsv: 0x40 })).closeCode, 1002);
+  const dec = new WsFrameDecoder({ maxBytes: 4096 });
+  const ok1 = dec.push(maskFrame(0x1, 'hel', { fin: false }));
+  assert.equal(ok1.messages.length, 0);
+  const ok2 = dec.push(maskFrame(0x0, 'lo', { fin: true }));
+  assert.equal(ok2.messages[0].payload.toString('utf8'), 'hello');
+  assert.equal(new WsFrameDecoder({ maxBytes: 10 }).push(maskFrame(0x2, Buffer.alloc(20))).closeCode, 1009);
+  const fragFlood = new WsFrameDecoder({ maxBytes: 4096 });
+  assert.equal(fragFlood.push(maskFrame(0x1, '', { fin: false })).closeCode, null);
+  let floodCode = null;
+  for (let i = 0; i < 20; i++) {
+    const r = fragFlood.push(maskFrame(0x0, '', { fin: false }));
+    if (r.closeCode !== null) { floodCode = r.closeCode; break; }
+  }
+  assert.equal(floodCode, 1009);
+
+  // RMAD v1 + TCP framing
+  const rmad = encodeRmadPacket({ codec: CODEC_IMA_ADPCM, channels: 1, streamId: 7, seq: 3, sampleRate: 48000, frameCount: 480, ptsUs: 30000n, payload: Buffer.alloc(244, 0) });
+  assert.equal(rmad.length, 276);
+  assert.equal(rmad[5], 2);
+  const tcpBytes = wrapTcpVoiceFrame('p', rmad);
+  const tcpState = { buffer: Buffer.alloc(0) };
+  const parsedTcp = takeTcpVoiceFrames(tcpState, tcpBytes);
+  assert.equal(parsedTcp.error, null);
+  assert.equal(parsedTcp.frames.length, 1);
+  assert.equal(parsedTcp.frames[0].channel, 'p');
+  assert.equal(decodeRmadPacket(parsedTcp.frames[0].rmad).header.streamId, 7);
+  assert.ok(unwrapWsVoiceFrame(Buffer.concat([Buffer.from('p'), rmad])));
+  assert.equal(unwrapWsVoiceFrame(Buffer.concat([Buffer.from('x'), rmad])), null);
+});
+
+test('public/voice.js IMA-ADPCM codec SNR and bounded additive multi-speaker mixer', async () => {
+  const {
+    CODEC_IMA_ADPCM,
+    decodeFramePcm,
+    decodeImaAdpcmMono,
+    FRAME_SAMPLES_10MS,
+    ImaAdpcmEncoder,
+    packVoiceFrame,
+    resampleLinear,
+    SpeakerJitterMixer,
+    unpackVoiceFrame,
+  } = await import('./public/voice.js');
+
+  const enc = new ImaAdpcmEncoder();
+  const input = new Int16Array(FRAME_SAMPLES_10MS * 4);
+  for (let i = 0; i < input.length; i++) {
+    input[i] = Math.round(16000 * Math.sin(2 * Math.PI * 1000 * i / 48000));
+  }
+  const reconstructed = new Int16Array(input.length);
+  for (let f = 0; f < 4; f++) {
+    const chunk = input.subarray(f * FRAME_SAMPLES_10MS, (f + 1) * FRAME_SAMPLES_10MS);
+    const adpcm = enc.encode(chunk);
+    assert.equal(adpcm.length, 244); // 4B header + 240B (480 nibbles)
+    assert.equal(adpcm[3], 0);
+    const wire = packVoiceFrame({ channel: 'p', codec: CODEC_IMA_ADPCM, streamId: 12, seq: f, frameCount: FRAME_SAMPLES_10MS, payload: adpcm });
+    assert.equal(wire[6], 2); // canonical Rigmesh ima_adpcm codec code
+    const unpacked = unpackVoiceFrame(wire);
+    assert.ok(unpacked);
+    assert.equal(unpacked.streamId, 12);
+    const dec = decodeFramePcm(unpacked);
+    assert.equal(dec.length, FRAME_SAMPLES_10MS);
+    reconstructed.set(dec, f * FRAME_SAMPLES_10MS);
+  }
+  // Measure steady-state SNR across frames 2..4
+  let sig = 0, err = 0;
+  for (let i = FRAME_SAMPLES_10MS; i < input.length; i++) {
+    sig += input[i] * input[i];
+    const d = input[i] - reconstructed[i];
+    err += d * d;
+  }
+  const snrDb = 10 * Math.log10(sig / Math.max(1, err));
+  assert.ok(snrDb > 35, `Expected IMA-ADPCM SNR > 35 dB, got ${snrDb.toFixed(2)} dB`);
+
+  // Verify bad step index rejected
+  const bad = new Uint8Array([0, 0, 89, 0, 0]);
+  assert.equal(decodeImaAdpcmMono(bad, 2), null);
+
+  // Additive multi-speaker jitter mixer (40ms pre-buffer, 80ms cap)
+  const mixer = new SpeakerJitterMixer({ targetDelaySamples: 1920, maxQueuedSamples: 3840 });
+  const sp1 = new Int16Array(480).fill(8192);   // +0.25
+  const sp2 = new Int16Array(480).fill(16384);  // +0.50
+  for (let i = 0; i < 3; i++) { mixer.push(1, sp1); mixer.push(2, sp2); }
+  assert.equal(mixer.mix(480).length, 0); // still pre-buffering (< 40ms)
+  mixer.push(1, sp1); mixer.push(2, sp2); // now at 40ms
+  const mixed = mixer.mix(480, 100);
+  assert.equal(mixed.length, 480);
+  assert.ok(Math.abs(mixed[0] - 0.75) < 0.01, `Expected additive mix ~0.75, got ${mixed[0]}`);
+  // Overflow cap check
+  for (let i = 0; i < 12; i++) mixer.push(3, new Int16Array(480).fill(10000));
+  assert.equal(mixer.mix(9600, 100).length, 3840);
+
+  // Resampler check
+  const r = resampleLinear(new Float32Array([0, 0.5, 1]), 44100, 48000);
+  assert.ok(r.length >= 3);
+
+  // Async cancellation race: disconnect() while getUserMedia() is pending stops the leaked mic track
+  const { BrowserVoiceClient } = await import('./public/voice.js');
+  const prevNav = globalThis.navigator;
+  const prevWin = globalThis.window;
+  let resolveMic, stopped = false;
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { mediaDevices: { getUserMedia: () => new Promise(res => { resolveMic = res; }) } },
+  });
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { AudioContext: class {} },
+  });
+  try {
+    const client = new BrowserVoiceClient();
+    const pending = client.connect({ view: 'abc', age: 1 });
+    client.disconnect();
+    resolveMic({ getTracks: () => [{ stop() { stopped = true; } }] });
+    assert.equal(await pending, false);
+    assert.equal(stopped, true);
+    assert.equal(client.state, 'idle');
+    assert.equal(client.connected, false);
+  } finally {
+    if (prevNav === undefined) delete globalThis.navigator;
+    else Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+    if (prevWin === undefined) delete globalThis.window;
+    else Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin });
+  }
+});
+
+test('browser voice WebSocket endpoint enforces auth/CSWSH and bridges IMA-ADPCM to RMAD TCP router', async () => {
+  const { createCipheriv, hkdfSync, randomBytes } = await import('node:crypto');
+  const { CODEC_IMA_ADPCM, encodeRmadPacket, takeTcpVoiceFrames, voiceTokenId, wrapTcpVoiceFrame } = await import('./voice_gateway.mjs');
+  const { ImaAdpcmEncoder } = await import('./public/voice.js');
+
+  const receivedHello = [];
+  const receivedTcpFrames = [];
+  const routerSockets = new Set();
+  const mockRouter = net.createServer(sock => {
+    routerSockets.add(sock);
+    sock.on('close', () => routerSockets.delete(sock));
+    let authed = false;
+    let buf = '';
+    const state = { buffer: Buffer.alloc(0) };
+    sock.on('data', chunk => {
+      if (!authed) {
+        buf += chunk.toString('utf8');
+        const nl = buf.indexOf('\n');
+        if (nl < 0) return;
+        receivedHello.push(buf.slice(0, nl).trim());
+        authed = true;
+        sock.write('OK 42\n');
+        const rest = buf.slice(nl + 1);
+        if (rest.length) {
+          for (const f of takeTcpVoiceFrames(state, Buffer.from(rest, 'latin1')).frames) receivedTcpFrames.push(f);
+        }
+        return;
+      }
+      for (const f of takeTcpVoiceFrames(state, chunk).frames) receivedTcpFrames.push(f);
+    });
+  });
+  await new Promise(r => mockRouter.listen(0, '127.0.0.1', r));
+  const routerPort = mockRouter.address().port;
+
+  let attachedKey = null;
+  let tokenPolls = 0;
+  const tokenServer = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const { id } = JSON.parse(body || '{}');
+    tokenPolls++;
+    if (tokenPolls === 1) {
+      res.writeHead(202, { 'Content-Type': 'application/json' });
+      res.end('{}');
+      return;
+    }
+    assert.equal(id, voiceTokenId(attachedKey));
+    const sealKey = Buffer.from(hkdfSync('sha256', Buffer.from(attachedKey, 'utf8'), Buffer.alloc(0), Buffer.from('civ13-voice-seal', 'utf8'), 32));
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', sealKey, nonce);
+    cipher.setAAD(Buffer.from(id, 'utf8'));
+    const plain = JSON.stringify({ server: 'gaia', user_id: ADA, rigmesh_user: ADA, rigmesh_token: 'R'.repeat(48) });
+    const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+    const sealed = Buffer.concat([nonce, ct, cipher.getAuthTag()]).toString('base64');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ v: 1, sealed }));
+  });
+  await new Promise(r => tokenServer.listen(0, '127.0.0.1', r));
+  const tokenUrl = `http://127.0.0.1:${tokenServer.address().port}/voice/token`;
+
+  const ops = [];
+  const prevHandler = topicHandler;
+  topicHandler = (args, action) => {
+    if (action === 'discord_watch') {
+      return { ok: 1, result: { watch: 1, frame: 1, part: 1, parts: 1, text: JSON.stringify({ reset: true, playing: true, name: 'Ada', icons: [], appearances: [] }) } };
+    }
+    if (action === 'discord_play') {
+      ops.push(args);
+      if (args.op === 'voice_attach') { attachedKey = args.key; return { ok: 1, result: { ok: 1, voice: 1 } }; }
+      if (args.op === 'voice_detach') return { ok: 1, result: { ok: 1, voice: 0 } };
+      return { ok: 1, result: { ok: 1 } };
+    }
+    return prevHandler(args, action);
+  };
+
+  const app = await createApp({
+    port: 0,
+    application_id: APP,
+    public_key: PUBLIC,
+    group_root: tempRoot,
+    servers: [SERVER],
+    voice_gateway: { router_host: '127.0.0.1', router_port: routerPort, token_url: tokenUrl, codec: 'ima_adpcm' },
+  }, { decodeDmi: mockDecodeDmi, ingameRender: '' });
+  const base = await listenApp(app);
+  const { port } = app.server.address();
+
+  const rawUpgrade = (reqPath, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1',
+      port,
+      path: reqPath,
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': randomBytes(16).toString('base64'),
+        ...headers,
+      },
+    });
+    req.on('upgrade', (res, socket, head) => resolve({ status: 101, res, socket, head }));
+    req.on('response', res => { res.resume(); resolve({ status: res.statusCode, res }); });
+    req.on('error', reject);
+    req.end();
+  });
+
+  const encodeClientWs = (opcode, data) => {
+    const payload = Buffer.from(data);
+    const mask = randomBytes(4);
+    const hdr = payload.length < 126
+      ? Buffer.from([0x80 | opcode, 0x80 | payload.length])
+      : (() => { const h = Buffer.alloc(4); h[0] = 0x80 | opcode; h[1] = 0x80 | 126; h.writeUInt16BE(payload.length, 2); return h; })();
+    const masked = Buffer.from(payload);
+    for (let i = 0; i < masked.length; i++) masked[i] ^= mask[i & 3];
+    return Buffer.concat([hdr, mask, masked]);
+  };
+
+  try {
+    // Capability endpoints leak zero secrets/host/port
+    const cfgRes = await fetch(`${base}/api/voice/config`, { headers: signedHeaders() });
+    assert.equal(cfgRes.status, 200);
+    const cfgJson = await cfgRes.json();
+    assert.deepEqual(cfgJson, {
+      voice_enabled: true, codec: 'ima_adpcm', codec_id: 2, sample_rate: 48000, frame_samples: 480, channels: 1, ws_path: '/api/voice',
+    });
+    const modesJson = await (await fetch(`${base}/api/modes`, { headers: signedHeaders() })).json();
+    assert.equal(modesJson.voice_enabled, true);
+
+    // Create active playing view for ADA
+    const watchRes = await fetch(`${base}/api/watch`, { method: 'POST', headers: { ...signedHeaders(), 'Content-Type': 'application/json' }, body: '{}' });
+    const { view } = await watchRes.json();
+    const frameRes = await fetch(`${base}/api/frame?view=${view}&got=0`, { headers: signedHeaders() });
+    assert.equal(frameRes.status, 200);
+
+    // Security rejections
+    assert.equal((await rawUpgrade(`/api/voice?view=${view}`, { ...signedHeaders() })).status, 403); // missing Origin
+    assert.equal((await rawUpgrade(`/api/voice?view=${view}`, { ...signedHeaders(), Origin: 'https://evil.example' })).status, 403); // CSWSH
+    assert.equal((await rawUpgrade(`/api/voice?view=${view}`, { Origin: base })).status, 401); // unauthenticated
+    assert.equal((await rawUpgrade(`/api/voice?view=${view}`, { ...signedHeaders({ guild_id: '9999999999999999999', user_id: TOM }), Origin: base })).status, 403); // not invited
+    assert.equal((await rawUpgrade(`/api/voice?view=${view}`, { ...signedHeaders({ user_id: TOM }), Origin: base })).status, 410); // wrong owner
+
+    // Age unconfirmed must be refused
+    const badAge = await rawUpgrade(`/api/voice?view=${view}`, { ...signedHeaders(), Origin: base });
+    assert.equal(badAge.status, 101);
+    badAge.socket.write(encodeClientWs(0x1, JSON.stringify({ type: 'start', view })));
+    let badAgeClosed = false;
+    badAge.socket.on('close', () => { badAgeClosed = true; });
+    await new Promise(r => setTimeout(r, 80));
+    badAge.socket.destroy();
+    assert.ok(badAgeClosed || !ops.some(o => o.op === 'voice_attach'), 'age-unconfirmed session must not attach');
+
+    // Valid authenticated WebSocket session
+    const up = await rawUpgrade(`/api/voice?view=${view}`, { ...signedHeaders(), Origin: base });
+    assert.equal(up.status, 101);
+    const ws = up.socket;
+    const msgs = [];
+    let rxBuf = up.head?.length ? Buffer.from(up.head) : Buffer.alloc(0);
+    const parseServerFrames = () => {
+      while (rxBuf.length >= 2) {
+        const opcode = rxBuf[0] & 0x0f;
+        let len = rxBuf[1] & 0x7f;
+        let off = 2;
+        if (len === 126) { if (rxBuf.length < 4) return; len = rxBuf.readUInt16BE(2); off = 4; }
+        if (rxBuf.length < off + len) return;
+        const payload = rxBuf.subarray(off, off + len);
+        rxBuf = rxBuf.subarray(off + len);
+        msgs.push({ opcode, payload });
+      }
+    };
+    ws.on('data', c => { rxBuf = Buffer.concat([rxBuf, c]); parseServerFrames(); });
+    if (rxBuf.length) parseServerFrames();
+
+    const waitFor = async (pred, ms = 4000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end) {
+        if (pred()) return true;
+        await new Promise(r => setTimeout(r, 20));
+      }
+      return false;
+    };
+
+    ws.write(encodeClientWs(0x1, JSON.stringify({ type: 'start', view, age: 1 })));
+    assert.ok(await waitFor(() => msgs.some(m => m.opcode === 0x1 && m.payload.toString().includes('"ready"'))), 'expected ready frame');
+    const ready = JSON.parse(msgs.find(m => m.opcode === 0x1 && m.payload.toString().includes('"ready"')).payload.toString());
+    assert.equal(ready.stream_id, 42);
+    assert.equal(ready.codec_id, 2);
+    assert.equal(receivedHello[0], `HELLO gaia ${ADA} all ${'R'.repeat(48)}`);
+    assert.ok(tokenPolls >= 2);
+
+    // Frame sent without PTT must be dropped
+    const enc = new ImaAdpcmEncoder();
+    const adpcm = enc.encode(new Int16Array(480).fill(5000));
+    const spoofedRmad = encodeRmadPacket({ codec: CODEC_IMA_ADPCM, channels: 1, streamId: 9999, seq: 1, sampleRate: 48000, frameCount: 480, ptsUs: 10000n, payload: Buffer.from(adpcm) });
+    ws.write(encodeClientWs(0x2, Buffer.concat([Buffer.from('p'), spoofedRmad])));
+    await new Promise(r => setTimeout(r, 80));
+    assert.equal(receivedTcpFrames.length, 0);
+
+    // Enable PTT -> frame forwarded with server-assigned stream_id = 42
+    ws.write(encodeClientWs(0x1, JSON.stringify({ type: 'ptt', channel: 'p' })));
+    assert.ok(await waitFor(() => ops.some(o => o.op === 'input' && o.inputs?.[0]?.do === 'voice_talk' && o.inputs[0].held === 1)));
+    ws.write(encodeClientWs(0x2, Buffer.concat([Buffer.from('p'), spoofedRmad])));
+    assert.ok(await waitFor(() => receivedTcpFrames.length === 1));
+    assert.equal(receivedTcpFrames[0].channel, 'p');
+    assert.equal(receivedTcpFrames[0].rmad[5], 2); // canonical ima_adpcm
+    assert.equal(receivedTcpFrames[0].rmad.readUInt32BE(8), 42); // spoofed 9999 overwritten!
+    assert.deepEqual(receivedTcpFrames[0].rmad.subarray(32), Buffer.from(adpcm));
+
+    // Remote speaker packet forwarded from mock TCP router -> browser WS
+    const remoteRmad = encodeRmadPacket({ codec: CODEC_IMA_ADPCM, channels: 1, streamId: 77, seq: 9, sampleRate: 48000, frameCount: 480, ptsUs: 90000n, payload: Buffer.from(adpcm) });
+    const routerSock = [...routerSockets][0];
+    routerSock.write(wrapTcpVoiceFrame('r', remoteRmad));
+    assert.ok(await waitFor(() => msgs.some(m => m.opcode === 0x2)));
+    const bin = msgs.find(m => m.opcode === 0x2).payload;
+    assert.equal(String.fromCharCode(bin[0]), 'r');
+    assert.equal(bin.subarray(1).readUInt32BE(8), 77);
+
+    // Deafen drops incoming remote frames
+    const beforeDeaf = msgs.filter(m => m.opcode === 0x2).length;
+    ws.write(encodeClientWs(0x1, JSON.stringify({ type: 'deafen', deafened: true })));
+    await new Promise(r => setTimeout(r, 40));
+    routerSock.write(wrapTcpVoiceFrame('r', remoteRmad));
+    await new Promise(r => setTimeout(r, 80));
+    assert.equal(msgs.filter(m => m.opcode === 0x2).length, beforeDeaf);
+
+    // Malformed upgrade URL must not crash the server
+    const badUrl = await new Promise((resolve, reject) => {
+      const sock = net.connect({ host: '127.0.0.1', port });
+      sock.on('connect', () => sock.write('GET http://[invalid HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n'));
+      let out = '';
+      sock.on('data', d => { out += d.toString(); });
+      sock.on('close', () => resolve(out));
+      sock.on('error', reject);
+    });
+    assert.ok(typeof badUrl === 'string');
+
+    // Clean stop -> voice_detach sent
+    ws.write(encodeClientWs(0x1, JSON.stringify({ type: 'stop' })));
+    assert.ok(await waitFor(() => ops.some(o => o.op === 'voice_detach')));
+    ws.destroy();
+  } finally {
+    topicHandler = prevHandler;
+    app.voiceGateway?.closeAll();
+    await closeApp(app);
+    for (const s of routerSockets) s.destroy();
+    await new Promise(r => mockRouter.close(r));
+    tokenServer.closeAllConnections?.();
+    await new Promise(r => tokenServer.close(r));
+  }
+});
