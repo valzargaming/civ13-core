@@ -255,6 +255,10 @@
 					var/list/size = free_view_icon_size(I.icon)
 					right += (size[1] - 32) * 0.5
 					up += (size[2] - 32) * 0.5
+				else if (L && L.icon && (I.pixel_w || I.pixel_z)) // a creature wider than its tile: creature_middle()
+					var/list/size = free_view_icon_size(L.icon)
+					right += (size[1] - 32) * 0.5
+					up += (size[2] - 32) * 0.5
 				var/fx
 				var/fy
 				switch (quarter)
@@ -439,8 +443,9 @@
 		if (!walker || !fv_step_slide_pending(walker))
 			right += M.pixel_w
 			up += M.pixel_z
-	if (I.icon && I.icon != fv_tiles_ic)
-		var/list/size = free_view_icon_size(I.icon)
+	var/drawn = I.icon || (ismob(A) && (I.pixel_w || I.pixel_z) ? A.icon : null) // a creature wider than its tile: creature_middle()
+	if (drawn && drawn != fv_tiles_ic)
+		var/list/size = free_view_icon_size(drawn)
 		right += (size[1] - 32) / 2
 		up += (size[2] - 32) / 2
 	var/fx
