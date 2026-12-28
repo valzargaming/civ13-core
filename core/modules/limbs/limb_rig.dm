@@ -67,6 +67,16 @@
 	/// Optional layer sub-offset added after insert_before positioning in render_target mode (e.g. drumsticks over an instrument).
 	var/tmp/insert_offset = 0
 
+/// TRUE when what the piece shows has to be drawn into one picture before it turns: several pictures, or one that is set aside, such as hair on a high head, which the client would otherwise set aside along the screen instead of along the piece.
+/obj/effect/limb_piece/proc/drawn_as_one()
+	switch (length(overlays))
+		if (0)
+			return FALSE
+		if (1)
+			var/image/I = overlays[1]
+			return !!(I.pixel_x || I.pixel_y || I.pixel_w || I.pixel_z)
+	return TRUE
+
 /// The hidden picture the pieces are cut from.
 /obj/effect/limb_source
 	density = FALSE
@@ -355,7 +365,7 @@
 			if (!cut_up && P.mask)
 				P.appearance_flags |= KEEP_TOGETHER
 			else if (!P.mask && !(part == "gear" && outfit?.headgear))
-				if (length(P.overlays) > 1)
+				if (P.drawn_as_one())
 					P.appearance_flags |= KEEP_TOGETHER
 				else
 					P.appearance_flags &= ~KEEP_TOGETHER
@@ -1215,16 +1225,32 @@ var/global/list/limb_tracks_moving = null
 		var/v = arms[k]
 		if (!isnull(v) || !isnull(P[k]))
 			P[k] = v
-	if (seat_pose && limb_floor_lies(low) && target != seat_pose)
-		// Whoever lies down does things lying, and one who lounges leans on an elbow unless both hands are wanted.
-		var/list/rest_on = half == "upper" ? seat_pose : target
-		P["lean"] = rest_on["lean"]
-		P["head"] = rest_on["head"]
-		if (half == "upper" && low == "lounging" && abs(target["l_arm"]) <= abs(target["r_arm"]))
-			P["l_arm"] = seat_pose["l_arm"]
-			P["l_elbow"] = seat_pose["l_elbow"]
-			P["l_ashort"] = seat_pose["l_ashort"]
+	if (!seat_pose || !low || target == seat_pose)
+		return P
+	var/lies = limb_floor_lies(low)
+	if (half != "upper")
+		if (lies)
+			P["lean"] = target["lean"]
+			P["head"] = target["head"]
+		return P
+	// An arm with nothing to do stays where it rests, under the head or on the ground. One who lounges leans on an elbow unless both hands are wanted.
+	var/arms_rest = 0
+	for (var/s in list("r", "l"))
+		var/leans_on = s == "l" && low == "lounging" && abs(target["l_arm"]) <= abs(target["r_arm"])
+		if (!leans_on && !limb_arm_idle(target, s))
+			continue
+		arms_rest++
+		for (var/k in list("arm", "elbow", "ashort"))
+			P["[s]_[k]"] = seat_pose["[s]_[k]"]
+	// Whoever lies down does things lying, and nobody sits up for a breath.
+	if (lies || arms_rest == 2)
+		P["lean"] = seat_pose["lean"]
+		P["head"] = seat_pose["head"] + target["head"]
 	return P
+
+/// TRUE when an arm, "r" or "l", hangs at rest in a pose, but for a breath or a shift of the weight.
+/proc/limb_arm_idle(list/pose, s)
+	return abs(pose["[s]_arm"]) <= 12 && abs(pose["[s]_elbow"]) <= 12
 
 /// The numbers of a pose that belong to the trunk, the head and the arms.
 /proc/limb_upper_numbers()
