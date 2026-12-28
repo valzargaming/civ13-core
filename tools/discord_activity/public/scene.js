@@ -177,6 +177,12 @@ export class Scene {
     for (const id of this.places.keys()) if (!seen.has(id)) { this.places.delete(id); this.names.delete(id); this.appSince.delete(id); this.clouds.delete(id); this.flicks.delete(id); }
   }
 
+  /** Overlays that float at their owner's layer (below 0), the lowest first as the game draws them: they come in the order they were put on. */
+  #floating(ids) {
+    const layer = id => Math.min(this.appearances[id - 1]?.layer ?? 0, 0);
+    return ids.length < 2 ? ids : [...ids].sort((p, q) => layer(p) - layer(q));
+  }
+
   /** The pictures of one appearance tree, back to front, placed from the bottom left of its tile. */
   tree(id, dir = 0) {
     if (dir) return this.#tree(id, dir); // turned another way than it says itself
@@ -202,7 +208,7 @@ export class Scene {
         blend: a.blend_mode ? BLENDS[a.blend_mode] ?? 1 : parent?.blend ?? 1, group: parent?.group ?? null,
       };
       if (!node.group && flags & KEEP_TOGETHER && (a.overlays.length || a.underlays.length)) node.group = { plane, layer, blend: node.blend, inset: false };
-      for (const u of a.underlays) { const n = out.length; walk(u, node); for (const d of out.slice(n)) d.under = true; }
+      for (const u of this.#floating(a.underlays)) { const n = out.length; walk(u, node); for (const d of out.slice(n)) d.under = true; }
       if (sprite && (plane !== LIGHT || this.lit)) {
         if (node.group && node.blend === 5) node.group.inset = true;
         out.push({ ...node, sprite, width: w, height: h });
@@ -211,7 +217,7 @@ export class Scene {
         const box = [a.maptext_x || 0, a.maptext_y || 0, a.maptext_width || TILE, a.maptext_height || TILE];
         out.push({ ...node, affine: chain([1, 0, box[0], 0, 1, box[1]], node.affine), text: a.maptext_text, width: box[2], height: box[3] });
       }
-      for (const o of a.overlays) walk(o, node);
+      for (const o of this.#floating(a.overlays)) walk(o, node);
     };
     walk(id, null);
     // A group with an inset picture is composed by itself, at its owner's plane and layer.
