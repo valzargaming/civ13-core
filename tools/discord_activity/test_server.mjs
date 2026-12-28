@@ -569,6 +569,11 @@ test('plays a state once over what a thing looks like, and gives off its particl
   scene.apply(frame({ flicks: [[7, 9, 0]] }), 2300); // a look the page never got
   assert.deepEqual(states(2300), [['open', 2000]]);
 
+  // A tunic put on before the body was drawn anew still goes over it, and the hat over both.
+  const dressed = new Scene(), worn = (state, layer) => ({ ...look(state), layer });
+  dressed.apply(frame({ reset: 1, sprites: ['tunic', 'hat', 'body'].map(state => sprite(1, state, 1)), appearances: [worn('tunic', -24), worn('hat', -8), worn('body', -28), { ...look(''), icon: 0, overlays: [1, 2, 3] }], cells: [row(4)] }), 1000);
+  assert.deepEqual(dressed.list(1000).map(item => item.draw.sprite.state), ['body', 'tunic', 'hat']);
+
   // Playing what it looks like anyway ends what it was playing.
   scene.apply(frame({ flicks: [[7, 3, 0]] }), 2400);
   scene.apply(frame({ flicks: [[7, 2, 0]] }), 2500);
