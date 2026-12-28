@@ -99,9 +99,5 @@ var/global/list/limb_act_cache = null
 /// Bends the arm with a drink so the drink is held up in front of the chest, and returns the pose.
 /proc/limb_keep_level(list/P, cup, side)
 	if (cup)
-		P["[cup]_arm"] = side ? 34 : 30
-		P["[cup]_elbow"] = side ? 62 : -112
-		P["[cup]_ashort"] = 0
-		P["[cup]_ahead"] = 0
-		P["[cup]_bend"] = 0
+		limb_arm_held(P, cup, side, 34, 62, 8)
 	return P

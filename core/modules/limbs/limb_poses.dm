@@ -145,6 +145,14 @@
 	fy = fy * (ahead_cos - down * ahead_sin) + ahead_by * (ahead_sin + down * ahead_cos)
 	return list(arctan(-uy, ux), arctan(-fy, fx), max(0.45, sqrt(ux * ux + uy * uy)), max(0.6, sqrt(fx * fx + fy * fy)))
 
+/// Raises an arm of a pose, "r" or "l": ahead and bend are what it has side on, and out how far it is held away from the body from the front and from behind.
+/proc/limb_arm_held(list/P, s, side, ahead, bend, out = 5)
+	P["[s]_arm"] = side ? ahead : out
+	P["[s]_elbow"] = side ? bend : 0
+	P["[s]_ahead"] = side ? 0 : ahead
+	P["[s]_bend"] = side ? 0 : bend
+	P["[s]_ashort"] = 0
+
 /// Works out both arms of a pose seen from the front or from behind in the round, from the same moment side on, and returns the pose.
 /// Written flat, an arm that reaches ahead has its elbow stuck out to the side and the forearm hanging from it. Here the pose side on says how
 /// high and how far ahead the hand is, the flat one how far to the side and, within a little, how high; the elbow goes where the side view has it.
@@ -406,6 +414,11 @@ var/global/datum/limb_joints/limb_joints_shared = null
 /// A game's own gaits, as gait = list(degrees a leg swings, pixels of ground one round covers, shortest round in tenths
 /// of a second), or null. Its rig's gait_pose() draws them. Asked once.
 /datum/core_hooks/proc/limb_gaits()
+	return null
+
+/// The numbers of those of a game's own gaits that are made of steps, so that no foot slides: gait = limb_step_like("walk", list(...)), or null.
+/// Its rig's gait_pose() gets them from step_pose() and adds the arms and the trunk. Asked once.
+/datum/core_hooks/proc/limb_steps()
 	return null
 
 /// The icon with the masks that cut M into moving limbs (docs/limbs.md lists its states), or null when M has none.

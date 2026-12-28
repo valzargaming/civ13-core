@@ -10,6 +10,24 @@
 
 /// Returns the strokes of a kind of music, played one for each note in turn: a list of poses.
 /proc/limb_music_poses(kind, facing)
+	var/static/list/kept = list()
+	var/key = "[kind] [facing]"
+	if (!(key in kept))
+		var/list/strokes = limb_music_written(kind, facing)
+		if (strokes && !(facing & (EAST | WEST)))
+			// The hands stay on the instrument, and the elbows go where they are side on.
+			var/list/side = limb_music_written(kind, EAST)
+			for (var/i = 1 to strokes.len)
+				limb_arms_rounded(strokes[i], side[i], facing == SOUTH, TRUE)
+		kept[key] = strokes
+	. = list()
+	for (var/list/P in kept[key])
+		. += list(P.Copy())
+	if (!length(.))
+		return null
+
+/// Returns the strokes as they are written.
+/proc/limb_music_written(kind, facing)
 	var/side = facing & (EAST | WEST)
 	var/f = facing == WEST ? -1 : 1
 	switch (kind)
@@ -260,6 +278,7 @@
 /// Returns the pose of somebody who sits with the hands in the lap.
 /proc/limb_sit_pose(facing)
 	// "steady" 2 keeps the trunk where the standing picture has it, so the head stays where the seat's picture expects it.
+	var/list/side = limb_pose(ra = 22, re = 52, la = 22, le = 52, rl = 74, rk = -72, ll = 74, lk = -72) + list("steady" = 2)
 	if (facing & (EAST | WEST))
-		return limb_pose(ra = 22, re = 52, la = 22, le = 52, rl = 74, rk = -72, ll = 74, lk = -72) + list("steady" = 2)
-	return limb_pose(ra = 16, re = -52, la = 16, le = -52, rl = 10, ll = 10) + list("steady" = 2, "r_short" = 4, "l_short" = 4, "r_ashort" = 1, "l_ashort" = 1)
+		return side
+	return limb_arms_rounded(limb_pose(ra = 16, re = -52, la = 16, le = -52, rl = 10, ll = 10) + list("steady" = 2, "r_short" = 4, "l_short" = 4), side, TRUE, FALSE, inward = 2)
