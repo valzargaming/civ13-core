@@ -193,6 +193,8 @@ var/global/datum/region_travel/region_travel_instance = null
 	var/client/C = M.client
 	var/list/result = transfer_agent().begin_effect("/escrow", list("peer" = id, "payloads" = list(text), "fast" = 1))
 	if (!result)
+		if (transfer_agent().outcome_unknown())
+			return "The trip's record is still being checked. If it was made, you will leave shortly."
 		return "The trip could not be recorded. Nothing left; try again in a minute."
 	// The escrow is recorded: the body leaves now, without sleeping.
 	if (M && !QDELETED(M))

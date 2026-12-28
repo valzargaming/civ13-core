@@ -15,6 +15,12 @@
 //    loaded save does not hold yet, which are replayed (replay_effect()).
 // 4. Until reconciliation succeeds, no effect may be applied, and saves repeat
 //    the loaded capture. A refused reconciliation puts transfers on hold.
+// 5. A "fast" effect is confirmed as soon as it is recorded, so an answer that
+//    never arrives does not mean that nothing happened. An agent that answers
+//    /load with "settles" takes a "request" id with each fast effect and tells
+//    /effect/settle what became of it: the recorded effect, or null, after
+//    which it refuses that request for good. Until it has told, no other
+//    effect is begun.
 //
 // Game-neutral: the game decides what an effect does. It subtypes
 // /datum/transfer_agent to replay effects and to poll for arrivals, and sets
@@ -72,6 +78,11 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 	// The loaded save's capture, kept by a world running without its agent.
 	var/list/carried_capture = null
 	var/hold_reason = null
+	// TRUE once the agent says it can settle a request whose answer was lost.
+	var/settles = FALSE
+	// Ids of fast requests whose outcome is not known yet, or null.
+	var/list/unsettled = null
+	var/tmp/request_serial = 0
 	// world.time before which staff are not reminded of the hold again.
 	var/tmp/hold_warned_until = 0
 	var/reconciling = FALSE
@@ -197,12 +208,26 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 	// wait in this region's escrow with nobody to tell.
 	if (body && body["peer"] && region_directory().peer_transfers_held(body["peer"]))
 		return null
+	if (length(unsettled))
+		return null
 	var/list/asked_under = loaded_capture
+	var/ask = null
+	if (settles && body && body["fast"])
+		ask = md5("[world.realtime]|[world.time]|[++request_serial]|[rand(1, 2147483647)]|[rand(1, 2147483647)]")
+		body["request"] = ask
 	var/list/answer = request(path, body)
+	// Without an answer a fast effect may be recorded and on its way: refusing it blindly would leave the
+	// thing in both regions, or in neither.
+	if (!answer && ask)
+		answer = settle_request(ask)
 	if (!answer || !answer["ok"])
 		return null
 	var/list/result = answer["result"]
 	if (!islist(result) || !istext(result["effect_id"]))
+		return null
+	// A world loaded meanwhile may have been reconciled before this was recorded: the next poll asks.
+	if (ask && (asked_under != loaded_capture || !ready() || (result["effect_id"] in applied)))
+		unsettled = (unsettled || list()) | ask
 		return null
 	// A save may have started while the request was in flight. An ordinary effect stays tentative and is
 	// voided. A fast one is already confirmed: refusing it here would leave the thing in both regions, so
@@ -217,6 +242,55 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 		return null
 	LAZYADD(applied, result["effect_id"])
 	return result
+
+/// TRUE while a fast request's outcome is not known: something may have left although begin_effect()
+/// returned null.
+/datum/transfer_agent/proc/outcome_unknown()
+	return length(unsettled) ? TRUE : FALSE
+
+/// Asks what became of a fast request that got no answer, twice at most. Returns an answer holding its
+/// effect, or null when it was never recorded or the agent stays silent; the poll asks a silent agent
+/// again. Sleeps.
+/datum/transfer_agent/proc/settle_request(ask)
+	for (var/attempt in 1 to 2)
+		var/list/answer = request("/effect/settle", list("request" = ask))
+		if (answer && answer["ok"] && islist(answer["result"]))
+			// Null: nothing was recorded, and the agent refuses the request if it still arrives.
+			return islist(answer["result"]["effect"]) ? list("ok" = TRUE, "result" = answer["result"]["effect"]) : null
+		if (settling_unknown(answer))
+			return null
+		sleep(10)
+	unsettled = (unsettled || list()) | ask
+	core_hooks().log_core("Transfer agent: a trip's record is unknown because the agent does not answer. Trips wait until it does.")
+	return null
+
+/// TRUE when an older agent has taken this one's place and cannot settle anything.
+/datum/transfer_agent/proc/settling_unknown(list/answer)
+	if (!answer || answer["error"] != "unknown path")
+		return FALSE
+	settles = FALSE
+	unsettled = null
+	return TRUE
+
+/// Applies effects that were recorded although this world never heard so. Sleeps.
+/datum/transfer_agent/proc/settle_lost_effects()
+	if (!length(unsettled))
+		return
+	for (var/ask in unsettled.Copy())
+		var/polled_ledger = ledger_base
+		var/list/polled_capture = loaded_capture
+		var/list/answer = request("/effect/settle", list("request" = ask))
+		if (settling_unknown(answer) || !answer || !answer["ok"] || !islist(answer["result"]))
+			return
+		// A save or a load in the meantime can make this answer old: the next poll asks again.
+		if (!ready() || polled_ledger != ledger_base || polled_capture != loaded_capture || core_hooks().save_in_progress() || core_hooks().load_in_progress())
+			return
+		LAZYREMOVE(unsettled, ask)
+		var/list/entry = answer["result"]["effect"]
+		if (!islist(entry))
+			continue
+		core_hooks().log_core("Transfer agent: [entry["effect_id"]] was recorded although its answer was lost; it is applied now.")
+		replay(list(entry))
 
 /// The transfer state a world save must hold, for save generation `generation`.
 /datum/transfer_agent/proc/capture(generation)
@@ -296,6 +370,7 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 	if (capture != loaded_capture)
 		return null
 	ledger_base = result["ledger_seq"]
+	settles = result["settles"] ? TRUE : FALSE
 	replay(result["replay"])
 	start_polling()
 	return TRUE
@@ -334,6 +409,7 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 		sleep(poll_interval)
 		if (ready() && !core_hooks().save_in_progress())
 			try
+				settle_lost_effects()
 				poll_tick()
 			catch (var/exception/E)
 				core_hooks().caught_error(E, "Transfer agent poll")
