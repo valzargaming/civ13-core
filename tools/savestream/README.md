@@ -21,6 +21,21 @@ writes the indexed binary stream sequentially in its own address space.
 | `core/modules/persistence/save_stream.dm` | DM API: `/datum/save_stream` (`open_write`, `put`, `put_text`, `put_savefile_text`, `finish`, `open_read`, `get`, `dir`, `iterate`, `seek`, `subtree`, `import_text`). |
 | `core/modules/host/async_files.dm` | DM API for background file reads, copies, and change-stamped file watches (`async_file_text`, `async_file_copy`, `/datum/async_file_watch`). |
 
+## Following a save while it is written
+
+A second process can read a stream before it is finished, so a new world can
+start loading while the old one still saves. The writer adds a checkpoint
+record (`C<len>:<note>`) to a batch; the helper flushes the stream and appends
+the new paths, their offsets and the note to `<file>.live`. Opening
+`<file>.live` for reading serves everything up to the last checkpoint taken in,
+and `savestream_get(id, "@next")` takes in the next one. Both ends use the
+existing library calls. `savestream_format.h` describes the file and replies.
+
+The finished stream is the same with or without checkpoints, and a save without
+any makes no `.live` file. Readers must not trust the data as a whole until the
+last chunk says the save finished: validate the finished file before using the
+world.
+
 ## Building & Testing
 
 ```bash

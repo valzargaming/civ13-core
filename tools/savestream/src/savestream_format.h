@@ -42,6 +42,21 @@
  *   Y<len>:<path>     a one-node savefile file ("v") holding the value; the
  *                     reader of the token deletes the file
  * A write batch is a sequence of  W<len>:<path> <value token>  records.
+ *
+ * Following an unfinished stream. A record  C<len>:<note>  in a write batch is a
+ * checkpoint: everything written so far becomes readable by another process
+ * through "<file>.live", which holds "C13LIVE\0" and then one chunk each:
+ *   u32 length, u8 kind, varint node_count, node_count x (path front coded on
+ *   the one before it in write order, varint value_offset), varint blob_count,
+ *   blob_count x u64 record_offset, varint note_len, note
+ * kind 'C' is a checkpoint, 'F' the finished save (the note is its summary),
+ * 'X' an abandoned one. Without a checkpoint no .live file is made, and the
+ * finished stream is the same with or without them. The next save of the same
+ * file removes it.
+ * Reading "<file>.live" serves GET, DIR, ITER, SEEK and TEXT from what was taken
+ * in so far. GET "@next" takes in one more chunk and replies "W" (nothing new
+ * yet) or kind, the number of paths whose earlier value it replaced, a newline,
+ * those paths one a line, then the note.
  */
 #ifndef SAVESTREAM_FORMAT_H
 #define SAVESTREAM_FORMAT_H
@@ -49,6 +64,10 @@
 #define SAVESTREAM_MAGIC "C13STRM"
 #define SAVESTREAM_INDEX_MAGIC "C13SIDX"
 #define SAVESTREAM_VERSION 1u
+#define SAVESTREAM_LIVE_MAGIC "C13LIVE"
+#define SAVESTREAM_LIVE_SUFFIX ".live"
+#define SAVESTREAM_LIVE_NEXT "@next"
+#define SAVESTREAM_LIVE_WAIT 'W'
 
 /* Helper pipe protocol: request = u8 op, u32 len, payload.
  * Reply = u32 len, payload. Every request gets exactly one reply. */
@@ -79,5 +98,6 @@
 #define SAVESTREAM_MAX_BLOB_BYTES (128u << 20)
 #define SAVESTREAM_MAX_VALUE_DEPTH 128
 #define SAVESTREAM_MAX_ID (1ULL << 26)
+#define SAVESTREAM_MAX_LIVE_CHUNK (1u << 30)
 
 #endif
