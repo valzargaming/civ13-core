@@ -15,6 +15,7 @@ writes the indexed binary stream sequentially in its own address space.
 | `src/savestream_shim.c` | 32-bit library loaded with `call_ext` (classic string interface). Spawns the helper, forwards framed requests over a pipe, reports helper readiness (`savestream_waiting`), and runs threaded file read/copy jobs (`savestream_file_*`). |
 | `src/savestream_helper.c` | 64-bit helper: `write` (stream writer, blob deduplication, structural validation), `read` (index lookups, directory listing, ordered iteration, `OP_TEXT` rendering), `dump`. |
 | `src/savestream_format.h` | File format, wire tokens, and pipe protocol. |
+| `src/savestream_things.h` | Part of the shim: writes whole tiles and the things on them from the running world. |
 | `build.sh` | Builds `bin/linux/{libsavestream.so,savestream_helper}` or `bin/windows/{savestream.dll,savestream_helper.exe}` (reproducible `--no-insert-timestamp` on mingw-w64). |
 | `ram_scratch.py` | Opt-in `RIGMESH_RAM_DIR` scratch directory discovery for 64-bit helper/build tooling with symlink/junction/space/root confinement checks and tempdir fallback. |
 | `tests/` | Offline unit tests for the 64-bit helper, Linux shim async file jobs, and `ram_scratch.py`. |
@@ -60,6 +61,25 @@ at the next call. The shim gets 512 entries at a time with
 The game needs a global proc `savestream_type(name)` that returns
 `text2path(name)`; without it, or with an older helper, `savestream_entry`
 answers null and the game reads the entry itself.
+
+## Writing whole things
+
+`savestream_export` writes a tile (or anything else) with all it holds and all
+its fields lead to in one call, with the entry and list numbers the game would
+have given them, and hands back what it numbered. It knows nothing of the game:
+the first time it meets a type it writes nothing and answers with a question,
+which the game settles with `savestream_type` or `savestream_flags` before it
+asks again. Fields only the game can write come back by name. A thing the
+library should not touch gets the answer 0 and goes the game's own way.
+
+Before it writes a movable thing it calls its `before_save_context()`, which has
+to return TRUE: the engine doesn't tell a library of an exception, so anything
+else counts as one and fails the save.
+
+`savestream_ground` goes along a row of tiles and passes over those that hold
+only ground, by the numbers the game gave their like (`savestream_template`).
+Both are described at the top of `src/savestream_things.h`. A library with them
+has `things=1` in its `savestream_version`.
 
 ## Judging a level before loading it
 
