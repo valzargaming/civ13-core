@@ -3,8 +3,11 @@
 //   hip     pixels the hips swing to the right of the screen, feet planted
 //   lean    degrees the trunk leans clockwise from the hips
 //   head    degrees the head tilts clockwise; nod: pixels it drops
+//   twist   degrees the shoulders are turned against the hips, the left one forward; minus the right one
 //   r_arm, l_arm      degrees an arm is raised away from the body (forward, side on); 180 is straight up
 //   r_elbow, l_elbow  degrees the forearm bends further the same way
+//   r_ahead, l_ahead  from the front or from behind, degrees an arm is raised the way the body faces, which is r_arm of the same pose side on
+//   r_bend, l_bend    then also the degrees the elbow bends that way, which is r_elbow side on; r_arm is how far out the arm is held (limb_arm_seen())
 //   r_leg, l_leg      degrees a thigh is raised, the same way
 //   r_knee, l_knee    degrees the shin bends further; minus folds it back under
 //   hop     pixels off the ground; flare: how far a skirt spreads, 0 to 1; swish: degrees it swings
@@ -26,15 +29,15 @@
 /proc/limb_pose_numbers()
 	var/static/list/numbers = list("hip", "lean", "head", "nod", "r_arm", "r_elbow", "l_arm", "l_elbow", "r_leg", "r_knee", "l_leg", "l_knee",
 		"hop", "flare", "x", "y", "spin", "squash", "r_short", "l_short", "r_ashort", "l_ashort", "r_lift", "l_lift", "steady", "swish", "float", "tip",
-		"r_aim", "l_aim", "r_angle", "l_angle", "gather", "r_slide", "l_slide")
+		"r_aim", "l_aim", "r_angle", "l_angle", "gather", "r_slide", "l_slide", "twist", "r_ahead", "l_ahead", "r_bend", "l_bend")
 	return numbers
 
 /// Returns a text that is the same for two poses that look the same.
 /proc/limb_pose_key(list/P)
-	var/static/empty_key = "                                  "
+	var/static/empty_key = "                                       "
 	if (!P || !P.len)
 		return empty_key
-	return "[P["hip"]] [P["lean"]] [P["head"]] [P["nod"]] [P["r_arm"]] [P["r_elbow"]] [P["l_arm"]] [P["l_elbow"]] [P["r_leg"]] [P["r_knee"]] [P["l_leg"]] [P["l_knee"]] [P["hop"]] [P["flare"]] [P["x"]] [P["y"]] [P["spin"]] [P["squash"]] [P["r_short"]] [P["l_short"]] [P["r_ashort"]] [P["l_ashort"]] [P["r_lift"]] [P["l_lift"]] [P["steady"]] [P["swish"]] [P["float"]] [P["tip"]] [P["r_aim"]] [P["l_aim"]] [P["r_angle"]] [P["l_angle"]] [P["gather"]] [P["r_slide"]] [P["l_slide"]]"
+	return "[P["hip"]] [P["lean"]] [P["head"]] [P["nod"]] [P["r_arm"]] [P["r_elbow"]] [P["l_arm"]] [P["l_elbow"]] [P["r_leg"]] [P["r_knee"]] [P["l_leg"]] [P["l_knee"]] [P["hop"]] [P["flare"]] [P["x"]] [P["y"]] [P["spin"]] [P["squash"]] [P["r_short"]] [P["l_short"]] [P["r_ashort"]] [P["l_ashort"]] [P["r_lift"]] [P["l_lift"]] [P["steady"]] [P["swish"]] [P["float"]] [P["tip"]] [P["r_aim"]] [P["l_aim"]] [P["r_angle"]] [P["l_angle"]] [P["gather"]] [P["r_slide"]] [P["l_slide"]] [P["twist"]] [P["r_ahead"]] [P["l_ahead"]] [P["r_bend"]] [P["l_bend"]]"
 
 /// Returns TRUE for the joints of the trunk, the head and the arms, which can do one thing while the legs do another.
 /proc/limb_upper(joint)
@@ -58,7 +61,7 @@
 			if ("l_")
 				.["r_" + copytext(k, 3)] = P[k]
 			else
-				.[k] = (k == "hip" || k == "lean" || k == "head" || k == "x") ? -P[k] : P[k]
+				.[k] = (k == "hip" || k == "lean" || k == "head" || k == "x" || k == "twist") ? -P[k] : P[k]
 
 /// Returns a pose with only the arms swapped, for something held in the other hand side on.
 /proc/limb_pose_other_hand(list/P)
@@ -71,10 +74,16 @@
 	.["l_ashort"] = P["r_ashort"]
 	.["r_aim"] = P["l_aim"]
 	.["l_aim"] = P["r_aim"]
+	.["r_ahead"] = P["l_ahead"]
+	.["l_ahead"] = P["r_ahead"]
+	.["r_bend"] = P["l_bend"]
+	.["l_bend"] = P["r_bend"]
 	.["r_angle"] = P["l_angle"]
 	.["l_angle"] = P["r_angle"]
 	.["r_slide"] = P["l_slide"]
 	.["l_slide"] = P["r_slide"]
+	if (P["twist"])
+		.["twist"] = -P["twist"]
 
 /// Returns the way a four-way icon shows for a direction.
 /proc/limb_facing(direction)
@@ -83,6 +92,7 @@
 	return direction || SOUTH
 
 /// Returns how far along a move is, 0 to 1, for an even share of its time: "in" speeds up, "out" slows down, "line" is even, anything else eases both ways.
+/// "whip" and "follow" go through the body one joint after the other (limb_pose_whipped()).
 /proc/limb_ease(t, kind)
 	switch (kind)
 		if ("in")
@@ -92,6 +102,48 @@
 		if ("line")
 			return t
 	return (1 - cos(t * 180)) / 2
+
+/// Returns the pose so far along a move in which every joint has a time of its own, at an even share t (0 to 1) of its time.
+/// In a "whip" the hips and the trunk go first, then the upper arms, the forearms and last what the hands hold, and all of it
+/// is fastest at the end. In a "follow" they come to rest in that order.
+/proc/limb_pose_whipped(list/from, list/target, t, kind)
+	var/static/list/late = null
+	if (!late)
+		late = list("r_arm" = 1, "l_arm" = 1, "r_ahead" = 1, "l_ahead" = 1, "r_ashort" = 2, "l_ashort" = 2, "r_elbow" = 2, "l_elbow" = 2, "r_bend" = 2, "l_bend" = 2, "r_slide" = 2, "l_slide" = 2, "r_angle" = 3, "l_angle" = 3)
+	. = list()
+	for (var/k in from | target)
+		var/a = from[k]
+		var/b = target[k]
+		if (!a && !b)
+			continue
+		var/after = late[k]
+		var/done
+		if (kind == "whip")
+			done = after ? max(0, t - 0.14 * after) / (1 - 0.14 * after) : min(1, t / 0.85)
+			done = after ? done * done : (1 - cos(done * 180)) / 2
+		else
+			done = 1 - (1 - min(1, t / (0.55 + 0.15 * after))) ** 2
+		.[k] = a + (b - a) * done
+
+/// Returns how an arm that is raised ahead or bent forwards looks from the front, or from behind: list(degrees the upper arm shows away from
+/// the body, degrees the forearm shows, how long each is drawn, as shares). An arm held out degrees from the body swings ahead about the shoulders.
+/// The forearm turns a little across the body as the elbow bends, as a forearm does. What points at the viewer goes down the screen a little.
+/proc/limb_arm_seen(out, turned, ahead, bend, from_front)
+	var/down = from_front ? -0.35 : 0.35
+	var/ahead_sin = sin(ahead)
+	var/ahead_cos = cos(ahead)
+	// The upper arm: to its own side, and up the screen.
+	var/ux = sin(out)
+	var/uy = -cos(out) * (ahead_cos - down * ahead_sin)
+	// The forearm with the arm hanging down, then turned with the arm.
+	var/across = -0.42 * sin(bend)
+	var/ahead_by = 0.91 * sin(bend)
+	var/turn_sin = sin(out + turned)
+	var/turn_cos = cos(out + turned)
+	var/fx = across * turn_cos + cos(bend) * turn_sin
+	var/fy = across * turn_sin - cos(bend) * turn_cos
+	fy = fy * (ahead_cos - down * ahead_sin) + ahead_by * (ahead_sin + down * ahead_cos)
+	return list(arctan(-uy, ux), arctan(-fy, fx), max(0.45, sqrt(ux * ux + uy * uy)), max(0.6, sqrt(fx * fx + fy * fy)))
 
 /// Turns point x, y clockwise by degrees about 0, 0 and returns list(x, y).
 /proc/limb_turned(x, y, degrees)

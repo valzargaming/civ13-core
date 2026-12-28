@@ -600,12 +600,14 @@
 		if (part != "r_held" && part != "l_held")
 			P.icon = made
 			P.mask = part
+			P.turning = 0
 		pieces[part] = P
 	if (!outfit.headgear)
 		// Something on the head that is no plain picture is shown as from the side.
 		var/obj/effect/limb_piece/P = new(null)
 		P.appearance_flags = PIXEL_SCALE
 		P.joint = "head"
+		P.turning = 0
 		pieces["gear"] = P
 
 /obj/effect/limb_between/Destroy(force = FALSE)
@@ -1012,7 +1014,7 @@
 			if (cur == goal || (abs(cur.a - goal.a) <= 0.0005 && abs(cur.b - goal.b) <= 0.0005 && abs(cur.c - goal.c) <= 0.03 && abs(cur.d - goal.d) <= 0.0005 && abs(cur.e - goal.e) <= 0.0005 && abs(cur.f - goal.f) <= 0.03))
 				struck[part] = cur
 				continue
-			animate(P, transform = goal, time = left)
+			animate(P, transform = goal, time = left, flags = P.turning)
 			struck[part] = goal
 		else
 			var/acc = 0
@@ -1035,15 +1037,15 @@
 			var/rem = max(0, (acc + dt - u) * total_time)
 			var/started = FALSE
 			if (rem > 0.01 && !limb_same_matrix(cur, next_M))
-				animate(P, transform = next_M, time = rem)
+				animate(P, transform = next_M, time = rem, flags = P.turning)
 				started = TRUE
 			for (var/j = idx + 1 to tlen)
 				var/list/seg = track[j]
 				if (!started)
-					animate(P, transform = seg[1], time = total_time * seg[2])
+					animate(P, transform = seg[1], time = total_time * seg[2], flags = P.turning)
 					started = TRUE
 				else
-					animate(transform = seg[1], time = total_time * seg[2])
+					animate(transform = seg[1], time = total_time * seg[2], flags = P.turning)
 			struck[part] = started ? goal : cur
 	var/list/btrack = tracks["body"]
 	var/matrix/B0 = start_at["body"]
@@ -1122,6 +1124,7 @@
 		fresh.joint = P.joint
 		fresh.insert_before = P.insert_before
 		fresh.insert_offset = P.insert_offset
+		fresh.turning = P.turning
 		pieces[part] = fresh
 		qdel(P)
 		found = TRUE
@@ -1554,19 +1557,19 @@ var/global/list/limb_between_moves_kept = null
 					if (tlen == 1)
 						switch (kind)
 							if ("line")
-								animate(P, transform = goal, time = time)
+								animate(P, transform = goal, time = time, flags = P.turning)
 							if ("in")
-								animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_IN)
+								animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_IN, flags = P.turning)
 							if ("out")
-								animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_OUT)
+								animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_OUT, flags = P.turning)
 							else
-								animate(P, transform = goal, time = time, easing = SINE_EASING)
+								animate(P, transform = goal, time = time, easing = SINE_EASING, flags = P.turning)
 					else
 						var/list/stretch = track[1]
-						animate(P, transform = stretch[1], time = time * stretch[2])
+						animate(P, transform = stretch[1], time = time * stretch[2], flags = P.turning)
 						for (var/i = 2 to tlen)
 							stretch = track[i]
-							animate(transform = stretch[1], time = time * stretch[2])
+							animate(transform = stretch[1], time = time * stretch[2], flags = P.turning)
 					struck[joint] = goal
 			if (joint == "head")
 				var/obj/effect/limb_piece/G = active_pieces["gear"]
@@ -1608,19 +1611,19 @@ var/global/list/limb_between_moves_kept = null
 		if (tlen == 1)
 			switch (kind)
 				if ("line")
-					animate(P, transform = goal, time = time)
+					animate(P, transform = goal, time = time, flags = P.turning)
 				if ("in")
-					animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_IN)
+					animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_IN, flags = P.turning)
 				if ("out")
-					animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_OUT)
+					animate(P, transform = goal, time = time, easing = QUAD_EASING | EASE_OUT, flags = P.turning)
 				else
-					animate(P, transform = goal, time = time, easing = SINE_EASING)
+					animate(P, transform = goal, time = time, easing = SINE_EASING, flags = P.turning)
 		else
 			var/list/stretch = track[1]
-			animate(P, transform = stretch[1], time = time * stretch[2])
+			animate(P, transform = stretch[1], time = time * stretch[2], flags = P.turning)
 			for (var/i = 2 to tlen)
 				stretch = track[i]
-				animate(transform = stretch[1], time = time * stretch[2])
+				animate(transform = stretch[1], time = time * stretch[2], flags = P.turning)
 		struck[part] = goal
 	if (!side.holds["r"])
 		struck["r_held"] = null

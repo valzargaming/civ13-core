@@ -3,36 +3,48 @@
 /// Returns the moves of a blow, a block or a hit taken.
 /proc/limb_fight_moves(act)
 	switch (act)
-		if ("slash", "slash both")
+		if ("slash")
+			// The back foot stays where it is and the front one steps in. Hips, trunk, arm and blade go one after the other, and stop in that order.
+			var/list/wind = limb_point(limb_feet(limb_pose(ra = 136, re = 34, la = 40, le = 24, hip = -1.6, lean = -8, head = 6), 0.6, 0, 3.2, 0, 2.8), 148)
+			var/list/cut = limb_point(limb_feet(limb_pose(ra = 88, re = 4, la = -6, le = 26, hip = 2, lean = 7, head = -5), 1.2, 0, 6), 34)
+			var/list/past = limb_point(limb_feet(limb_pose(ra = 34, re = 6, la = -34, le = 22, hip = 2.6, lean = 12, head = -9), 1.7, 0, 6), -52)
+			var/list/back = limb_point(limb_feet(limb_pose(ra = 26, re = 40, la = 6, le = 14, hip = 0.3, lean = 3, head = -2), 0.7, 0, 2.8, 0, 2.2), 24)
+			// From the front it is the same arm, held out over the shoulder and then drawn across the body.
+			var/list/wind_f = limb_point(limb_feet_ahead(limb_arms_of(wind, 34, 14, limb_pose(hip = -1.4, lean = -7, head = 5)), 0, 0, 2.6), 142)
+			var/list/cut_f = limb_point(limb_feet_ahead(limb_arms_of(cut, 8, 18, limb_pose(hip = 1.2, lean = 4, head = -3)), -0.6, 1.8), 24)
+			var/list/past_f = limb_point(limb_feet_ahead(limb_arms_of(past, -34, 24, limb_pose(hip = 2, lean = 9, head = -6, nod = 0.6)), -0.6, 1.8), -70)
+			var/list/back_f = limb_point(limb_feet_ahead(limb_arms_of(back, -6, 10, limb_pose(hip = 0.3, lean = 2, head = -1)), 0, 0.6, 1.8), 16)
+			// Going away from the viewer it is swung from up at the side to across the far side, and the step goes up the screen.
+			var/list/wind_n = wind_f.Copy()
+			wind_n["r_angle"] = 56
+			var/list/cut_n = limb_point(limb_feet_ahead(cut_f.Copy(), 0.6, -1.8), 14)
+			var/list/past_n = limb_feet_ahead(past_f.Copy(), 0.6, -1.8)
+			var/list/back_n = limb_feet_ahead(back_f.Copy(), 0, -0.6, 1.8)
+			limb_twisted(28, wind, wind_f, wind_n)
+			limb_twisted(-14, cut, cut_f, cut_n)
+			limb_twisted(-32, past, past_f, past_n)
+			limb_twisted(-6, back, back_f, back_n)
+			return list(list(1, "out", wind, wind_f, wind_n), list(1, "whip", cut, cut_f, cut_n), list(1, "follow", past, past_f, past_n), list(2, "ease", back, back_f, back_n))
+		if ("slash both")
 			var/list/back = limb_point(limb_pose(ra = 128, re = 26, rl = 8, ll = -12, lean = -7, head = 4), 132)
 			var/list/back_f = limb_point(limb_pose(ra = 118, re = 18, rl = 8, ll = 8, hip = -1, lean = -6), 125)
 			var/list/cut = limb_point(limb_pose(ra = 88, re = 4, rl = 24, rk = -20, ll = -14, lk = -6, lean = 8, head = -4), 8)
 			var/list/cut_f = limb_point(limb_pose(ra = 26, re = -44, rl = 10, rk = -12, ll = 10, lk = -12, hip = 1, lean = 5), -8)
 			var/list/past = limb_point(limb_pose(ra = 34, re = 10, rl = 24, rk = -22, ll = -14, lk = -6, lean = 10, head = -5), -48)
 			var/list/past_f = limb_point(limb_pose(ra = 18, re = -96, rl = 10, rk = -12, ll = 10, lk = -12, hip = 1.5, lean = 8), -72)
-			if (act == "slash both")
-				for (var/list/P in list(back, cut, past, back_f, cut_f, past_f))
-					limb_both_hands(P, P == back_f || P == cut_f || P == past_f)
-				// Drawn back over the shoulder, the other hand across the chest.
-				back_f["r_arm"] = 60
-				back_f["r_elbow"] = 96
-				back_f["l_arm"] = 30
-				back_f["l_elbow"] = -146
-			else
-				back["l_arm"] = 24
-				cut["l_arm"] = -30
-				past["l_arm"] = -36
-				back_f["l_arm"] = 20
-				cut_f["l_arm"] = 34
-				past_f["l_arm"] = 30
+			limb_both_all(list(back, cut, past), list(back_f, cut_f, past_f))
+			// Drawn back over the shoulder, the other hand across the chest.
+			back_f["r_arm"] = 60
+			back_f["r_elbow"] = 96
+			back_f["l_arm"] = 30
+			back_f["l_elbow"] = -146
 			// Going away from the viewer it is swung from up at the side to across the far side.
 			var/list/back_n = back_f.Copy()
 			back_n["r_angle"] = 52
 			var/list/cut_n = cut_f.Copy()
 			cut_n["r_arm"] = 124
 			cut_n["r_elbow"] = -10
-			if (act == "slash both")
-				limb_both_behind(cut_n)
+			limb_both_behind(cut_n)
 			return list(list(1, "out", back, back_f, back_n), list(1, "in", cut, cut_f, cut_n), list(1, "out", past, past_f), list(1, "line", past, past_f))
 		if ("chop", "chop both", "tap")
 			var/small = act == "tap"
@@ -80,16 +92,29 @@
 			var/list/home_f = limb_point(limb_pose(ra = 20, re = -30, la = 34, le = -80, rl = 12, rk = -20, ll = 12, lk = -20, lean = 5, nod = 1), 120)
 			return list(list(1, "out", drawn, drawn_f), list(1, "in", home, home_f), list(1.5, "line", home, home_f))
 		if ("jab")
-			var/list/guard = limb_pose(ra = 34, re = 106, la = 52, le = 84, rl = 12, rk = -18, ll = -16, lk = -12, lean = 2)
-			var/list/guard_f = limb_pose(ra = 26, re = -120, la = 26, le = -120, rl = 9, rk = -14, ll = 9, lk = -14)
-			var/list/hit = limb_pose(ra = 94, re = 0, la = 44, le = 96, rl = 26, rk = -26, ll = -20, lk = -6, lean = 9, head = -4)
-			var/list/hit_f = limb_pose(ra = 34, re = -62, la = 28, le = -124, rl = 12, rk = -20, ll = 9, lk = -14, hip = 1, lean = 6, nod = 1)
-			var/list/hit_n = limb_pose(ra = 158, re = -8, la = 28, le = -124, rl = 12, rk = -20, ll = 9, lk = -14, hip = 1, lean = 6, nod = -1)
+			// A step in with the front foot. The shoulders turn behind the fist, the elbow opens last, and the fist stays out long enough to be seen before it springs back.
+			var/list/wind = limb_feet(limb_pose(ra = -16, re = 112, la = 48, le = 78, hip = -1.4, lean = -5, head = 4), 0.7, 0, 3, 0, 2.6)
+			var/list/hit = limb_feet(limb_pose(ra = 96, re = 0, la = 22, le = 104, hip = 2, lean = 9, head = -7), 1.1, 0, 5.5)
+			var/list/off = limb_feet(limb_pose(ra = 84, re = 26, la = 30, le = 98, hip = 1.7, lean = 7, head = -5), 1, 0, 5.5)
+			var/list/guard = limb_feet(limb_pose(ra = 34, re = 100, la = 48, le = 84, hip = 0.2, lean = 2, head = -1), 0.6, 0, 2.6, 0, 2.2)
+			// From the front it is the same arm: the elbows by the ribs, the fists up, and the blow goes to the middle.
+			var/list/wind_f = limb_feet_ahead(limb_arms_of(wind, 8, 8, limb_pose(hip = -1.2, lean = -4, head = 3)), 0, 0, 2.4)
+			var/list/hit_f = limb_feet_ahead(limb_arms_of(hit, -34, 8, limb_pose(hip = 1.4, lean = 5, head = -4, nod = 1)), -0.6, 1.7)
+			var/list/off_f = limb_feet_ahead(limb_arms_of(off, -20, 8, limb_pose(hip = 1.2, lean = 4, head = -3, nod = 0.6)), -0.6, 1.7)
+			var/list/guard_f = limb_feet_ahead(limb_arms_of(guard, 8, 8, limb_pose(hip = 0.2, lean = 1)), 0, 0.6, 1.8)
+			// Going away it passes beside the head.
+			var/list/hit_n = limb_feet_ahead(limb_arms_of(hit, 6, 8, limb_pose(hip = 1.4, lean = 6, head = -4)), 0.6, -1.7)
+			var/list/off_n = limb_feet_ahead(limb_arms_of(off, 6, 8, limb_pose(hip = 1.2, lean = 4, head = -3)), 0.6, -1.7)
+			var/list/guard_n = limb_feet_ahead(guard_f.Copy(), 0, -0.6, 1.8)
 			// An arm thrown out straight is drawn a little longer, or it barely clears the face.
-			hit["r_ashort"] = -3
-			hit_f["r_ashort"] = -3
+			hit["r_ashort"] = -2
+			hit_f["r_ashort"] = -2.5
 			hit_n["r_ashort"] = -2
-			return list(list(0.5, "out", guard, guard_f), list(1, "out", hit, hit_f, hit_n), list(0.5, "line", hit, hit_f, hit_n), list(1.5, "ease", guard, guard_f))
+			limb_twisted(24, wind, wind_f)
+			limb_twisted(-34, hit, hit_f, hit_n)
+			limb_twisted(-24, off, off_f, off_n)
+			limb_twisted(4, guard, guard_f, guard_n)
+			return list(list(1, "out", wind, wind_f), list(1, "whip", hit, hit_f, hit_n), list(1, "in", off, off_f, off_n), list(2, "out", guard, guard_f, guard_n))
 		if ("kick", "stomp")
 			var/list/cocked = limb_pose(ra = 40, re = 70, la = -20, le = 50, rl = 74, rk = -88, ll = -4, lk = -8, lean = -8, head = 6)
 			// From the front the knee comes up at the viewer, then the boot does.
@@ -201,6 +226,40 @@
 			var/list/P_n = limb_pose(ra = 158, re = -10, la = 158, le = -10, rl = 10, rk = -16, ll = 10, lk = -16)
 			return list(list(2, "out", P, P_f, P_n))
 	return limb_weapon_moves(act)
+
+/// Puts the feet of a pose seen side on so many pixels ahead of where somebody stands, and off the ground, with the hips low pixels lower. The legs' joints follow from that, for a leg of 11 pixels.
+/// A foot that is 0 ahead in every pose stays where it is, whatever the length of the leg and wherever the hips go.
+/proc/limb_feet(list/P, low, r_ahead, l_ahead, r_up = 0, l_up = 0)
+	for (var/s in list("r", "l"))
+		var/ahead = s == "r" ? r_ahead : l_ahead
+		var/down = 11 - low - (s == "r" ? r_up : l_up)
+		var/far = min(10.99, sqrt(ahead * ahead + down * down))
+		P["[s]_leg"] = arctan(down, ahead) + arccos((far * far - 11) / (10 * far)) // a thigh of 5 and a shin of 6
+		P["[s]_knee"] = arccos((61 - far * far) / 60) - 180
+	return P
+
+/// Puts the feet of a pose seen from the front so many pixels down the screen, which is nearer the viewer, with the left knee picked up by l_lift.
+/proc/limb_feet_ahead(list/P, r_near, l_near, l_lift = 0)
+	P["steady"] = 2
+	P["r_short"] = -r_near
+	P["l_short"] = -l_near
+	P["l_lift"] = l_lift
+	return P
+
+/// Gives a pose seen from the front the arms of the same moment side on, each held so many degrees out from the body, or minus across it, and returns it.
+/proc/limb_arms_of(list/side, r_out, l_out, list/P)
+	P["r_arm"] = r_out
+	P["l_arm"] = l_out
+	for (var/s in list("r", "l"))
+		P["[s]_ahead"] = side["[s]_arm"]
+		P["[s]_bend"] = side["[s]_elbow"]
+	return P
+
+/// Turns the shoulders of some poses against the hips.
+/proc/limb_twisted(degrees)
+	for (var/i = 2 to args.len)
+		var/list/P = args[i]
+		P["twist"] = degrees
 
 /// Returns the moves of a blow that only one kind of weapon strikes. With " both" behind its name both hands strike it.
 /proc/limb_weapon_moves(act)

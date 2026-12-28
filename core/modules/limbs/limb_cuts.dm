@@ -546,6 +546,7 @@ var/global/list/limb_four_ways_cache = null
 	P.mask = old.mask
 	P.insert_before = old.insert_before
 	P.insert_offset = old.insert_offset
+	P.turning = old.turning
 	pieces[part] = P
 	if (!skip_vis && (old in body.vis_contents))
 		body.vis_contents += P

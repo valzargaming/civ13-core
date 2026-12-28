@@ -193,7 +193,7 @@
 	..()
 
 /obj/effect/limb_rig/person/gait_pose(which, angle)
-	return limb_way_pose(which, angle, facing, level_hand())
+	return step_pose(which, angle) || limb_way_pose(which, angle, facing, level_hand())
 
 // ---- Stances ----
 
