@@ -1220,7 +1220,7 @@ var/global/smoke_failed = FALSE
 			var/slid = 0
 			for (var/list/move in limb_act_moves(act, EAST, FALSE))
 				for (var/i = 1 to 8)
-					var/list/P = move[2] in list("whip", "follow") ? limb_pose_whipped(from, move[3], i / 8, move[2]) : limb_pose_between(from, move[3], limb_ease(i / 8, move[2]))
+					var/list/P = (move[2] in list("whip", "follow")) ? limb_pose_whipped(from, move[3], i / 8, move[2]) : limb_pose_between(from, move[3], limb_ease(i / 8, move[2]))
 					var/matrix/M = R.work_out_pose(P)["r_shin"]
 					var/x = M.a * -J.hip_back + M.b * J.foot_y + M.c
 					foot = isnull(foot) ? x : foot
