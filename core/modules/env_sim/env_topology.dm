@@ -287,11 +287,17 @@
 	else if (has_cell_hull)
 		Z.hull_rating_kpa = max(0, min_cell_hull)
 
-	// Initialize standard breathable interior air on brand-new zones (splits/merges pass seed_initial_air = FALSE).
+	// Initialize air on brand-new zones (splits/merges pass seed_initial_air = FALSE).
 	if (seed_initial_air)
-		var/datum/env_ambient_profile/init_air = env_ambient_profile(ENV_AMBIENT_EARTH)
-		if (init_air)
-			Z.fill_from_profile(init_air, FALSE)
+		if (hooks.env_zone_starts_aired(seed_turf, s0))
+			var/datum/env_ambient_profile/init_air = env_ambient_profile(ENV_AMBIENT_EARTH)
+			if (init_air)
+				Z.fill_from_profile(init_air, FALSE)
+		else
+			var/datum/env_ambient_profile/ext_init = loc_profile || found_ext_profile
+			if (ext_init && !ext_init.is_liquid)
+				Z.temp_k = clamp(ext_init.temp_k, ENV_TCMB, ENV_MAX_TEMP_K)
+				Z.water_temp_k = Z.temp_k
 
 	// Cache radiation shielding on topology build (optional when env_radiation is omitted).
 #ifdef CORE_HAS_ENV_RADIATION
@@ -498,8 +504,16 @@
 	// Initialize any brand-new disjoint zone that inherited zero cells from old zones.
 	var/datum/env_ambient_profile/earth_p = env_ambient_profile(ENV_AMBIENT_EARTH)
 	for (var/datum/env_zone/NZ in new_zones)
-		if (!inherited_any[NZ] && earth_p)
-			NZ.fill_from_profile(earth_p, FALSE)
+		if (!inherited_any[NZ])
+			var/turf/nz_seed = NZ.cells ? NZ.cells[1] : null
+			if (hooks.env_zone_starts_aired(nz_seed, NZ.min_storey))
+				if (earth_p)
+					NZ.fill_from_profile(earth_p, FALSE)
+			else
+				var/datum/env_ambient_profile/nz_ext = NZ.ambient_profile_id ? env_ambient_profile(NZ.ambient_profile_id) : (nz_seed ? env_profile_at(nz_seed, NZ.min_storey) : null)
+				if (nz_ext && !nz_ext.is_liquid)
+					NZ.temp_k = clamp(nz_ext.temp_k, ENV_TCMB, ENV_MAX_TEMP_K)
+					NZ.water_temp_k = NZ.temp_k
 #ifdef CORE_HAS_ENV_RADIATION
 		// Recompute shield now that water_tiles and ambient_profile_id are finalized.
 		env_rad_compute_zone_shield(NZ)

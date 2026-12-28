@@ -334,6 +334,17 @@
 	env_atmos_ss().wake_zone(src)
 	return TRUE
 
+/// Returns list(list(portal_turf, storey), ...) for every open exterior breach portal on this zone.
+/datum/env_zone/proc/breach_portals()
+	. = list()
+	if (!portals)
+		return
+	for (var/datum/env_portal/P in portals)
+		if (QDELETED(P) || !(P.flags & ENV_PORTAL_OPEN) || !(P.flags & ENV_PORTAL_BREACH))
+			continue
+		if (isturf(P.portal_turf) && isnull(P.zone_b))
+			. += list(list(P.portal_turf, P.storey))
+
 /// Pure-scalar serialization (zero datum references, zero world.time) suitable for JSON persistence.
 /datum/env_zone/proc/to_list()
 	return list(

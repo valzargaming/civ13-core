@@ -225,6 +225,11 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/env_cell_is_exterior(turf/T, storey = 0)
 	return FALSE
 
+/// TRUE when a newly discovered zone starting at (T, storey) initializes with habitable air.
+/// Return FALSE on worlds where newly built rooms start unpressurized at outside ambient temperature.
+/datum/core_hooks/proc/env_zone_starts_aired(turf/T, storey = 0)
+	return TRUE
+
 /// TRUE when (T, storey) has a solid floor or plating separating it from below.
 /datum/core_hooks/proc/env_cell_has_floor(turf/T, storey = 0)
 	return TRUE

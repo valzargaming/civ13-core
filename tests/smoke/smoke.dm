@@ -4517,6 +4517,7 @@ var/global/smoke_failed = FALSE
 	var/list/exterior_cells = null
 	var/list/ambient_overrides = null
 	var/hull_rating = 1000
+	var/starts_aired = TRUE
 	var/cell_rad_shield = 0
 	var/datum/env_rad_profile/rad_prof = null
 	var/gravity_base = null
@@ -4554,6 +4555,9 @@ var/global/smoke_failed = FALSE
 		return FALSE
 	var/key = "[T.x],[T.y],[T.z]"
 	return (exterior_cells && exterior_cells[key]) ? TRUE : FALSE
+
+/datum/core_hooks/smoke_env/env_zone_starts_aired(turf/T, storey = 0)
+	return starts_aired
 
 /datum/core_hooks/smoke_env/env_cell_has_floor(turf/T, storey = 0)
 	return !env_cell_is_exterior(T, storey)
@@ -4630,6 +4634,21 @@ var/global/smoke_failed = FALSE
 	// 2. Sealed room zone build, molar/thermal conservation, split & merge, to_list/from_list, steady-state sleep.
 	var/datum/env_zone/Z = env_zone_at(r_sw, 0, TRUE)
 	smoke_check(istype(Z) && Z.tile_count == 4 && Z.sealed && abs(Z.pressure_kpa() - ENV_ONE_ATM_KPA) < 1, "sealed 2x2 room builds a 4-tile zone at 1 atm")
+	// Unpressurized zone start hook + breach_portals() accessor.
+	qdel(Z)
+	eh.starts_aired = FALSE
+	eh.default_ambient_id = ENV_AMBIENT_MARS_THIN
+	eh.sealed_cells -= "4,3,2"
+	eh.exterior_cells["4,3,2"] = TRUE
+	var/datum/env_zone/Z_vac = env_zone_at(r_sw, 0, TRUE)
+	var/list/bp = Z_vac ? Z_vac.breach_portals() : list()
+	smoke_check(istype(Z_vac) && Z_vac.total_moles() == 0 && abs(Z_vac.temp_k - p_mars.temp_k) < 0.1 && !Z_vac.sealed && length(bp) == 1 && bp[1][1] == hull_e && bp[1][2] == 0, "env_zone_starts_aired=FALSE starts unpressurized at ambient temp and exposes breach_portals()")
+	qdel(Z_vac)
+	eh.exterior_cells -= "4,3,2"
+	eh.sealed_cells["4,3,2"] = TRUE
+	eh.default_ambient_id = ENV_AMBIENT_EARTH
+	eh.starts_aired = TRUE
+	Z = env_zone_at(r_sw, 0, TRUE)
 	var/moles_start = Z.total_moles()
 	Z.add_gas(5, 10, 1, 0, ENV_T20C)
 	smoke_check(abs(Z.total_moles() - (moles_start + 16)) < 0.01, "add_gas conserves exact moles")
