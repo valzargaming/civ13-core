@@ -2271,6 +2271,12 @@ var/global/free_view_lying_count = 0
 			var/list/mid = free_view_screen_offset(right, 0, quarter)
 			I.pixel_w = mid[1] - right
 			I.pixel_z = mid[2]
+	var/rise = (size[2] - 32) / 2
+	if (rise > 0 && A.pixel_y == -rise)
+		// Centred on its tile, such as smoke or a splash: it stands about the middle of the tile, not on the one to the south.
+		I.pixel_y = rise
+		I.pixel_z -= rise
+		rise = 0
 	if (A.overlays.len)
 		var/list/pieces = standing_overlays(A.overlays)
 		if (pieces)
@@ -2284,7 +2290,7 @@ var/global/free_view_lying_count = 0
 		if (I.overlays.len || (I.vis_contents.len && !fv_atom_beam(A)))
 			I.appearance_flags |= KEEP_TOGETHER
 		I.color = fv_tilt_own_light(A) ? A.color : tilt_lit(A.color, tile_light(map_turn_atom_turf(A)))
-	return list(I, A.appearance, A.dir, TRUE, (size[2] - 32) / 2, null)
+	return list(I, A.appearance, A.dir, TRUE, rise, null)
 
 /// Moves overlay pixel_x/y into pixel_w/z so standing overlays do not rotate with the map.
 /datum/free_view/proc/standing_overlays(list/pieces)

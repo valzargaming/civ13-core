@@ -3978,6 +3978,23 @@ var/global/smoke_failed = FALSE
 	var/datum/film_camera/fc = new(null)
 	qdel(fc)
 	smoke_check(QDELETED(fc), "filming.dm /datum/film_camera constructs and destroys cleanly")
+	var/icon/fv_puff_icon = icon('core/icons/free_view_tiles.dmi', "white")
+	fv_puff_icon.Scale(96, 96)
+	var/obj/fv_puff = new(fv_turf)
+	fv_puff.icon = fv_puff_icon
+	fv_puff.pixel_x = -32
+	fv_puff.pixel_y = -32
+	var/client/fv_was_owner = fv.owner
+	fv.owner = new /datum/smoke_picture_owner
+	var/list/fv_puff_pic = fv.standing_picture(fv_puff)
+	var/image/fv_puff_img = fv_puff_pic[1]
+	smoke_check(!fv_puff_pic[5] && fv_puff_img.pixel_y == 32 && fv_puff_img.pixel_z == -32, "free_view.dm a picture centred on its tile stands about the middle of it")
+	fv_puff.pixel_y = 0
+	fv_puff_pic = fv.standing_picture(fv_puff)
+	fv_puff_img = fv_puff_pic[1]
+	smoke_check(fv_puff_pic[5] == 32 && !fv_puff_img.pixel_y, "free_view.dm a tall picture stands on its foot")
+	fv.owner = fv_was_owner
+	qdel(fv_puff)
 	// Free-view #10602/#10603 sync hooks: wheels_off, sides_seen(lean), order_shift 4th element, creature_light.
 	var/image/free_view_picture/fv_wo_old = new
 	var/image/free_view_picture/fv_wo_new = new
