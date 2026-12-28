@@ -36,6 +36,21 @@ any makes no `.live` file. Readers must not trust the data as a whole until the
 last chunk says the save finished: validate the finished file before using the
 world.
 
+## Reading fields from the engine
+
+The shim also has `byond:` exports (`load_ext(library, "byond:savestream_...")`,
+listed at their block in `savestream_shim.c`). `savestream_changed` compares a
+thing's fields with its type's defaults and `savestream_put_fields` writes the
+plain ones, without the game turning each value into text first. The game says
+once per type which fields it skips or decides itself, and gets back the names
+of the fields only it can write. An engine without those functions answers 0 to
+`savestream_native`, and the game then writes everything as before.
+
+The engine keeps every reference it hands out (516.1674 and later) until
+`ByondValue_DecRef`, and on Windows it takes a returned value in registers:
+wrap a new export in `NATIVE()`, which sees to that. Try a changed shim on the
+Windows server too (under Wine if need be); a wrong return crashes it.
+
 ## Building & Testing
 
 ```bash
