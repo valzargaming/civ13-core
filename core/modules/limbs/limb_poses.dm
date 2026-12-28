@@ -223,6 +223,10 @@
 	dx *= size
 	dy *= size
 	dz *= size
+	// On a thing that points down from the front both hands are before the chest: the upper one would hide the chin. Raised for a blow they stay where they are.
+	var/over = from_front && dy < 0 ? y - dy + down * (z - dz) + 3 : 0
+	if (over > 0 && over < 4)
+		y -= over
 	// What an arm can't reach comes nearer to it, with both hands on it.
 	for (var/i = 1 to 3)
 		for (var/shoulder in list(6, -6))
