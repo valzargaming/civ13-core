@@ -995,6 +995,11 @@ var/global/smoke_tracks_watched = FALSE
 		var/list/arm = limb_put(full["r_upper"], J.hand_x("r", way), J.shoulder_y)
 		var/list/neck = limb_put(full["head"], J.middle, J.neck_y)
 		smoke_check(abs(waist[2] - J.waist_y) < 0.01 && shoulder[2] - J.shoulder_y > 0.5 && abs(shoulder[2] - J.shoulder_y - (arm[2] - J.shoulder_y)) < 0.01 && neck[2] - J.neck_y > 0.5, "a breath lifts the shoulders, the arms and the head from the waist up (facing [way]: [shoulder[2] - J.shoulder_y], [arm[2] - J.shoulder_y], [neck[2] - J.neck_y])")
+	rig.breath_start = world.time + 5
+	idler.dir = NORTH
+	idler.limbs_turned()
+	smoke_check(rig.breath_phase() == 0 && rig.loop_running && rig.facing == NORTH, "whoever turns while the chest still fills for the first round goes on from its first key")
+	rig.breath_start = world.time
 	idler.dir = EAST
 	idler.limbs_turned()
 	sleep(20)

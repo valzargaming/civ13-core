@@ -141,9 +141,9 @@
 	pose_key = null
 	pose_key_for = null
 
-/// Returns the key of its round the breath is at.
+/// Returns the key of its round the breath is at: the first one while the chest still fills up to where the round is joined.
 /obj/effect/limb_rig/proc/breath_phase()
-	if (breath_round <= 0)
+	if (breath_round <= 0 || world.time <= breath_start)
 		return 0
 	return round((world.time - breath_start) / breath_round * LIMB_KEYS, 1) %% LIMB_KEYS
 
