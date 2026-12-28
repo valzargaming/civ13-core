@@ -1033,8 +1033,22 @@ var/global/list/free_view_avg_colours = null
 /datum/free_view/proc/fv_lying_same(atom/A, image/I)
 	return FALSE
 
+/// Shows pic, the new picture of something that lies flat, in the image old_img that the client has already, and puts that one in pic.
 /datum/free_view/proc/fv_repaint_picture(image/old_img, list/pic)
-	return
+	free_view_repaint(old_img, pic)
+
+/// Repaints existing lying image old in place with newly generated pic, avoiding drop/re-add flicker.
+/proc/free_view_repaint(image/free_view_picture/old, list/pic)
+	var/image/free_view_picture/I = pic[FREE_PIC_IMAGE]
+	old.appearance = I.appearance
+	old.dir = I.dir
+	old.override = TRUE
+	old.core = I.core
+	old.wheels_off = I.wheels_off
+	old.turns = I.turns
+	old.icon_dx = I.icon_dx
+	old.icon_dy = I.icon_dy
+	pic[FREE_PIC_IMAGE] = old
 
 /datum/free_view/proc/fv_turns_ahead(atom/A)
 	return list()

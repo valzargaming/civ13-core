@@ -398,6 +398,8 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	var/hall_read = 0
 	var/raised_for = null
 	var/list/lights = null // turf = hex light color
+	var/floor_edge = 0 // pixels a floor over another storey is thick where it ends at open air; 0 draws no edges
+	var/list/edged = null // lazy: turf = TRUE or FALSE, whether one of its floors ends beside open air
 	var/list/floors_sent = null // lazy: floor picture = TRUE for those sent ahead of time
 	var/lights_at = 0
 	var/lights_sky_changed_at = 0
@@ -1347,6 +1349,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	for (var/turf/T in scanned)
 		if (T.z != centre.z || get_dist(T, centre) > reach)
 			scanned -= T
+			edged?.Remove(T)
 			stamps -= T
 			marks -= T
 			sites -= T
@@ -1442,7 +1445,9 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 					continue
 		if (stale || isnull(raised_blanks[T]) || raised_blanks_inv[T] != see_inv || raised_blanks_los[T] != blanks_sig)
 			raised_blanks_sync(T, see_inv, blanks_sig, hidden, loft_blanked, fresh, gone)
-		var/floor_only = sp && !length(sp[1]) && !length(sp[2]) && !length(sp[TILT_AJAR]) && !sp[5] && T != centre
+		if (floor_edge && (stale || isnull(edged?[T])))
+			LAZYSET(edged, T, !!(sp && floor_ends(T, sp)))
+		var/floor_only = sp && !length(sp[1]) && !length(sp[2]) && !length(sp[TILT_AJAR]) && !sp[5] && T != centre && !edged?[T]
 		var/key
 		if (floor_only)
 			key = "F,[cut],[fv_ground_of(T)],[turned ? turned[1] : null],[!!lean]"
@@ -2155,6 +2160,8 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		var/alone = opening && fv_is_door_atom(opening) && !door_in_wall(opening)
 		if (s && floors["[s]"] && !walls["[s]"] && (!opening || alone))
 			. += fv_is_lift_car(floors["[s]"]) ? fv_lift_pieces(floors["[s]"], NORTH | SOUTH | EAST | WEST, up, s) : list(floor_piece(T, floors["[s]"], up, s))
+			if (floor_edge)
+				. += edge_pieces(T, floors["[s]"], up, s, !cull_back || (seen_sides & left_dir), !cull_back || (seen_sides & right_dir))
 		var/atom/wall = walls["[s]"] || (opening && wall_along(T, s)) || opening
 		var/stub = s == cut
 		var/tall = stub ? TILT_STUB : TILT_STOREY
@@ -2230,6 +2237,33 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		I.icon_state = "white"
 		I.color = top ? "#262626" : "#1b1b1b"
 		. += list(piece)
+
+/// Returns TRUE when a floor over the ground on T, whose parts are sp, ends beside open air.
+/datum/free_view/proc/floor_ends(turf/T, list/sp)
+	for (var/s in sp[3])
+		var/storey = text2num(s)
+		if (!storey)
+			continue
+		for (var/way in free_view_cardinals())
+			var/turf/N = get_step(T, way)
+			if (N && fv_open_air(N, storey))
+				return TRUE
+	return FALSE
+
+/// Returns TRUE when there is neither floor nor wall on storey s of T: a hole in a floor, or the drop beside one.
+/datum/free_view/proc/fv_open_air(turf/T, s)
+	return FALSE
+
+/// Builds the edges that the floor boards on storey s of T shows to the viewer where it ends beside open air.
+/datum/free_view/proc/edge_pieces(turf/T, atom/boards, up, s, left, right)
+	. = list()
+	var/colour = null
+	for (var/side in list("front", left ? "left" : null, right ? "right" : null))
+		var/turf/N = side ? beside(T, side) : null
+		if (!N || !fv_open_air(N, s))
+			continue
+		colour ||= free_view_avg_colour(fv_floor_look(boards))
+		. += list(raised_piece(fv_carrier(T), null, tilt_darken(colour, side == "front" ? 0.3 : 0.5), side, up - floor_edge, floor_edge, TILT_FACE, s))
 
 /// Builds a raised upper floor slab piece on storey s of T (collapsing to 1-pass when lighting is uniform).
 /datum/free_view/proc/floor_piece(turf/T, obj/boards, up, s)

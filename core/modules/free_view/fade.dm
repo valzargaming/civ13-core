@@ -184,7 +184,7 @@
 
 /// Returns TRUE when a raised piece should fade when its tile's cut level moves from was to cut.
 /datum/free_view/proc/piece_fades(list/piece, was, cut)
-	return !tips && !isnull(was) && was != cut && piece[6] >= min(was, cut) && (piece.len > 9 || piece[2] == "top" || piece[2] == "laid" || piece[4] >= TILT_STOREY - TILT_DOOR)
+	return !tips && !isnull(was) && was != cut && piece[6] >= min(was, cut) && (piece.len > 9 || piece[2] == "top" || piece[2] == "laid" || piece[4] >= TILT_STOREY - TILT_DOOR || (floor_edge && piece[4] == floor_edge))
 
 /// Removes finished fade-out images and restores ungrouped rendering on finished fade-ins.
 /datum/free_view/proc/fades_sweep()

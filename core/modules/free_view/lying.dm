@@ -35,19 +35,6 @@
 	M.pixel_y = 0
 	return M.appearance
 
-/// Repaints existing lying image old in place with newly generated pic, avoiding drop/re-add flicker.
-/proc/free_view_repaint(image/free_view_picture/old, list/pic)
-	var/image/free_view_picture/I = pic[FREE_PIC_IMAGE]
-	old.appearance = I.appearance
-	old.dir = I.dir
-	old.override = TRUE
-	old.core = I.core
-	old.wheels_off = I.wheels_off
-	old.turns = I.turns
-	old.icon_dx = I.icon_dx
-	old.icon_dy = I.icon_dy
-	pic[FREE_PIC_IMAGE] = old
-
 /// Notifies all active free_views that things in was_at just rotated with a vehicle.
 /proc/free_view_swung(list/was_at, list/dirs, angle, time, steps, px, py)
 	for (var/client/C in core_hooks().free_view_clients())
@@ -69,9 +56,6 @@
 
 /datum/free_view/fv_lying_same(atom/A, image/free_view_picture/I)
 	return istype(I) && I.core && free_view_rides(A.transform) && I.wheels_off == fv_lying_wheels_off(A) && I.core == free_view_core(A)
-
-/datum/free_view/fv_repaint_picture(image/old_img, list/pic)
-	free_view_repaint(old_img, pic)
 
 /// Repaints lying pictures in things whose dir changed during a vehicle turn.
 /datum/free_view/proc/swung(list/things)
