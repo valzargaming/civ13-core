@@ -11,12 +11,16 @@
 #define TILT_STOREY 64
 /// Fraction of a tile's vertical depth kept on a tilted screen (1 looks straight down).
 #define TILT_SQUASH 0.625
+#define TILT_LAYER 5 // layer of the row in the middle of a tilted screen
 #define TILT_ROW 0.01 // layers from one row of tiles to the next
 #define TILT_LEVEL 0.0015 // layers from one storey of a tile to the next
 #define TILT_PART 0.0003 // layers from one part of a storey to the next
 #define TILT_ROW_PARTS (TILT_ROW / TILT_PART)
 #define TILT_FOOT 10 // pixels a standing picture is raised so its feet sit on the middle of its tile
 #define TILT_DRIFT 20 // rows the player walks before the ordering origin moves to them
+
+/// Ground on a layer below this one mirrors what stands beside it on a tilted screen (mirrors.dm). All other ground lies above it.
+#define FREE_VIEW_MIRROR_LAYER 1.96
 
 // Back-to-front ordering within one storey of a tile.
 #define TILT_FACE 0

@@ -4269,8 +4269,29 @@ var/global/smoke_failed = FALSE
 	smoke_check(fv_kept[fv_rpi], "raised_keep reuses identical raised wall images")
 	var/list/fv_skeep = fv.solid_keep(fv_sp_face, fv.solid_pieces(fv_box, TILT_SHAPE_FACE, SOUTH | EAST))
 	smoke_check(fv_skeep[fv_sp_face[1][1]], "solid_keep reuses identical solid furniture images")
+	smoke_check(!free_view_area_lift(null) && free_view_area_lift(fv_turf) * 8192 == fv_turf.y + fv_turf.x / 32, "free_view_area_lift tells how much higher the client draws what an area wears")
+	var/turf/fv_pond = locate(3, 2, 1)
+	var/fv_ground_layer = fv_pond.layer
+	fv.mirror_wets = list()
+	fv_pond.layer = FREE_VIEW_MIRROR_LAYER - 0.01
+	smoke_check(fv.mirror_wet(fv_turf, 0) == 2 && fv.mirror_wet(fv_turf, 180) == 0 && fv.mirror_wet(fv_pond, 0) & 1, "mirror_wet finds the water before a thing, whichever way the view faces")
+	fv_pond.layer = fv_ground_layer
+	var/icon/fv_ripples = free_view_rippled('core/icons/free_view_tiles.dmi', "white", SOUTH)
+	smoke_check(fv_ripples && free_view_rippled('core/icons/free_view_tiles.dmi', "white", SOUTH) == fv_ripples, "free_view_rippled makes the moving picture of a look once")
+	smoke_check(!fv.text_plane_wanted() && !fv.text_plane_on, "the plane of overhead text rests while nobody talks")
+	fv.text_plane_use()
+	smoke_check(fv.text_plane_wanted(), "text_plane_use keeps it turned for a while")
 	fv.fade_in(fv_rpi)
 	smoke_check(fv.fades[fv_rpi] && fv_rpi.alpha == 0, "fade_in registers active fade starting at alpha 0")
+	var/image/fv_stand_in = image(null, fv_box)
+	fv.person_replaced(fv_box, fv_stand_in)
+	var/fv_stood_in = fv_stand_in.override
+	fv.person_replaced(fv_box, fv_stand_in, TRUE)
+	var/fv_own_seen = !fv_stand_in.override
+	fv.fades[fv_stand_in] = TRUE
+	fv.person_replaced(fv_box, fv_stand_in)
+	smoke_check(fv_stood_in && fv_own_seen && !fv_stand_in.override, "person_replaced has a person drawn once, but both of them while one fades")
+	fv.fades -= fv_stand_in
 	fv.tip_from = 0
 	fv.tip_to = 1
 	fv.tip_start = world.time
