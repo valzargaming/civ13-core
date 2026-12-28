@@ -30,7 +30,7 @@ Subtype `/datum/core_hooks`:
 | `limb_active_quarters()` | Bitmask of cardinal directions (`NORTH`, `SOUTH`, `EAST`, `WEST`) currently viewed directly by any player on a turned map, `LIMB_QUARTERS_NONE` when tracked but all viewers are on diagonal angles, or `0` to keep all viewed quarters active |
 | `limb_tracks_watched()` | `TRUE` while an external viewer (such as a browser page) records piece animations through `on_track_played()`, `on_piece_placed()` and `on_piece_looped()` |
 
-The mask icon has one four-way state per piece, white where the piece shows: `torso`, `lower`, `lower_wide`, `head`, `r_upper`, `r_fore`, `l_upper`, `l_fore`, `r_thigh`, `r_shin`, `l_thigh`, `l_shin` and `fill` (the trunk behind the near arm, side on). It also has a full tile, `solid`, and a dark oval, `shadow`. The art stays with the game. Civ13 builds its masks from its own limb icons with `tests/sprites/create_dance_masks.py`.
+The mask icon has one four-way state per piece, white where the piece shows: `torso`, `lower`, `lower_wide`, `head`, `r_upper`, `r_fore`, `l_upper`, `l_fore`, `r_thigh`, `r_shin`, `l_thigh`, `l_shin` and `fill` (the trunk behind the near arm, side on). Keep the hand off the end of `r_upper` and `l_upper`, or a bent arm shows a scrap of it at the elbow. It also has a full tile, `solid`, and a dark oval, `shadow`. The art stays with the game. Civ13 builds its masks from its own limb icons with `tests/sprites/create_dance_masks.py`.
 
 The masks should overlap a little at each joint, or a bent arm shows a gap.
 
@@ -64,6 +64,7 @@ R.rest()
 - For a blow with planted feet, `limb_feet()` and `limb_feet_ahead()` (`limb_moves_fight.dm`) work the legs out from where the feet are. A foot that is 0 ahead in every pose stays put.
 - While `watched()` is FALSE a routine keeps its time and sends nothing. Call `limbs_revealed()` when your game shows a mob it had hidden from a player, or its limbs stay put until the next step.
 - The numbers of a pose are listed at the top of `limb_poses.dm`.
+- From the front and from behind an arm bends out of the picture. Give such a pose `r_ahead` and `r_bend`, the arm and elbow of the same moment side on, and `r_arm` for how far out it is held; `limb_arms_of()` (`limb_moves_fight.dm`) copies them. `limb_arm_seen()` works out how long and at what angle it then shows. A forearm drawn flat with `r_elbow` looks like an elbow bent the wrong way.
 - A game's own rig modes start at 10. Call `start(mode)` first; it ends whatever went on before and returns the run number to compare with `run` after each sleep.
 
 ## A game's own rig

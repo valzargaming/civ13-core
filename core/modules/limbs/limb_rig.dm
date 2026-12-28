@@ -1096,23 +1096,25 @@ var/global/list/limb_tracks_moving = null
 	out["fill"] = out["torso"]
 
 	// A skirt is drawn twice, one over each leg: the waist stays put and the hem goes the way that leg does, so a stride spreads it.
+	// From the front it goes as far down the screen as the leg, which would show a gap under it otherwise.
 	if (hem)
 		var/base_hang = tan(lean * 0.3 + P["swish"])
 		var/flare_scale = 1 + P["flare"] * 0.35
 		// Folded down on the ground it is lower and spreads less far.
 		var/fold = 1 - P["gather"]
 		var/skirt_mul = (wide ? 0.3 : 0.9) * (0.6 + 0.4 * fold)
-		var/skirt_up = drop + (1 - fold) * J.waist_y
 		var/r_slope = (r_hip_x + sway - r_kx) / max(2, J.hip_y - r_ky)
 		if (hem > J.long_hem)
 			r_slope = (r_slope + (r_hip_x + sway - r_fx) / max(4, J.hip_y - r_fy)) / 2
 		var/r_sh = base_hang + max(-0.8, min(0.8, r_slope)) * skirt_mul
-		out["r_skirt"] = matrix(flare_scale, r_sh, waist_x - flare_scale * mid - r_sh * J.waist_y, 0, fold, skirt_up)
+		var/r_fall = side ? fold : fold * max(1, r_len)
+		out["r_skirt"] = matrix(flare_scale, r_sh, waist_x - flare_scale * mid - r_sh * J.waist_y, 0, r_fall, drop + (1 - r_fall) * J.waist_y)
 		var/l_slope = (l_hip_x + sway - l_kx) / max(2, J.hip_y - l_ky)
 		if (hem > J.long_hem)
 			l_slope = (l_slope + (l_hip_x + sway - l_fx) / max(4, J.hip_y - l_fy)) / 2
 		var/l_sh = base_hang + max(-0.8, min(0.8, l_slope)) * skirt_mul
-		out["l_skirt"] = matrix(flare_scale, l_sh, waist_x - flare_scale * mid - l_sh * J.waist_y, 0, fold, skirt_up)
+		var/l_fall = side ? fold : fold * max(1, l_len)
+		out["l_skirt"] = matrix(flare_scale, l_sh, waist_x - flare_scale * mid - l_sh * J.waist_y, 0, l_fall, drop + (1 - l_fall) * J.waist_y)
 
 	var/lean_sin = sin(lean)
 	var/lean_cos = cos(lean)
@@ -1143,8 +1145,16 @@ var/global/list/limb_tracks_moving = null
 		var/shoulder_x = side ? -J.shoulder_back * mirror : mid + (s == "r" ? -J.shoulder_out : J.shoulder_out) * mirror
 		var/elbow_x = J.hand_x(s, facing)
 		var/length = 1 - P["[s]_ashort"] / sh_hand
+		var/fore_length = length
 		var/upper = lean + sgn * P["[s]_arm"]
 		var/fore = upper + sgn * P["[s]_elbow"]
+		var/raised = side ? 0 : abs(P["[s]_ahead"]) + abs(P["[s]_bend"])
+		if (raised)
+			var/list/seen = limb_arm_seen(P["[s]_arm"], P["[s]_elbow"], P["[s]_ahead"], P["[s]_bend"], facing == SOUTH)
+			upper = lean + sgn * seen[1]
+			fore = lean + sgn * seen[2]
+			fore_length *= seen[4]
+			length *= seen[3]
 		var/sh_dx = (shoulder_x - mid) * sh_wide + (s == "l" ? sh_ahead : -sh_ahead)
 		var/sx = sh_dx * lean_cos + sh_dy * lean_sin + waist_x
 		var/sy = sh_dy * lean_cos - sh_dx * lean_sin + waist_y
@@ -1155,15 +1165,15 @@ var/global/list/limb_tracks_moving = null
 		var/uc = cos(upper)
 		var/ex = el_dx * uc + el_dy * us + sx
 		var/ey = el_dy * uc - el_dx * us + sy
-		out["[s]_fore"] = limb_joint_matrix_xy(elbow_x, J.elbow_y, ex, ey, fore, 1, length)
+		out["[s]_fore"] = limb_joint_matrix_xy(elbow_x, J.elbow_y, ex, ey, fore, 1, fore_length)
 		var/fs = sin(fore)
 		var/fc = cos(fore)
-		var/fist_dy = fist_el * length
+		var/fist_dy = fist_el * fore_length
 		var/fx = fist_dy * fs + ex
 		var/fy = fist_dy * fc + ey
 		fists[s] = list(fx, fy)
 		if (has_spin)
-			var/hand_dy = hand_el * length
+			var/hand_dy = hand_el * fore_length
 			ends += list(list(sx, sy), list(hand_dy * fs + ex, hand_dy * fc + ey))
 		if (grip < 0)
 			out["[s]_held"] = out["torso"]
@@ -1172,7 +1182,7 @@ var/global/list/limb_tracks_moving = null
 		if (!hold)
 			continue
 		// At rest it hangs where the standing picture has it, and is in the hand once the arm has moved a little.
-		var/apart = max(0, 1 - (abs(P["[s]_arm"]) + abs(P["[s]_elbow"])) / 40)
+		var/apart = max(0, 1 - (abs(P["[s]_arm"]) + abs(P["[s]_elbow"]) + raised) / 40)
 		var/matrix/held
 		if (s in strapped)
 			// It stays upright, its middle on the forearm, wherever the arm goes.
@@ -1240,11 +1250,11 @@ var/global/list/limb_tracks_moving = null
 	// An arm with nothing to do stays where it rests, under the head or on the ground. One who lounges leans on an elbow unless both hands are wanted.
 	var/arms_rest = 0
 	for (var/s in list("r", "l"))
-		var/leans_on = s == "l" && low == "lounging" && abs(target["l_arm"]) <= abs(target["r_arm"])
+		var/leans_on = s == "l" && low == "lounging" && max(abs(target["l_arm"]), abs(target["l_ahead"])) <= max(abs(target["r_arm"]), abs(target["r_ahead"]))
 		if (!leans_on && !limb_arm_idle(target, s))
 			continue
 		arms_rest++
-		for (var/k in list("arm", "elbow", "ashort"))
+		for (var/k in list("arm", "elbow", "ashort", "ahead", "bend"))
 			P["[s]_[k]"] = seat_pose["[s]_[k]"]
 	// Whoever lies down does things lying, and nobody sits up for a breath.
 	if (lies || arms_rest == 2)
@@ -1254,11 +1264,11 @@ var/global/list/limb_tracks_moving = null
 
 /// TRUE when an arm, "r" or "l", hangs at rest in a pose, but for a breath or a shift of the weight.
 /proc/limb_arm_idle(list/pose, s)
-	return abs(pose["[s]_arm"]) <= 12 && abs(pose["[s]_elbow"]) <= 12
+	return abs(pose["[s]_arm"]) <= 12 && abs(pose["[s]_elbow"]) <= 12 && abs(pose["[s]_ahead"]) <= 12 && abs(pose["[s]_bend"]) <= 12
 
 /// The numbers of a pose that belong to the trunk, the head and the arms.
 /proc/limb_upper_numbers()
-	var/static/list/numbers = list("lean", "head", "nod", "tip", "twist", "r_arm", "r_elbow", "l_arm", "l_elbow", "r_ashort", "l_ashort", "r_aim", "l_aim", "r_angle", "l_angle", "r_slide", "l_slide")
+	var/static/list/numbers = list("lean", "head", "nod", "tip", "twist", "r_arm", "r_elbow", "l_arm", "l_elbow", "r_ashort", "l_ashort", "r_aim", "l_aim", "r_angle", "l_angle", "r_slide", "l_slide", "r_ahead", "l_ahead", "r_bend", "l_bend")
 	return numbers
 
 /// Moves the pieces to one pose for every side the body is seen from.
@@ -1582,6 +1592,10 @@ var/global/list/limb_tracks_moving = null
 		abs(target["r_arm"] + target["r_elbow"] - from["r_arm"] - from["r_elbow"]),
 		abs(target["l_arm"] - from["l_arm"]),
 		abs(target["l_arm"] + target["l_elbow"] - from["l_arm"] - from["l_elbow"]),
+		abs(target["r_ahead"] - from["r_ahead"]),
+		abs(target["r_ahead"] + target["r_bend"] - from["r_ahead"] - from["r_bend"]),
+		abs(target["l_ahead"] - from["l_ahead"]),
+		abs(target["l_ahead"] + target["l_bend"] - from["l_ahead"] - from["l_bend"]),
 		abs(target["r_leg"] - from["r_leg"]),
 		abs(target["r_leg"] + target["r_knee"] - from["r_leg"] - from["r_knee"]),
 		abs(target["l_leg"] - from["l_leg"]),

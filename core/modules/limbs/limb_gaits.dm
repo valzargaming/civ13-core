@@ -243,6 +243,7 @@ var/global/list/limb_gait_tracks = null
 ///   landing, loaded, leaving   degrees the knee is bent as the foot lands, more under the weight, and as it leaves
 ///   fold, lift, tuck   degrees the knee folds and the thigh rises on the way forward, and how much shorter the leg is then so that the toes clear the ground
 ///   arm, arm_middle, elbow, elbow_more   degrees an arm swings each way and about where, how far the elbow is bent and how much more in front
+///   out          from the front, degrees the arms are held away from the body
 ///   lean, twist  degrees the trunk leans forward, and the shoulders turn against the hips
 ///   reach, rise, sway   from the front, pixels a foot goes up and down the screen, how high it is picked up, and how far the hips go over the foot on the ground
 /proc/limb_step_size(gait)
@@ -250,11 +251,11 @@ var/global/list/limb_gait_tracks = null
 	if (!sizes)
 		sizes = list(
 			"walk" = list("ground" = 15, "round" = 4, "least" = 3, "most" = 5, "ahead" = 0.47, "landing" = 5, "loaded" = 12, "leaving" = 26, "fold" = 46, "lift" = 5, "tuck" = 0.09,
-				"arm" = 24, "arm_middle" = -3, "elbow" = 20, "elbow_more" = 9, "lean" = 2, "twist" = 7, "reach" = 1.7, "rise" = 2, "sway" = 0.5),
+				"arm" = 24, "arm_middle" = -3, "elbow" = 20, "elbow_more" = 9, "out" = 3, "lean" = 2, "twist" = 7, "reach" = 1.7, "rise" = 2, "sway" = 0.5),
 			"jog" = list("ground" = 16, "round" = 3.8, "least" = 2, "most" = 3, "ahead" = 0.45, "landing" = 10, "loaded" = 16, "leaving" = 26, "fold" = 84, "lift" = 16, "tuck" = 0.05,
-				"arm" = 32, "arm_middle" = -6, "elbow" = 74, "elbow_more" = 16, "lean" = 6, "twist" = 10, "reach" = 2, "rise" = 3.8, "sway" = 0.4),
+				"arm" = 32, "arm_middle" = -6, "elbow" = 74, "elbow_more" = 16, "out" = 9, "lean" = 6, "twist" = 10, "reach" = 2, "rise" = 3.8, "sway" = 0.4),
 			"sprint" = list("ground" = 17.5, "round" = 3, "least" = 2, "most" = 2, "ahead" = 0.43, "landing" = 10, "loaded" = 14, "leaving" = 30, "fold" = 98, "lift" = 34, "tuck" = 0,
-				"arm" = 44, "arm_middle" = -4, "elbow" = 84, "elbow_more" = 18, "lean" = 11, "twist" = 13, "reach" = 2.2, "rise" = 5, "sway" = 0.4))
+				"arm" = 44, "arm_middle" = -4, "elbow" = 84, "elbow_more" = 18, "out" = 12, "lean" = 11, "twist" = 13, "reach" = 2.2, "rise" = 5, "sway" = 0.4))
 	return sizes[gait]
 
 /// Returns how many keys of the round a foot is down for somebody with legs of leg pixels at a speed in pixels per tenth of a second: whatever brings the round nearest the easiest one.
@@ -319,7 +320,6 @@ var/global/list/limb_gait_tracks = null
 	var/side = facing & (EAST | WEST)
 	var/ahead = facing == EAST ? 1 : -1
 	var/near = facing == SOUTH ? 1 : -1
-	var/calm = gait == "walk"
 	var/list/P = list("steady" = 2)
 	for (var/s in list("r", "l"))
 		var/turned = angle + (s == "r" ? 270 : 90) // from when this foot lands
@@ -327,13 +327,15 @@ var/global/list/limb_gait_tracks = null
 		// The arm goes against the leg of its side, the forearm a little after it.
 		var/swing = -cos(turned)
 		var/late = -cos(turned - 25)
+		var/arm = step["arm_middle"] + step["arm"] * swing
+		var/elbow = step["elbow"] + step["elbow_more"] * late
 		if (side)
 			var/list/at = limb_step_leg(step, key, down, thigh, shin)
 			P["[s]_leg"] = at[1]
 			P["[s]_knee"] = at[2]
 			P["[s]_short"] = (1 - at[3]) * leg
-			P["[s]_arm"] = step["arm_middle"] + step["arm"] * swing
-			P["[s]_elbow"] = step["elbow"] + step["elbow_more"] * late
+			P["[s]_arm"] = arm
+			P["[s]_elbow"] = elbow
 			continue
 		// Towards or away from the viewer a step goes down and up the screen: evenly while the foot is down.
 		var/away = step["reach"] * leg / 11
@@ -346,9 +348,10 @@ var/global/list/limb_gait_tracks = null
 			var/knee = near > 0 ? up * part : 0
 			P["[s]_lift"] = knee
 			P["[s]_short"] = up - knee + near * away * cos(180 * part)
-		P["[s]_arm"] = calm ? 4 : (gait == "jog" ? 20 : 26)
-		P["[s]_elbow"] = (calm ? -2 : (gait == "jog" ? -34 : -50)) - (calm ? 3 : 10) * late * near
-		P["[s]_ashort"] = 0.9 * (1 + (calm ? 1 : 1.6) * swing * near)
+		// The same arms, seen from the front.
+		P["[s]_arm"] = step["out"]
+		P["[s]_ahead"] = arm
+		P["[s]_bend"] = elbow
 	if (side)
 		P["lean"] = step["lean"] * ahead
 		P["head"] = step["lean"] * -0.7 * ahead
