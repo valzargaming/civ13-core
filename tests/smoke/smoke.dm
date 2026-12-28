@@ -1632,6 +1632,12 @@ var/global/smoke_failed = FALSE
 	smoke_check(linker.user == busy_b, "a weak field that moved on ignores its old target's destruction")
 	qdel(busy_b)
 	smoke_check(isnull(linker.user) && !length(linker._weak_fields), "a weak field clears when its target is destroyed")
+	var/misspelt_field_failed = FALSE
+	try
+		linker.set_weak_field("no_such_field", linker)
+	catch
+		misspelt_field_failed = TRUE
+	smoke_check(misspelt_field_failed && !length(linker._weak_fields), "a misspelt weak field is a runtime error and notes nothing")
 	var/datum/lazy_list/crowd = new
 	var/obj/smoke_item/c1 = new(locate(2, 2, 1))
 	var/obj/smoke_item/c2 = new(locate(2, 3, 1))

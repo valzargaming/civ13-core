@@ -112,8 +112,7 @@ var/global/list/lazy_fields_to_adopt = null
 
 /// Sets the field named field to value and clears it when value is destroyed.
 /datum/proc/set_weak_field(field, datum/value)
-	if (!(field in vars))
-		CRASH("[type] has no field [field]")
+	// A misspelt field is a runtime error right here. "field in vars" would walk every variable of the owner.
 	var/datum/old = vars[field]
 	if (istype(old) && old != value)
 		_drop_weak_field(old, field)
