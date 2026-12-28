@@ -393,7 +393,8 @@ var/global/list/limb_gait_tracks = null
 		// The same arms, seen from the front.
 		P["[s]_arm"] = step["out"]
 		P["[s]_ahead"] = arm
-		P["[s]_bend"] = elbow
+		// From behind a hand that is brought up in front would show over the shoulder: it stays level with the elbow.
+		P["[s]_bend"] = near > 0 ? elbow : clamp(72 - arm, 0, elbow)
 	if (side)
 		P["lean"] = step["lean"] * ahead
 		P["head"] = step["lean"] * -0.7 * ahead

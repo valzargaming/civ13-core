@@ -1155,6 +1155,13 @@ var/global/list/limb_tracks_moving = null
 		var/raised = side ? 0 : abs(P["[s]_ahead"]) + abs(P["[s]_bend"])
 		if (raised)
 			var/list/seen = limb_arm_seen(P["[s]_arm"], P["[s]_elbow"], P["[s]_ahead"], P["[s]_bend"], facing == SOUTH)
+			if (facing == NORTH && cos(seen[2]) < 0 && P["[s]_elbow"] < 20 && !P["r_aim"] && !P["l_aim"] && !P["x"] && !P["y"])
+				// From behind a hand held before the chest would show as a scrap over the shoulder. It is drawn level with the elbow, unless it is on a handle or a thing.
+				var/hand_far = (fist_el + hand_el) / 2 * seen[4]
+				var/hand_up = el_sh * seen[3] * cos(seen[1]) + hand_far * cos(seen[2])
+				if (hand_up > -2.2 && hand_up < 1.5 && -el_sh * seen[3] * sin(seen[1]) - hand_far * sin(seen[2]) < 2.5)
+					var/raise = min(P["[s]_ahead"], 45)
+					seen = limb_arm_seen(P["[s]_arm"], P["[s]_elbow"], raise, min(P["[s]_bend"], 72 - raise), FALSE)
 			upper = lean + sgn * seen[1]
 			fore = lean + sgn * seen[2]
 			fore_length *= seen[4]

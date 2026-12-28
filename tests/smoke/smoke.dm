@@ -1190,9 +1190,12 @@ var/global/smoke_failed = FALSE
 /// Returns what is wrong with the arms of a pose seen from the front or from behind, or null. side is the pose of the same moment side on.
 /proc/smoke_arms_fault(obj/effect/limb_rig/R, facing, list/P, list/side)
 	R.facing = facing
+	var/behind = facing == NORTH
+	var/datum/limb_joints/J = R.joints
 	var/list/pieces = R.work_out_pose(P)
 	for (var/s in list("r", "l"))
-		if (abs(P["[s]_ahead"] - side["[s]_arm"]) > 0.01 || abs(P["[s]_bend"] - side["[s]_elbow"]) > 0.01)
+		// From behind an elbow can be bent less, so that no scrap of the hand shows over the shoulder.
+		if (abs(P["[s]_ahead"] - side["[s]_arm"]) > 0.01 || P["[s]_bend"] > side["[s]_elbow"] + 0.01 || (!behind && P["[s]_bend"] < side["[s]_elbow"] - 0.01))
 			return "the [s] arm is another than side on"
 		if (P["[s]_bend"] < 0 || P["[s]_bend"] > 125)
 			return "the [s] elbow bends past its limit"
@@ -1201,8 +1204,14 @@ var/global/smoke_failed = FALSE
 		var/up = -M.e
 		var/out = -M.b * ((s == "r") == (facing == SOUTH) ? -1 : 1)
 		var/raised = P["[s]_ahead"] + P["[s]_bend"]
-		if (raised > 115 ? up < 0 : (raised < 65 && up > 0))
+		if (raised > 115 ? up < (behind ? -0.2 : 0) : (raised < 65 && up > 0))
 			return "the [s] forearm points the wrong way up"
+		if (behind && !P["r_aim"])
+			var/hand_up = M.e * ((J.hand_y + J.fist_y) / 2 - J.elbow_y)
+			var/matrix/upper = pieces["[s]_upper"]
+			var/over = hand_up + upper.e * (J.elbow_y - J.shoulder_y)
+			if (hand_up > 0.6 && over > -1.8 && over < 1.2 && out < 0.3)
+				return "a scrap of the [s] hand shows over the shoulder"
 		if (P["[s]_bend"] > 45 && abs(P["[s]_arm"]) < 10 && out > 0.05)
 			return "the [s] forearm folds outwards"
 	return null
@@ -1276,7 +1285,7 @@ var/global/smoke_failed = FALSE
 	// From the front and from behind, an elbow bends as it does side on.
 	odd = list()
 	for (var/facing in list(SOUTH, NORTH))
-		for (var/gait in list("walk", "jog", "sprint"))
+		for (var/gait in list("walk", "jog", "sprint", "sneak"))
 			for (var/i = 0 to LIMB_KEYS - 1)
 				var/fault = smoke_arms_fault(R, facing, limb_step_pose(gait, i * 360 / LIMB_KEYS, facing, 3, tall), limb_step_pose(gait, i * 360 / LIMB_KEYS, EAST, 3, tall))
 				if (fault)
