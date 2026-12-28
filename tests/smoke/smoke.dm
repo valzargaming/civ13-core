@@ -966,6 +966,69 @@ var/global/smoke_tracks_watched = FALSE
 /obj/effect/limb_rig/smoke/watched()
 	return !hidden
 
+/mob/smoke_dancer
+	var/at_ease = FALSE
+
+/obj/effect/limb_rig/smoke/breathes()
+	var/mob/smoke_dancer/M = owner
+	return M?.at_ease
+
+/// Whoever stands about breathes, until something else moves the limbs.
+/proc/smoke_breath()
+	var/mob/smoke_dancer/idler = new(locate(2, 3, 1))
+	idler.dir = SOUTH
+	smoke_check(!idler.limbs_breathe() && isnull(idler.limb_rig), "nobody breathes whose game doesn't say so")
+	idler.at_ease = TRUE
+	smoke_check(idler.limbs_breathe() && idler.limb_rig.breathing && idler.limb_rig.mode == LIMBS_IDLE, "whoever stands about breathes")
+	smoke_check(!idler.alpha && limbs_own_alpha(idler) == 255 && limbs_own_alpha(image(null)) == 255, "and is as solid as before to whoever asks")
+	var/obj/effect/limb_rig/rig = idler.limb_rig
+	var/datum/limb_joints/J = rig.joints
+	var/list/still = list("r_thigh", "l_thigh", "r_shin", "l_shin", "r_skirt", "l_skirt")
+	for (var/way in list(NORTH, EAST, SOUTH, WEST))
+		rig.face_all(way)
+		var/list/full = rig.pose_matrices(limb_breath_poses()[limb_breath_levels().Find(1)])
+		for (var/joint in still)
+			if (full[joint] && !smoke_same_matrix(full[joint], matrix()))
+				smoke_check(FALSE, "[joint] stays where it is in a breath")
+		var/list/waist = limb_put(full["torso"], J.middle, J.waist_y)
+		var/list/shoulder = limb_put(full["torso"], J.middle, J.shoulder_y)
+		var/list/arm = limb_put(full["r_upper"], J.hand_x("r", way), J.shoulder_y)
+		var/list/neck = limb_put(full["head"], J.middle, J.neck_y)
+		smoke_check(abs(waist[2] - J.waist_y) < 0.01 && shoulder[2] - J.shoulder_y > 0.5 && abs(shoulder[2] - J.shoulder_y - (arm[2] - J.shoulder_y)) < 0.01 && neck[2] - J.neck_y > 0.5, "a breath lifts the shoulders, the arms and the head from the waist up (facing [way]: [shoulder[2] - J.shoulder_y], [arm[2] - J.shoulder_y], [neck[2] - J.neck_y])")
+	rig.breath_start = world.time + 5
+	idler.dir = NORTH
+	idler.limbs_turned()
+	smoke_check(rig.breath_phase() == 0 && rig.loop_running && rig.facing == NORTH, "whoever turns while the chest still fills for the first round goes on from its first key")
+	rig.breath_start = world.time
+	idler.dir = EAST
+	idler.limbs_turned()
+	sleep(20)
+	var/obj/effect/limb_rig/turned = rig.seen_from(90)
+	smoke_check(rig.breathing && rig.loop_running && rig.facing == EAST && turned.breathing && turned.loop_running && !(rig.appearance_flags & KEEP_TOGETHER) == rig.cut_up, "a breath goes round and round, from every side")
+	smoke_check(idler.limbs_moved("walk", 32, 0, 3) && rig.mode == LIMBS_GAIT && !rig.breathing && !turned.breathing && (rig.appearance_flags & KEEP_TOGETHER), "a step ends it")
+	sleep(20)
+	smoke_check(idler.limb_rig == rig && rig.breathing, "and whoever stops walking breathes again")
+	idler.at_ease = FALSE
+	sleep(4)
+	smoke_check(QDELETED(rig) && isnull(idler.limb_rig) && idler.alpha == 255, "the limbs go once nobody should be seen to breathe")
+	idler.at_ease = TRUE
+	idler.limbs_breathe()
+	idler.alpha = 90
+	sleep(25)
+	smoke_check(isnull(idler.limb_rig) || idler.limb_rig.kept_alpha == 90, "a body made faint while it breathes stays as faint")
+	var/list/paces = list()
+	var/list/crowd = list()
+	for (var/i = 1 to 12)
+		var/mob/smoke_dancer/one = new(locate(2, 3, 1))
+		one.at_ease = TRUE
+		one.limbs_breathe()
+		paces["[one.limb_rig.breath_round]"] = TRUE
+		crowd += one
+	smoke_check(paces.len > 1, "a crowd doesn't breathe in step")
+	crowd += idler
+	for (var/mob/one in crowd)
+		qdel(one)
+
 /obj/effect/limb_rig/smoke/on_cut_state_changed(is_cut)
 	LAZYADD(cut_events, is_cut)
 
@@ -2296,6 +2359,7 @@ var/global/smoke_failed = FALSE
 	qdel(out_of_sight)
 	smoke_floor()
 	smoke_steps()
+	smoke_breath()
 	rig = dancer.limbs()
 	rig.once(list(list(5, "ease", limb_pose(ra = 120))))
 	smoke_check(rig.mode == LIMBS_ONCE && !dancer.limbs_moved("walk", 0, 32, 5), "a step does not break off a movement")

@@ -343,6 +343,9 @@
 		else
 			show_due_cuts()
 		gait_loop(main.gait_phase(), main.gait_round, main.arms_busy())
+	else if (looping && breathing)
+		unseen = FALSE
+		breath_loop(main.breath_phase(), main.breath_round)
 	else
 		catch_up()
 		move_now = going_on
@@ -360,6 +363,7 @@
 		else
 			render_target = null
 			appearance_flags &= ~KEEP_APART
+			group_pieces()
 		if (!by && !hung)
 			hang(TRUE)
 			resume(src)
@@ -369,6 +373,7 @@
 	render_target = "*limb-rig-\ref[src]"
 	// Without this the picture leaves out how the mob itself lies or leans.
 	appearance_flags |= KEEP_APART
+	group_pieces()
 
 /// Takes over what the first rig is doing. A game's rig adds whatever its own poses go by.
 /obj/effect/limb_rig/proc/follow(obj/effect/limb_rig/main)
@@ -377,6 +382,7 @@
 	wrist = main.wrist
 	gait = main.gait
 	gait_down = main.gait_down
+	breathing = main.breathing
 	routine = main.routine
 	rounds = main.rounds
 	base_layer = main.base_layer
@@ -415,6 +421,8 @@
 	face(way)
 	if (mode == LIMBS_GAIT && gait)
 		gait_loop(main.gait_phase(), main.gait_round, main.arms_busy())
+	else if (breathing && main.loop_running)
+		breath_loop(main.breath_phase(), main.breath_round)
 	else
 		settle()
 		if (main_move)

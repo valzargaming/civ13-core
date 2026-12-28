@@ -34,6 +34,7 @@
 #include "core\modules\limbs\limb_between_cuts.dm"
 #include "core\modules\limbs\limb_cuts.dm"
 #include "core\modules\limbs\limb_gaits.dm"
+#include "core\modules\limbs\limb_breath.dm"
 #include "core\modules\limbs\limb_views.dm"
 #include "core\modules\limbs\limb_between.dm"
 #include "core\modules\limbs\limb_held.dm"

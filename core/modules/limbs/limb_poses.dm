@@ -20,6 +20,7 @@
 //   gather  how far a skirt is folded down on the ground, 0 to 1 (limb_moves_floor.dm)
 //   steady  1 keeps the trunk level however the legs bend, with the legs stretched to reach the ground; 2 only keeps it level
 //   float   1 turns about the waist in mid-air instead of being set down on the ground
+//   breath  how far the chest is filled, 0 to 1 (limb_breath.dm)
 //   tip     degrees a thing that is kept level in the hand (level_hand) is tipped towards the mouth
 //   r_aim, l_aim      1 points a held thing where the angle says instead of along the forearm (held_pointed, for games that have it)
 //   r_angle, l_angle  where it points: 0 the way the body faces, 90 straight up side on or out to that hand's side from the front, minus the other way
@@ -29,15 +30,15 @@
 /proc/limb_pose_numbers()
 	var/static/list/numbers = list("hip", "lean", "head", "nod", "r_arm", "r_elbow", "l_arm", "l_elbow", "r_leg", "r_knee", "l_leg", "l_knee",
 		"hop", "flare", "x", "y", "spin", "squash", "r_short", "l_short", "r_ashort", "l_ashort", "r_lift", "l_lift", "steady", "swish", "float", "tip",
-		"r_aim", "l_aim", "r_angle", "l_angle", "gather", "r_slide", "l_slide", "twist", "r_ahead", "l_ahead", "r_bend", "l_bend")
+		"r_aim", "l_aim", "r_angle", "l_angle", "gather", "r_slide", "l_slide", "twist", "r_ahead", "l_ahead", "r_bend", "l_bend", "breath")
 	return numbers
 
 /// Returns a text that is the same for two poses that look the same.
 /proc/limb_pose_key(list/P)
-	var/static/empty_key = "                                       "
+	var/static/empty_key = "                                        "
 	if (!P || !P.len)
 		return empty_key
-	return "[P["hip"]] [P["lean"]] [P["head"]] [P["nod"]] [P["r_arm"]] [P["r_elbow"]] [P["l_arm"]] [P["l_elbow"]] [P["r_leg"]] [P["r_knee"]] [P["l_leg"]] [P["l_knee"]] [P["hop"]] [P["flare"]] [P["x"]] [P["y"]] [P["spin"]] [P["squash"]] [P["r_short"]] [P["l_short"]] [P["r_ashort"]] [P["l_ashort"]] [P["r_lift"]] [P["l_lift"]] [P["steady"]] [P["swish"]] [P["float"]] [P["tip"]] [P["r_aim"]] [P["l_aim"]] [P["r_angle"]] [P["l_angle"]] [P["gather"]] [P["r_slide"]] [P["l_slide"]] [P["twist"]] [P["r_ahead"]] [P["l_ahead"]] [P["r_bend"]] [P["l_bend"]]"
+	return "[P["hip"]] [P["lean"]] [P["head"]] [P["nod"]] [P["r_arm"]] [P["r_elbow"]] [P["l_arm"]] [P["l_elbow"]] [P["r_leg"]] [P["r_knee"]] [P["l_leg"]] [P["l_knee"]] [P["hop"]] [P["flare"]] [P["x"]] [P["y"]] [P["spin"]] [P["squash"]] [P["r_short"]] [P["l_short"]] [P["r_ashort"]] [P["l_ashort"]] [P["r_lift"]] [P["l_lift"]] [P["steady"]] [P["swish"]] [P["float"]] [P["tip"]] [P["r_aim"]] [P["l_aim"]] [P["r_angle"]] [P["l_angle"]] [P["gather"]] [P["r_slide"]] [P["l_slide"]] [P["twist"]] [P["r_ahead"]] [P["l_ahead"]] [P["r_bend"]] [P["l_bend"]] [P["breath"]]"
 
 /// Returns TRUE for the joints of the trunk, the head and the arms, which can do one thing while the legs do another.
 /proc/limb_upper(joint)
