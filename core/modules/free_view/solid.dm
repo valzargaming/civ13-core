@@ -13,6 +13,7 @@
 #define SOLID_TABLE_UP 9 // default height of a table top from the floor
 #define SOLID_LEGS 5 // default rows sliced for legs on beds/tables
 #define SOLID_SEEN 0.03 // sine threshold for visible face directions
+#define SOLID_DOOR_OUT 15.9 // pixels from the middle of its tile to a door in a wall
 #define SOLID_REC_LOOK 1
 #define SOLID_REC_KEY 2
 #define SOLID_REC_PIECES 3
@@ -516,9 +517,20 @@ var/global/list/tilt_seat_cache = null // lazy: chair/stool slices
 /datum/free_view/proc/door_pieces(atom/A, seen, lift, storey)
 	if (door_in_wall(A) || (fv_has_reader() && storey > round(tilt_cut(map_turn_atom_turf(A)))))
 		return list(blank_piece(A))
-	var/turned = door_way(A) == SOUTH ? (seen & SOUTH ? 1 : -1) : (seen & EAST ? 1 : -1)
-	var/list/place = door_way(A) == SOUTH ? upright_place(0, 0, turned, 0) : upright_place(0, 0, 0, turned)
-	return list(solid_piece(A, A, null, null, place, lift, TILT_DOOR, storey, 0, 0, TRUE))
+	var/way = door_way(A)
+	var/turned = way == SOUTH ? (seen & SOUTH ? 1 : -1) : (seen & EAST ? 1 : -1)
+	// The frame sits in the wall's near side, where the shut door is drawn, and joins the wall on both sides of it.
+	var/out = door_framed(A, way) ? SOLID_DOOR_OUT : 0
+	var/list/place = way == SOUTH ? upright_place(0, -out * turned, turned, 0) : upright_place(out * turned, 0, 0, turned)
+	return list(solid_piece(A, A, null, null, place, lift, TILT_DOOR, storey, 0, out ? 0.45 : 0, TRUE))
+
+/// Returns TRUE when a wall that a door facing way goes through stands beside it, up or cut low.
+/datum/free_view/proc/door_framed(atom/A, way)
+	var/turf/T = map_turn_atom_turf(A)
+	if (!fv_has_reader() || !T)
+		return FALSE
+	var/s = max(0, fv_storey_of(A))
+	return way == SOUTH ? walled(get_step(T, EAST), s) || walled(get_step(T, WEST), s) : walled(get_step(T, NORTH), s) || walled(get_step(T, SOUTH), s)
 
 /// Builds custom mesh pieces declared via fv_solid_own_faces(A).
 /datum/free_view/proc/own_pieces(atom/A, seen, lift, storey)
@@ -667,7 +679,7 @@ var/global/list/tilt_seat_cache = null // lazy: chair/stool slices
 	else
 		key += ",0"
 	if (shape == TILT_SHAPE_DOOR)
-		key += ",[A.density],[fv_door_looks_shut(A)],[door_in_wall(A)],[door_way(A)],[fv_has_reader() ? fv_storey_of(A) > round(tilt_cut(map_turn_atom_turf(A))) : 0]"
+		key += ",[A.density],[fv_door_looks_shut(A)],[door_in_wall(A)],[door_way(A)],[door_framed(A, door_way(A))],[fv_has_reader() ? fv_storey_of(A) > round(tilt_cut(map_turn_atom_turf(A))) : 0]"
 	var/extra_k = fv_solid_extra_key(A, shape)
 	if (extra_k)
 		key += extra_k
@@ -745,6 +757,7 @@ var/global/list/tilt_seat_cache = null // lazy: chair/stool slices
 #undef SOLID_TABLE_UP
 #undef SOLID_LEGS
 #undef SOLID_SEEN
+#undef SOLID_DOOR_OUT
 #undef SOLID_REC_LOOK
 #undef SOLID_REC_KEY
 #undef SOLID_REC_PIECES

@@ -2105,13 +2105,23 @@ var/global/list/free_view_avg_colours = null
 	var/list/angles = leg_angles()
 	var/off = off_quarter(bearing_now())
 	var/way = way_drawn(A, off || angles.len > 1 || owner.view_squash != 1)
-	if (!way || (owner.view_squash != 1 && fv_solid_shape(A)))
+	if (!way)
+		return
+	var/shape = owner.view_squash != 1 ? fv_solid_shape(A) : 0
+	if (shape && (solids[A] || !centre || raised_for != order_key()))
 		return
 	if (owner.view_squash != 1 && isturf(A.loc) && left_out(A, A.loc))
 		var/list/none = list(blank_piece(A)[1], FREE_PIC_NONE, A.dir, FALSE, 0, null)
 		owner.images += none[FREE_PIC_IMAGE]
 		shown[A] = none
 		beams_update()
+		return
+	if (shape)
+		var/list/fresh = list()
+		var/list/gone = list() // a door takes the place of the wall that was drawn round it
+		solid_look(A, shape, sides_seen(), solids, angles, leg_each(angles), raised_sets_for(angles), fresh, gone, FALSE)
+		owner.images -= gone
+		owner.images += fresh
 		return
 	var/list/pic = way == FREE_VIEW_STANDS ? standing_picture(A) : lying_picture(A, TRUE)
 	if (way == FREE_VIEW_STANDS)
@@ -2383,6 +2393,7 @@ var/global/free_view_lying_count = 0
 /datum/free_view/proc/creature_picture(mob/M)
 	var/image/I = creatures[M]
 	var/run = !I
+	var/stepping = FALSE
 	if (!I)
 		I = M.creature_depth_picture(core_hooks().creature_depth_top(owner))
 		I.render_source = null
@@ -2394,7 +2405,11 @@ var/global/free_view_lying_count = 0
 		creatures[M] = I
 		person_sources -= M
 	else if (owner.view_squash != 1 && lifts[M] != lift_of(M))
-		run = TRUE
+		// Whoever has just stepped is drawn on the way there at the end of the tick, and goes up or down on that way (straight_shift()).
+		if (straight && straight_at[M] && free_view_moved && free_view_moved[M] && !fv_atom_climbing(M))
+			stepping = TRUE
+		else
+			run = TRUE
 	var/was_between_bed = owner.view_squash != 1 && fv_bed_lying(M) && creature_is_between_limb(M)
 	if (!person_busy || !person_sources[M])
 		aim_person(M, I, null, null, null, null, FALSE)
@@ -2410,7 +2425,6 @@ var/global/free_view_lying_count = 0
 		I.pixel_x = want_px
 		I.pixel_y = want_py
 		run = TRUE
-	lifts[M] = lift_of(M)
 	if (!straight_at[M])
 		straight_at[M] = free_view_place(M)
 	var/raised = owner.view_squash != 1 && !fv_under_vehicle_roof(M)
@@ -2431,6 +2445,8 @@ var/global/free_view_lying_count = 0
 		I.layer = want
 		if (raised && order_leg && world.time < turn_start + turn_time)
 			run = TRUE
+	if (run || !stepping)
+		lifts[M] = lift_of(M)
 	if (run)
 		var/list/angles = leg_angles()
 		run_creature(M, I, angles, leg_each(angles), list())
