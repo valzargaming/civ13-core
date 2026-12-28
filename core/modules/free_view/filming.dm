@@ -119,7 +119,7 @@
 	P.alpha = 0
 	cover_plane(core_hooks().free_view_hud_plane() + 1)
 
-/// Restores the previously hidden HUD plane master and returns edge masks to hud_plane.
+/// Restores the previously hidden HUD plane master and returns edge masks to their own plane.
 /datum/film_camera/proc/show_buttons()
 	var/atom/movable/P = hidden_plane_ref ? hidden_plane_ref.resolve() : null
 	hidden_plane_ref = null
@@ -127,7 +127,7 @@
 		P.alpha = 255
 	if (hid_buttons)
 		hid_buttons = FALSE
-		cover_plane(core_hooks().free_view_hud_plane())
+		cover_plane(core_hooks().free_view_edge_plane())
 
 /// Moves the active /datum/map_turn/free_view edge masks to plane number.
 /datum/film_camera/proc/cover_plane(number)

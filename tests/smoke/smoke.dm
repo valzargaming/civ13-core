@@ -4047,7 +4047,14 @@ var/global/smoke_failed = FALSE
 	mt.mock_planes = list(-2, 0, 20)
 	mt_masters = mt.masters(null)
 	smoke_check(QDELETED(mt_pruned) && isnull(mt.own["-1"]) && mt_masters.len == 1, "map_turn masters() prunes stale owned plane masters when turned_planes() shrinks")
+	mt.mock_planes = list(-2, 20)
+	mt.mock_rest = 64
+	mt.draw(null, 45, 0)
+	smoke_check(!(existing_master in mt.turned) && existing_master.transform.a == 64 && existing_master.transform.b == 0, "map_turn draw() gives a master that left turned_planes() its unturned_matrix()")
+	mt.mock_rest = 1
 	mt.mock_planes = list(-2, -1, 0, 20)
+	mt.draw(null, 45, 0)
+	smoke_check((existing_master in mt.turned) && abs(existing_master.transform.a - cos(45)) < 0.01, "map_turn draw() turns a master again once its plane is back in turned_planes()")
 	mt.masters(null)
 	var/atom/movable/smoke_plane_host/hud_edge = new(null)
 	hud_edge.screen_loc = "WEST+1:4,SOUTH+1:2"
@@ -5312,6 +5319,7 @@ var/global/list/smoke_heap_log = null
 /atom/movable/smoke_plane_host
 
 /datum/map_turn/smoke
+	var/mock_rest = 1 // how much an unturned master is enlarged
 	var/list/mock_existing = null
 	var/list/mock_planes = null
 	var/atom/movable/pinned_atom = null
@@ -5329,6 +5337,9 @@ var/global/list/smoke_heap_log = null
 
 /datum/map_turn/smoke/turned_planes()
 	return mock_planes
+
+/datum/map_turn/smoke/unturned_matrix(atom/movable/P)
+	return matrix(mock_rest, 0, 0, 0, mock_rest, 0)
 
 /datum/map_turn/smoke/hud_plane()
 	return 20
