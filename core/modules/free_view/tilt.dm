@@ -223,6 +223,19 @@ var/global/list/tilt_wall_direct_overlays = null // lazy: 1-pass BLEND_DEFAULT w
 	M.layer = FLOAT_LAYER
 	return M
 
+/// Returns the two layers of a floor with picture floor_info in light colour: the light is multiplied over the picture.
+/// The other way round, a picture the client is still loading would leave a white floor in every lamp's light for a moment.
+/proc/tilt_floor_layers(list/floor_info, colour, tiles_ic = null)
+	var/mutable_appearance/light = tilt_face(colour, tiles_ic)
+	light.blend_mode = BLEND_MULTIPLY
+	var/mutable_appearance/M = new
+	M.icon = floor_info[1]
+	M.color = floor_info[2]
+	M.appearance_flags = RESET_COLOR
+	M.plane = FLOAT_PLANE
+	M.layer = FLOAT_LAYER - 1 // under the light, which stays the first in the list
+	return list(light, M)
+
 /// Converts piece I to a 2-pass faced image and appends multiply overlay M.
 /proc/tilt_cover(image/free_view_picture/I, mutable_appearance/M, tiles_ic = null)
 	if (!I.faced)
@@ -270,16 +283,7 @@ var/global/list/tilt_wall_direct_overlays = null // lazy: 1-pass BLEND_DEFAULT w
 			I.icon = null
 			I.icon_state = ""
 			I.color = null
-			var/mutable_appearance/FM = new
-			FM.icon = I.floor_info[1]
-			FM.color = I.floor_info[2]
-			FM.appearance_flags = RESET_COLOR
-			FM.blend_mode = BLEND_MULTIPLY
-			FM.plane = FLOAT_PLANE
-			FM.layer = FLOAT_LAYER
-			I.overlays = list(tilt_face(colour, tiles_ic), FM)
-		else
-			I.overlays = list(tilt_face(colour, tiles_ic)) + tilt_laid(I)
+		I.overlays = tilt_floor_layers(I.floor_info, colour, tiles_ic)
 		return
 	if (istype(I) && I.tex_info)
 		var/flat_t = istext(colour) ? colour : tilt_uniform_rgb(colour)
@@ -394,6 +398,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	var/hall_read = 0
 	var/raised_for = null
 	var/list/lights = null // turf = hex light color
+	var/list/floors_sent = null // lazy: floor picture = TRUE for those sent ahead of time
 	var/lights_at = 0
 	var/lights_sky_changed_at = 0
 	var/lights_sky = null
@@ -1252,6 +1257,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	var/was_ceiling = view_ceiling
 	var/was_hall = in_hall
 	var/storey = fv_own_storey()
+	climbed_from = storey > view_storey && fv_climbed() ? view_storey : null
 	if (storey != view_storey)
 		view_storey = storey
 		draw()
@@ -1487,7 +1493,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 				if (!(same_ones && same_ones[piece[1]]))
 					gone += piece[1]
 		else if (carrier == T && cuts_were && cuts_were[T] < cut)
-			swap_pieces(null, pieces, null, cuts_were[T], cut, gone)
+			swap_pieces(null, pieces, null, isnull(cuts_were[T]) && !isnull(climbed_from) ? climbed_from + 0.5 : cuts_were[T], cut, gone)
 		if (had)
 			raised -= T
 		raised[T] = list(key, pieces, made_from, 0, cut, world.time, quarter, seen_sides)
@@ -2243,6 +2249,12 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			I.icon_state = ""
 			I.color = tilt_lit(look.color, flat)
 			return
+		I.overlays = tilt_floor_layers(I.floor_info, I.color, fv_tiles_ic)
+		I.faced = TRUE
+		I.icon = null
+		I.icon_state = ""
+		I.color = null
+		return
 	var/mutable_appearance/M = new
 	M.icon = fpic
 	M.color = look.color
@@ -2251,6 +2263,23 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	M.plane = FLOAT_PLANE
 	M.layer = FLOAT_LAYER
 	tilt_cover(I, M, fv_tiles_ic)
+
+/// Sends the client the pictures of these floors, which it may see soon, such as those a stair leads up to.
+/// Returns FALSE while there is nowhere to hide them on its screen.
+/datum/free_view/proc/floors_ahead(list/floors)
+	var/datum/map_turn/free_view/T = fv_get_turner()
+	if (!istype(T) || !T.grown_view)
+		return FALSE
+	var/list/pictures = list()
+	for (var/atom/A as anything in floors)
+		var/atom/look = fv_floor_look(A)
+		var/icon/fpic = tilt_floor_picture(look, fv_tiles_ic)
+		if (floors_sent && floors_sent[fpic])
+			continue
+		LAZYSET(floors_sent, fpic, TRUE)
+		pictures += image(fpic)
+	T.send_ahead(pictures, TRUE)
+	return TRUE
 
 /// Cached per-look check for whether atom A is a floor cover laid on an upper storey.
 /datum/free_view/proc/floor_up(atom/A)
