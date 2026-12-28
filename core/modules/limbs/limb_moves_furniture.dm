@@ -101,12 +101,12 @@
 		if ("pump handle")
 			// A long handle: down with the weight on it, and up.
 			var/list/up = list(limb_pose(ra = 112, re = 14, la = 104, le = 18, lean = 1), limb_pose(ra = 60, re = 80, la = 56, le = 84), limb_pose(ra = 136, re = -24, la = 128, le = -30))
-			var/list/down = list(limb_pose(ra = 46, re = 14, la = 40, le = 18, rl = 14, rk = -24, ll = -4, lk = -20, lean = 18, head = -4), limb_pose(ra = 24, re = -54, la = 24, le = -54, rl = 14, rk = -28, ll = 14, lk = -28, nod = 2), limb_pose(ra = 72, re = -64, la = 72, le = -64, rl = 14, rk = -28, ll = 14, lk = -28, nod = 0.8))
+			var/list/down = list(limb_pose(ra = 46, re = 14, la = 40, le = 18, rl = 15, rk = -30, ll = 13, lk = -26, lean = 18, head = -4), limb_pose(ra = 24, re = -54, la = 24, le = -54, rl = 14, rk = -28, ll = 14, lk = -28, nod = 2), limb_pose(ra = 72, re = -64, la = 72, le = -64, rl = 14, rk = -28, ll = 14, lk = -28, nod = 0.8))
 			return list(list(1.8, "out") + up) + limb_swings(down, up, 2, 2.4)
 		if ("pull rope")
 			// Reached for overhead and dragged down, hand under hand.
 			var/list/up = list(limb_pose(ra = 158, re = 10, la = 140, le = 20, head = -5), limb_pose(ra = 160, re = 18, la = 150, le = 30, nod = -0.6), limb_pose(ra = 162, re = 6, la = 154, le = 14, nod = -0.4))
-			var/list/down = list(limb_pose(ra = 70, re = 60, la = 58, le = 70, rl = 18, rk = -34, ll = 4, lk = -28, lean = 10), limb_pose(ra = 34, re = -116, la = 34, le = -100, rl = 16, rk = -32, ll = 16, lk = -32, nod = 1.4), limb_pose(ra = 58, re = -96, la = 52, le = -90, rl = 16, rk = -32, ll = 16, lk = -32, nod = 0.8))
+			var/list/down = list(limb_pose(ra = 70, re = 60, la = 58, le = 70, rl = 18, rk = -36, ll = 16, lk = -32, lean = 10), limb_pose(ra = 34, re = -116, la = 34, le = -100, rl = 16, rk = -32, ll = 16, lk = -32, nod = 1.4), limb_pose(ra = 58, re = -96, la = 52, le = -90, rl = 16, rk = -32, ll = 16, lk = -32, nod = 0.8))
 			return list(list(2, "out") + up, list(2.2, "in") + down, list(2.6, "ease") + up, list(2.2, "in") + down, list(1, "line") + down)
 		if ("press down")
 			// A bar or a plate brought down with both arms.
