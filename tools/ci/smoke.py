@@ -142,6 +142,7 @@ var/global/smoke_ext_failed = FALSE
 	ext_test_fog_view()
 	ext_test_side_tabs()
 	ext_test_typed_walk()
+	ext_test_places()
 
 /proc/ext_test_body_motion()
 	ext_check(body_motion_matrix_same(matrix(), matrix()), "body_motion_matrix_same identity")
@@ -348,6 +349,51 @@ var/global/smoke_ext_failed = FALSE
 /datum/discord_activity/ext_probe/page_act(datum/discord_watch/W, mob/M, part, value)
 	chosen = "[part]=[value] by [usr == M]"
 	return TRUE
+
+/datum/discord_activity/ext_probe/var/doorway = FALSE
+
+/datum/discord_activity/ext_probe/page_place(datum/discord_watch/W, mob/M)
+	return doorway ? FALSE : list("id" = "[M.x]", "name" = "Place [M.x]", "ways" = list(list("n", "north door")))
+
+/datum/discord_activity/ext_probe/page_way(datum/discord_watch/W, mob/M, key)
+	chosen = "way [key]"
+	return TRUE
+
+/proc/ext_test_places()
+	var/datum/discord_activity/ext_probe/A = new
+	var/datum/discord_watch/W = new
+	var/mob/ext_mob/M = new(locate(3, 3, 1))
+	var/mob/ext_mob/other = new(locate(4, 3, 1))
+	var/list/state = list()
+	A.add_page_news(W, M, state)
+	ext_check(isnull(state["place"]), "the plain page is told no place")
+	W.open_side_tab("")
+	W.near = alist()
+	W.near[M] = 1
+	W.near[other] = 2
+	A.add_page_news(W, M, state)
+	ext_check(state["place"]["name"] == "Place 3" && json_encode(state["beings"]) == "\[2]", "the place and who is in sight are told: [json_encode(state)]")
+	W.panel_due = 0
+	state = list()
+	ext_check(!A.add_page_news(W, M, state) && !state.len, "a place is told once")
+	M.loc = locate(5, 3, 1)
+	A.doorway = TRUE
+	W.panel_due = 0
+	A.add_page_news(W, M, state)
+	ext_check(!state.len, "a doorway stays with the last place")
+	M.loc = locate(6, 3, 1)
+	A.doorway = FALSE
+	W.panel_due = 0
+	A.add_page_news(W, M, state)
+	ext_check(state["place"]["id"] == "6", "the next place is told after a step")
+	ext_check(A.page_input(W, M, list("do" = "set", "part" = "way", "value" = "n")) && A.chosen == "way n", "a way is walked by its key")
+	A.chosen = null
+	ext_check(!A.page_input(W, M, list("do" = "set", "part" = "way", "value" = 7)) && isnull(A.chosen), "a key is text")
+	ext_check(!A.page_input(W, M, list("do" = "set", "part" = "detail", "value" = "x")), "no such detail")
+	qdel(W)
+	qdel(M)
+	qdel(other)
+	qdel(A)
 
 /proc/ext_test_side_tabs()
 	var/datum/discord_activity/ext_probe/A = new

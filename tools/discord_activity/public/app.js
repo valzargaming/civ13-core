@@ -114,7 +114,7 @@ function fineness(now) {
 
 function draw(now) {
   requestAnimationFrame(draw);
-  if (!scene.center || $('live').hidden) return;
+  if (!scene.center || $('live').hidden || !canvas.clientWidth) return; // the story alone shows no picture
   if (drawer) {
     if (!changed || drawer.busy) return;
     drawer.busy = true;
