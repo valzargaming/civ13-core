@@ -125,8 +125,6 @@
 		hill_plane_num = core_hooks().free_view_hill_plane()
 	ground_base = round(level, 1)
 	view_ground = fv_ground_of(owner.eye)
-	if (!walk_timer)
-		walk_timer = addtimer(CALLBACK(src, PROC_REF(hill_walk)), HILL_WALK, TIMER_LOOP | TIMER_STOPPABLE)
 	return TRUE
 
 /datum/free_view/fv_clear_ground()
@@ -291,12 +289,17 @@
 	if (fresh.len && owner)
 		owner.images += fresh
 	if (flat || !owner)
+		if (walk_timer)
+			deltimer(walk_timer)
+			walk_timer = null
 		if (flat && planes)
 			for (var/atom/movable/P in planes)
 				var/existing = P.filters ? P.filters[HILL_FILTER] : null
 				if (existing)
 					P.filters -= existing
 		return
+	if (!walk_timer)
+		walk_timer = addtimer(CALLBACK(src, PROC_REF(hill_walk)), HILL_WALK, TIMER_LOOP | TIMER_STOPPABLE)
 	if (!hill_plane)
 		hill_plane = new
 		owner.screen += hill_plane
