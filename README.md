@@ -109,6 +109,7 @@ into storeys:
 | System | Files | Status |
 | --- | --- | --- |
 | Places across storeys and z-levels: storey of a thing, above and below, open floors, reach, vertical walks, what an effect touches | `core/datums/places.dm`, [docs/places.md](docs/places.md) | In core |
+| Sparse Bubble Atlas: packs disconnected player clusters on huge logical maps (`19,968 x 16,128`) into compact physical bubble slots with void gutters, `O(1)` coordinate translation, in-slot re-centering, off-screen bubble merging, and elastic `world.maxx x world.maxy` shrink (`VIRTUAL` mode), plus 1:1 active interest-bubble dormancy and coarse environmental cell culling for fixed `.dmm` persistence/continent/ocean/orbit/round worlds (`OVERLAY` mode) | `core_sparse_atlas.dme`, `core/modules/sparse_atlas/`, [docs/sparse-bubble-atlas.md](docs/sparse-bubble-atlas.md) | In core |
 | Opt-in multi-storey spatial index (`-DCORE_OPTIN_STOREY_INDEX`): per-turf `storey_pieces`, holder-chain lookups, and per-storey opacity | `core/modules/storeys/storey_index.dm` | In core |
 | Storey pieces and storey gameplay (lofts, decks, rock storeys) | Each game's own types (Civ13 `code/modules/multiz`, PS13 `dwarfs/code/modules/storeys`), on the core's place helpers | Stays in games |
 | 2.5D free-view renderer: arbitrary-angle map rotation (`map_turn`), per-client override images, depth ordering, tilted walls, hills, mirrors, sofas, upright text plane, and filming camera helpers | `core/modules/free_view/`, `core/icons/free_view_tiles.dmi` | In core |
@@ -176,6 +177,7 @@ into storeys:
    A game that adopts the core step by step can include its modular entry points instead:
    - `core\core_base.dme` - datum lifecycle, signals, callbacks, saved references, repositories, places and text (without the scheduler, timers or host modules);
    - `core\core_timers.dme` - `core_base.dme` plus the scheduler and timers;
+   - `core\core_sparse_atlas.dme` - Sparse Bubble Atlas coordinate virtualization and interest-bubble dormancy (include after `core_timers.dme`);
    - `core\core_env_sim.dme` - environmental simulation (include after `core_timers.dme`);
    - `core\core_assets.dme` - asset streaming (include after `core_base.dme` or `core_timers.dme`);
    - `core\core_assembly.dme` - assembly core (include after `core_base.dme`, and after `core\core\modules\mfd\mfd.dm` for MFD v2);

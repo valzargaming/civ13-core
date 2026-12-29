@@ -122,6 +122,10 @@ var/global/datum/subsystem/env_ocean/SSenv_ocean
 			continue
 		if (!hooks.env_ocean_enabled(G.z))
 			continue
+#ifdef CORE_HAS_SPARSE_ATLAS
+		if (sparse_atlas_should_hibernate_env(G.z))
+			continue
+#endif
 		if (G.survey_done && G.active_ocean_cells <= 0)
 			continue
 		LAZYADD(active, G)
@@ -239,7 +243,14 @@ var/global/datum/subsystem/env_ocean/SSenv_ocean
 	var/datum/env_ocean_grid/G = env_ocean_grid_for(T.z, FALSE)
 	if (!G)
 		return null
-	var/list/S = G.sample_at(T.x, T.y)
+#ifdef CORE_HAS_SPARSE_ATLAS
+	var/wx = sparse_atlas_world_x(T)
+	var/wy = sparse_atlas_world_y(T)
+#else
+	var/wx = T.x
+	var/wy = T.y
+#endif
+	var/list/S = G.sample_at(wx, wy)
 	var/list/cur = _env_ocean_apply_tide_stream(T, S["cur_x"], S["cur_y"])
 	S["cur_x"] = cur[1]
 	S["cur_y"] = cur[2]
@@ -254,7 +265,14 @@ var/global/datum/subsystem/env_ocean/SSenv_ocean
 	var/datum/env_ocean_grid/G = env_ocean_grid_for(T.z, FALSE)
 	if (!G)
 		return null
-	var/list/cur = _env_ocean_apply_tide_stream(T, G.bilinear(G.cur_x, T.x, T.y), G.bilinear(G.cur_y, T.x, T.y))
+#ifdef CORE_HAS_SPARSE_ATLAS
+	var/wx = sparse_atlas_world_x(T)
+	var/wy = sparse_atlas_world_y(T)
+#else
+	var/wx = T.x
+	var/wy = T.y
+#endif
+	var/list/cur = _env_ocean_apply_tide_stream(T, G.bilinear(G.cur_x, wx, wy), G.bilinear(G.cur_y, wx, wy))
 	return list(
 		"x" = cur[1],
 		"y" = cur[2],
@@ -271,10 +289,17 @@ var/global/datum/subsystem/env_ocean/SSenv_ocean
 	var/datum/env_ocean_grid/G = env_ocean_grid_for(T.z, FALSE)
 	if (!G)
 		return null
-	var/wh = G.bilinear(G.wave_h, T.x, T.y)
-	var/wp = G.bilinear(G.wave_period, T.x, T.y)
-	var/sx = G.bilinear(G.swell_x, T.x, T.y)
-	var/sy = G.bilinear(G.swell_y, T.x, T.y)
+#ifdef CORE_HAS_SPARSE_ATLAS
+	var/wx = sparse_atlas_world_x(T)
+	var/wy = sparse_atlas_world_y(T)
+#else
+	var/wx = T.x
+	var/wy = T.y
+#endif
+	var/wh = G.bilinear(G.wave_h, wx, wy)
+	var/wp = G.bilinear(G.wave_period, wx, wy)
+	var/sx = G.bilinear(G.swell_x, wx, wy)
+	var/sy = G.bilinear(G.swell_y, wx, wy)
 	return list(
 		"wave_h" = wh,
 		"height" = wh,
@@ -291,4 +316,8 @@ var/global/datum/subsystem/env_ocean/SSenv_ocean
 	var/datum/env_ocean_grid/G = env_ocean_grid_for(T.z, FALSE)
 	if (!G)
 		return 0
+#ifdef CORE_HAS_SPARSE_ATLAS
+	return G.surge_at(sparse_atlas_world_x(T), sparse_atlas_world_y(T))
+#else
 	return G.surge_at(T.x, T.y)
+#endif

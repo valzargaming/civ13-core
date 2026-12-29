@@ -2,6 +2,7 @@
 // The base, scheduler and timers first: every other module builds on them. A game may include
 // core_timers.dme or core_base.dme alone.
 #include "core_timers.dme"
+#include "core_sparse_atlas.dme"
 #include "core_env_sim.dme"
 #include "core_assets.dme"
 // BEGIN_INCLUDE

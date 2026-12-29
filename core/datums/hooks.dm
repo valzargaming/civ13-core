@@ -476,3 +476,53 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /// Discord-linked players or "ingame_only" for unlinked players (to open in-game web/DreamSeeker UI).
 /datum/core_hooks/proc/recording_on_deathcam_saved(victim_ckey, list/result)
 	return
+
+// ---------------------------------------------------------------------------
+// Sparse Bubble Atlas hooks (core/modules/sparse_atlas/)
+
+/// Operating mode of the Sparse Bubble Atlas on z-level z:
+/// SPARSE_ATLAS_MODE_DISABLED (0), SPARSE_ATLAS_MODE_VIRTUAL (1), or SPARSE_ATLAS_MODE_OVERLAY (2).
+/datum/core_hooks/proc/sparse_atlas_mode(z = 1)
+	return 0
+
+/// Logical world dimensions list(width, height) in tiles for z-level z, or null to use world.maxx x world.maxy.
+/datum/core_hooks/proc/sparse_atlas_logical_size(z = 1)
+	return null
+
+/// Active interest boxes/points on z-level z for SPARSE_ATLAS_MODE_OVERLAY, as a list of atoms,
+/// list(x, y, radius), or list(x1, y1, x2, y2) boxes. Empty or null marks the level idle.
+/datum/core_hooks/proc/sparse_atlas_interest_points(z = 1)
+	return null
+
+/// Default radius in tiles around point/atom entries returned by sparse_atlas_interest_points(z).
+/datum/core_hooks/proc/sparse_atlas_overlay_radius(z = 1)
+	return 96
+
+/// TRUE when SSenv_weather and SSenv_ocean should pause stepping z while its Sparse Bubble Atlas is idle.
+/datum/core_hooks/proc/sparse_atlas_hibernates_env(z = 1)
+	return FALSE
+
+/// TRUE when coarse weather and ocean grids on z should step dormant wilderness cells outside active bubbles
+/// at SPARSE_ATLAS_DORMANT_STRIDE background cadence while keeping active-bubble cells at full cadence.
+/datum/core_hooks/proc/sparse_atlas_cull_dormant_env(z = 1)
+	return FALSE
+
+/// TRUE when bubble B on z-level z may relocate its pinned squares right now (FALSE while a square is mid-build).
+/datum/core_hooks/proc/sparse_atlas_can_relocate_bubble(z, datum/atlas_bubble/B)
+	return TRUE
+
+/// Moves one loaded square (cx, cy) of size sq_size on z from physical (old_px0, old_py0) to empty filler (new_px0, new_py0).
+/datum/core_hooks/proc/sparse_atlas_relocate_square(z, cx, cy, old_px0, old_py0, new_px0, new_py0, sq_size)
+	return
+
+/// Called after all pinned squares of bubble B on z have shifted by (dx_tiles, dy_tiles) from old physical box (old_x1, old_y1, old_x2, old_y2).
+/datum/core_hooks/proc/sparse_atlas_on_bubble_shifted(z, datum/atlas_bubble/B, dx_tiles, dy_tiles, old_x1, old_y1, old_x2, old_y2)
+	return
+
+/// Called right before the Sparse Bubble Atlas grows or shrinks world.maxx / world.maxy for z.
+/datum/core_hooks/proc/sparse_atlas_before_grid_resize(z, old_maxx, old_maxy, target_maxx, target_maxy)
+	return
+
+/// Called right after the Sparse Bubble Atlas grows or shrinks world.maxx / world.maxy for z.
+/datum/core_hooks/proc/sparse_atlas_on_grid_resized(z, old_maxx, old_maxy, new_maxx, new_maxy)
+	return

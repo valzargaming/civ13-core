@@ -269,8 +269,7 @@
 			var/tile_x = (cx - 0.5) * cell_size + 0.5
 			var/tile_y = (cy - 0.5) * cell_size + 0.5
 			if (isnull(_tmp_pressure))
-				var/turf/ct = locate(clamp(round(tile_x), 1, max(1, world.maxx)), clamp(round(tile_y), 1, max(1, world.maxy)), z)
-				var/wp = ct ? env_weather_pressure_hpa_at(ct) : WG.pressure_hpa_at(tile_x, tile_y)
+				var/wp = WG.pressure_hpa_at(tile_x, tile_y)
 				if (isnum(wp) && wp > 0)
 					_tmp_pressure = wp
 			if (!has_wind)
@@ -544,6 +543,14 @@
 		var/idx = step_cursor
 		var/cx = ((idx - 1) % cols) + 1
 		var/cy = round((idx - 1) / cols) + 1
+#ifdef CORE_HAS_SPARSE_ATLAS
+		if (!sparse_atlas_should_step_cell(z, cx, cy, cell_size, steps))
+			if (water_frac[idx] > 0)
+				_sweep_active++
+			step_cursor++
+			done++
+			continue
+#endif
 		_step_cell(cx, cy, idx, step_dt, hooks)
 		step_cursor++
 		done++

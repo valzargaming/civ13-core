@@ -113,6 +113,10 @@ var/global/datum/subsystem/env_weather/SSenv_weather
 			continue
 		if (!hooks.env_weather_enabled(G.z))
 			continue
+#ifdef CORE_HAS_SPARSE_ATLAS
+		if (sparse_atlas_should_hibernate_env(G.z))
+			continue
+#endif
 		if (!G.survey_done)
 			G.survey_slice(ENV_WEATHER_SURVEY_BUDGET)
 		else
@@ -138,6 +142,10 @@ var/global/datum/subsystem/env_weather/SSenv_weather
 				LAZYREMOVE(grids, zkey)
 				continue
 			if (hooks.env_weather_enabled(G.z))
+#ifdef CORE_HAS_SPARSE_ATLAS
+				if (sparse_atlas_should_hibernate_env(G.z))
+					continue
+#endif
 				LAZYADD(batch, G)
 		if (!length(batch))
 			current_run = null
@@ -182,7 +190,11 @@ var/global/datum/subsystem/env_weather/SSenv_weather
 	var/datum/env_field_grid/G = env_weather_grid_for(T.z, FALSE)
 	if (!G)
 		return null
+#ifdef CORE_HAS_SPARSE_ATLAS
+	return G.sample_at(sparse_atlas_world_x(T), sparse_atlas_world_y(T))
+#else
 	return G.sample_at(T.x, T.y)
+#endif
 
 /// Returns bilinearly interpolated exterior temperature in degrees Celsius at turf T, or null when inactive.
 /proc/env_weather_temp_c_at(turf/T)
@@ -191,7 +203,11 @@ var/global/datum/subsystem/env_weather/SSenv_weather
 	var/datum/env_field_grid/G = env_weather_grid_for(T.z, FALSE)
 	if (!G)
 		return null
+#ifdef CORE_HAS_SPARSE_ATLAS
+	return G.temp_at(sparse_atlas_world_x(T), sparse_atlas_world_y(T))
+#else
 	return G.temp_at(T.x, T.y)
+#endif
 
 /// Returns bilinearly interpolated exterior pressure in hPa at turf T, or null when inactive.
 /proc/env_weather_pressure_hpa_at(turf/T)
@@ -200,7 +216,11 @@ var/global/datum/subsystem/env_weather/SSenv_weather
 	var/datum/env_field_grid/G = env_weather_grid_for(T.z, FALSE)
 	if (!G)
 		return null
+#ifdef CORE_HAS_SPARSE_ATLAS
+	return G.pressure_hpa_at(sparse_atlas_world_x(T), sparse_atlas_world_y(T))
+#else
 	return G.pressure_hpa_at(T.x, T.y)
+#endif
 
 /// Returns bilinearly interpolated exterior pressure in kPa (hPa / 10) at turf T, or null when inactive.
 /proc/env_weather_pressure_kpa_at(turf/T)
@@ -209,7 +229,11 @@ var/global/datum/subsystem/env_weather/SSenv_weather
 	var/datum/env_field_grid/G = env_weather_grid_for(T.z, FALSE)
 	if (!G)
 		return null
+#ifdef CORE_HAS_SPARSE_ATLAS
+	return G.pressure_hpa_at(sparse_atlas_world_x(T), sparse_atlas_world_y(T)) / 10
+#else
 	return G.pressure_hpa_at(T.x, T.y) / 10
+#endif
 
 /// Returns bilinearly interpolated soil moisture fraction (0..1) at turf T, or 0 when inactive.
 /proc/env_weather_soil_moisture_at(turf/T)
@@ -218,4 +242,8 @@ var/global/datum/subsystem/env_weather/SSenv_weather
 	var/datum/env_field_grid/G = env_weather_grid_for(T.z, FALSE)
 	if (!G)
 		return 0
+#ifdef CORE_HAS_SPARSE_ATLAS
+	return G.soil_moisture_at(sparse_atlas_world_x(T), sparse_atlas_world_y(T))
+#else
 	return G.soil_moisture_at(T.x, T.y)
+#endif
