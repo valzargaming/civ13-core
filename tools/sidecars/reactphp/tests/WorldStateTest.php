@@ -120,6 +120,48 @@ final class WorldStateTest extends TestCase
         self::assertSame(2, $restored['appearances']->appearanceCount());
     }
 
+    public function testSoAHelpersPruneDestroyedAndAppearanceKeyCollisionSafety(): void
+    {
+        $arena = new EntityArena();
+        $e1 = $arena->spawn(5, 3, 4, 1, 42, 0, ['hp' => 80], 1);
+        $e2 = $arena->spawn(5, 4, 4, 1, 43, 0, ['hp' => 90], 2);
+
+        self::assertSame(80, $arena->getVar($e1, 'hp'));
+        self::assertNull($arena->getVar($e1, 'missing'));
+        self::assertSame([3, 4, 1], $arena->getCoords($e1));
+        self::assertSame(42, $arena->getAppearanceId($e1));
+        self::assertSame(1, $arena->getEpoch($e1));
+
+        // Same-chunk move updates coordinates while remaining discoverable in spatial index.
+        self::assertTrue($arena->move($e1, 15, 15, 1, 0, 3));
+        self::assertSame([15, 15, 1], $arena->getCoords($e1));
+        self::assertSame([$e1], $arena->queryView(15, 15, 1, 0));
+
+        // Cross-chunk move leaves old bucket cleanly.
+        self::assertTrue($arena->move($e1, 20, 20, 1, 0, 4));
+        self::assertSame([], $arena->queryView(15, 15, 1, 0));
+        self::assertSame([$e1], $arena->queryView(20, 20, 1, 0));
+
+        $arena->destroy($e1, 5);
+        $arena->destroy($e2, 9);
+        self::assertSame([$e1, $e2], $arena->destroyedSince(0));
+        self::assertSame(1, $arena->pruneDestroyedUpTo(5));
+        self::assertSame([$e2], $arena->destroyedSince(0));
+
+        $apps = new AppearanceTable();
+        $icon = $apps->internIcon('icons/test.dmi');
+        $a1 = $apps->internAppearance($icon, "a\0b", 2, 2.0, 0, "c", 255);
+        $a2 = $apps->internAppearance($icon, "b", 2, 2.0, 0, "c\0a", 255);
+        $a3 = $apps->internAppearance($icon, "a\0b", 2, 2.0, 0, "c", 255);
+        self::assertNotSame($a1, $a2);
+        self::assertSame($a1, $a3);
+
+        $grid = new TurfGrid(32, 32, 2);
+        $keyInt = TurfGrid::chunkKeyInt(2, 1, 0);
+        self::assertSame('2:1:0', TurfGrid::chunkKeyString($keyInt));
+        self::assertSame($keyInt, TurfGrid::parseChunkKey('2:1:0'));
+    }
+
     private function removeTree(string $dir): void
     {
         if (!is_dir($dir)) {

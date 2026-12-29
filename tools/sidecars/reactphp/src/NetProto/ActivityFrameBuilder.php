@@ -49,26 +49,37 @@ final class ActivityFrameBuilder
         $maxY = min($turfs->maxY(), $cy + $radius);
 
         $cells = [];
-        for ($y = $minY; $y <= $maxY; $y++) {
-            for ($x = $minX; $x <= $maxX; $x++) {
-                $chunkKey = sprintf('%d:%d:%d', $z, intdiv($x - 1, TurfGrid::CHUNK_SIZE), intdiv($y - 1, TurfGrid::CHUNK_SIZE));
-                if (!$reset && !$moved && $turfs->chunkDirtyEpoch($chunkKey) <= $sinceEpoch) {
-                    continue;
+        $includeAll = $reset || $moved;
+        if ($minX <= $maxX && $minY <= $maxY) {
+            $cMinX = ($minX - 1) >> 4;
+            $cMaxX = ($maxX - 1) >> 4;
+            $cMinY = ($minY - 1) >> 4;
+            $cMaxY = ($maxY - 1) >> 4;
+            $zBase = $z << 32;
+
+            for ($chY = $cMinY; $chY <= $cMaxY; $chY++) {
+                $rowKeyBase = $zBase | (($chY & 0xFFFF) << 16);
+                $chunkMinY = max($minY, ($chY << 4) + 1);
+                $chunkMaxY = min($maxY, ($chY << 4) + TurfGrid::CHUNK_SIZE);
+
+                for ($chX = $cMinX; $chX <= $cMaxX; $chX++) {
+                    if (!$includeAll && $turfs->chunkDirtyEpochByIntKey($rowKeyBase | ($chX & 0xFFFF)) <= $sinceEpoch) {
+                        continue;
+                    }
+                    $chunkMinX = max($minX, ($chX << 4) + 1);
+                    $chunkMaxX = min($maxX, ($chX << 4) + TurfGrid::CHUNK_SIZE);
+
+                    for ($y = $chunkMinY; $y <= $chunkMaxY; $y++) {
+                        for ($x = $chunkMinX; $x <= $chunkMaxX; $x++) {
+                            $cells[] = [$x, $y, 0, $turfs->getTurfAppearance($x, $y, $z), 0];
+                        }
+                    }
                 }
-                $turf = $turfs->getTurf($x, $y, $z);
-                $cells[] = [$x, $y, 0, $turf['appearance_id'], 0];
             }
         }
 
-        foreach ($entities->queryView($cx, $cy, $z, $radius) as $entityId) {
-            $entity = $entities->get($entityId);
-            if ($entity === null) {
-                continue;
-            }
-            if (!$reset && !$moved && $entity['epoch'] <= $sinceEpoch) {
-                continue;
-            }
-            $cells[] = [$entity['x'], $entity['y'], 1, $entity['appearance_id'], $entity['id']];
+        foreach ($entities->queryViewRenderCells($cx, $cy, $z, $radius, $sinceEpoch, $includeAll) as $cell) {
+            $cells[] = $cell;
         }
 
         $gone = $reset ? [] : $entities->destroyedSince($sinceEpoch);

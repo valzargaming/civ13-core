@@ -25,7 +25,7 @@ final class SnapshotCodec
 
     public static function hash64(string $bytes): string
     {
-        return substr(hash('sha256', $bytes, true), 0, 8);
+        return hash('xxh3', $bytes, true);
     }
 
     /**

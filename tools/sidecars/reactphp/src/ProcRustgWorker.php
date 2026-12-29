@@ -21,6 +21,7 @@ final class ProcRustgWorker
             ],
             ProcRustgFrameCodec::OP_AC_REPLACE => $this->handleAcReplace($payload),
             ProcRustgFrameCodec::OP_NOISE_2D => $this->handleNoise2d($payload),
+            ProcRustgFrameCodec::OP_NOISE_2D_BATCH => $this->handleNoise2dBatch($payload),
             ProcRustgFrameCodec::OP_DMI_STRIP_METADATA => $this->handleDmiStripMetadata($payload),
             default => $this->error(ProcRustgFrameCodec::STATUS_ERR_INVALID, 'unknown_op'),
         };
@@ -84,6 +85,117 @@ final class ProcRustgWorker
         return [
             'status' => ProcRustgFrameCodec::STATUS_OK,
             'payload' => json_encode(['ok' => true, 'value' => $value], JSON_THROW_ON_ERROR),
+        ];
+    }
+
+    /**
+     * Generates a full width x height 2D value-noise grid in one request with cached lattice hashes.
+     *
+     * @return array{status: int, payload: string}
+     */
+    private function handleNoise2dBatch(string $payload): array
+    {
+        $spec = json_decode($payload, true);
+        if (
+            !is_array($spec)
+            || !isset($spec['seed'], $spec['width'], $spec['height'])
+            || !is_int($spec['seed'])
+            || !is_int($spec['width'])
+            || !is_int($spec['height'])
+        ) {
+            return $this->error(ProcRustgFrameCodec::STATUS_ERR_INVALID, 'invalid_noise_batch_payload');
+        }
+
+        $width = $spec['width'];
+        $height = $spec['height'];
+        if ($width < 1 || $height < 1 || $width > 1024 || $height > 1024 || ($width * $height) > 262_144) {
+            return $this->error(ProcRustgFrameCodec::STATUS_ERR_LIMIT, 'invalid_noise_batch_dimensions');
+        }
+
+        $startX = 0.0;
+        if (isset($spec['x'])) {
+            if (!is_int($spec['x']) && !is_float($spec['x'])) {
+                return $this->error(ProcRustgFrameCodec::STATUS_ERR_INVALID, 'invalid_noise_batch_origin');
+            }
+            $startX = (float) $spec['x'];
+        }
+
+        $startY = 0.0;
+        if (isset($spec['y'])) {
+            if (!is_int($spec['y']) && !is_float($spec['y'])) {
+                return $this->error(ProcRustgFrameCodec::STATUS_ERR_INVALID, 'invalid_noise_batch_origin');
+            }
+            $startY = (float) $spec['y'];
+        }
+
+        $scale = 1.0;
+        if (isset($spec['scale'])) {
+            if ((!is_int($spec['scale']) && !is_float($spec['scale'])) || (float) $spec['scale'] <= 0.0) {
+                return $this->error(ProcRustgFrameCodec::STATUS_ERR_INVALID, 'invalid_noise_scale');
+            }
+            $scale = (float) $spec['scale'];
+        }
+
+        $format = isset($spec['format']) && is_string($spec['format']) ? $spec['format'] : 'json';
+        if ($format !== 'json' && $format !== 'f32le') {
+            return $this->error(ProcRustgFrameCodec::STATUS_ERR_INVALID, 'invalid_noise_batch_format');
+        }
+
+        $seed = $spec['seed'];
+        $hashCache = [];
+        $sampleHash = static function (int $gx, int $gy) use ($seed, &$hashCache): float {
+            $key = ($gx << 32) | ($gy & 0xFFFFFFFF);
+            $cached = $hashCache[$key] ?? null;
+            if ($cached !== null) {
+                return $cached;
+            }
+            $val = self::hashGrid($seed, $gx, $gy);
+            $hashCache[$key] = $val;
+
+            return $val;
+        };
+
+        $values = [];
+        for ($iy = 0; $iy < $height; $iy++) {
+            $py = ($startY + $iy) * $scale;
+            $y0 = (int) floor($py);
+            $yf = $py - $y0;
+            $v = $yf * $yf * (3.0 - 2.0 * $yf);
+            $y1 = $y0 + 1;
+
+            for ($ix = 0; $ix < $width; $ix++) {
+                $px = ($startX + $ix) * $scale;
+                $x0 = (int) floor($px);
+                $xf = $px - $x0;
+                $u = $xf * $xf * (3.0 - 2.0 * $xf);
+                $x1 = $x0 + 1;
+
+                $n00 = $sampleHash($x0, $y0);
+                $n10 = $sampleHash($x1, $y0);
+                $n01 = $sampleHash($x0, $y1);
+                $n11 = $sampleHash($x1, $y1);
+
+                $nx0 = $n00 + ($n10 - $n00) * $u;
+                $nx1 = $n01 + ($n11 - $n01) * $u;
+                $values[] = $nx0 + ($nx1 - $nx0) * $v;
+            }
+        }
+
+        if ($format === 'f32le') {
+            return [
+                'status' => ProcRustgFrameCodec::STATUS_OK,
+                'payload' => pack('VV', $width, $height) . pack('g*', ...$values),
+            ];
+        }
+
+        return [
+            'status' => ProcRustgFrameCodec::STATUS_OK,
+            'payload' => json_encode([
+                'ok' => true,
+                'width' => $width,
+                'height' => $height,
+                'values' => $values,
+            ], JSON_THROW_ON_ERROR),
         ];
     }
 

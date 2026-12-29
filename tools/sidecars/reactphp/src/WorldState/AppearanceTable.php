@@ -39,7 +39,9 @@ final class AppearanceTable
         ?string $color = null,
         int $alpha = 255,
     ): int {
-        $key = json_encode([$iconId, $iconState, $dir, $layer, $plane, $color, $alpha], JSON_THROW_ON_ERROR);
+        $key = $color === null
+            ? "{$iconId}\0{$dir}\0{$layer}\0{$plane}\0{$alpha}\0-\0{$iconState}"
+            : "{$iconId}\0{$dir}\0{$layer}\0{$plane}\0{$alpha}\0" . strlen($color) . "\0{$color}\0{$iconState}";
         if (isset($this->appearanceIds[$key])) {
             return $this->appearanceIds[$key];
         }
