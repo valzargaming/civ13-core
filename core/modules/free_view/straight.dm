@@ -5,6 +5,9 @@
 // angles while keeping per-step movement strictly O(1) via straight_gm_of() and
 // straight_step().
 //
+// A game moves client.pixel_x and pixel_y over time (a look into the distance, a scope) with /client/proc/free_view_pan(),
+// so that what stands stays on its ground. A sudden change of them is noticed by itself at the end of the tick.
+//
 // Game-neutral module extracted from Civ13's code/modules/free_view/straight.dm.
 // Uses /atom/movable planes (never /obj/screen), cached tilt_plane/fv_tiles_ic
 // fields (zero core_hooks() inside per-image hot loops), and /mob/proc/free_view_step_slide()
@@ -18,7 +21,9 @@
 	var/straight = FALSE // TRUE while tilt_plane is translate-only
 	var/straight_x = 0 // anchor point on map in pixels
 	var/straight_y = 0
-	var/list/straight_eye = null // last screen middle in map pixels
+	var/list/straight_eye = null // last screen middle in map pixels, without the client's pixel offset
+	var/list/straight_pan = null // the client's pixel offset that tilt_plane was last moved for, as list(x, y)
+	var/list/straight_panning = null // a move of that offset under way: list(from_x, from_y, to_x, to_y, begun, time, easing, set_x, set_y)
 	var/straight_view = null // cached view string for straight_size
 	var/list/straight_size = null // list(wide, high)
 	var/straight_until = 0 // earliest world.time straight mode may resume
@@ -56,6 +61,77 @@
 		else if (!(straight_size[k] % 2))
 			.[k] -= 16
 
+/// Returns where move, list(from_x, from_y, to_x, to_y, begun, time, easing), is at the time when, as list(x, y) in whole pixels.
+/// It follows linear and sine easing as animate() does.
+/proc/free_view_pan_at(list/move, when)
+	var/done = clamp((when - move[5]) / move[6], 0, 1)
+	if ((move[7] & ~(EASE_IN | EASE_OUT)) == SINE_EASING)
+		switch (move[7] & (EASE_IN | EASE_OUT))
+			if (EASE_IN)
+				done = 1 - cos(90 * done)
+			if (EASE_OUT)
+				done = sin(90 * done)
+			else
+				done = (1 - cos(180 * done)) / 2
+	return list(round(move[1] + (move[3] - move[1]) * done, 1), round(move[2] + (move[4] - move[2]) * done, 1))
+
+/// Moves this client's view to x, y pixels beside its eye in time deciseconds. A turned view turns the ground about the
+/// middle of the window, so what stands is moved along with it and stays on its ground.
+/client/proc/free_view_pan(x, y, time = 3, easing = SINE_EASING)
+	var/datum/free_view/V = free_view
+	if (V)
+		V.straight_panning = null
+		if (V.straight && time > world.tick_lag)
+			V.straight_panning = list(pixel_x, pixel_y, x, y, world.time, time, easing, pixel_x, pixel_y)
+			V.straight_pan_step()
+			if (eye && !V.fv_view_climb())
+				var/list/angles = V.leg_angles()
+				V.straight_go(angles, V.leg_each(angles), V.straight_slide_of(eye))
+			return
+	animate(src, pixel_x = x, pixel_y = y, time = time, easing = easing)
+
+/// Takes a move of the client's pixel offset on by one tick; returns TRUE when the move is over. A client can take two or
+/// three times as long over an animate() of its own offset as it was told, so it is told anew each tick, and so is tilt_plane.
+/datum/free_view/proc/straight_pan_step()
+	var/list/P = straight_panning
+	if (owner.pixel_x != P[8] || owner.pixel_y != P[9] || world.time >= P[5] + P[6]) // set by something else, or there
+		straight_panning = null
+		return TRUE
+	var/list/at = free_view_pan_at(P, world.time + world.tick_lag)
+	if (at[1] == P[8] && at[2] == P[9])
+		return FALSE
+	P[8] = at[1]
+	P[9] = at[2]
+	animate(owner, pixel_x = at[1], pixel_y = at[2], time = world.tick_lag)
+	return FALSE
+
+/// Lets the client finish a move of its pixel offset by itself, as straight mode ends.
+/datum/free_view/proc/straight_pan_end()
+	var/list/P = straight_panning
+	straight_panning = null
+	if (P && owner && owner.pixel_x == P[8] && owner.pixel_y == P[9])
+		animate(owner, pixel_x = P[3], pixel_y = P[4], time = max(0, P[5] + P[6] - world.time))
+
+/// Moves tilt_plane to where the eye and the client's pixel offset are, along with a slide of the eye or a move of the offset.
+/datum/free_view/proc/straight_go(list/angles, each, list/slide)
+	var/list/grounds = straight_grounds(angles)
+	var/turns = angles.len > 1
+	var/time = slide ? slide[3] + slide[4] - world.time : world.tick_lag
+	if (straight_panning && !turns)
+		time = world.tick_lag // the rest of the slide follows with the next ticks
+		each = time
+		grounds = list(grounds[1], grounds[1])
+	var/list/moves = straight_plane(grounds, each, slide)
+	for (var/atom/movable/P in planes)
+		if (P.plane != tilt_plane)
+			continue
+		if (turns)
+			free_view_run(P, moves, each)
+			continue
+		if (slide)
+			P.transform = moves[1]
+		animate(P, transform = moves[moves.len], time = time)
+
 /// Returns TRUE when tilt_plane can run in unrotated straight mode.
 /datum/free_view/proc/straight_fits()
 	return owner && owner.view_squash != 1 && world.time >= straight_until && !swings.len && !swing_tiles.len && !swing
@@ -69,6 +145,7 @@
 /// Restores plane flags and removes this view from the global straight-tick list.
 /datum/free_view/proc/straight_end()
 	straight = FALSE
+	straight_pan_end()
 	free_view_straight_gone(src)
 	if (planes)
 		for (var/atom/movable/P in planes)
@@ -82,11 +159,13 @@
 	raised_sets_angles = null
 	upright_sets_angles = null
 	if (!straight)
+		straight_pan_end()
 		free_view_straight_gone(src)
 		return
 	straight_eye = straight_middle()
 	straight_x = straight_eye[1]
 	straight_y = straight_eye[2]
+	straight_pan = list(owner.pixel_x, owner.pixel_y)
 	if (!free_view_straights)
 		free_view_straights = list()
 	free_view_straights |= src
@@ -166,7 +245,7 @@
 			. += A + (B - A) * (n / parts)
 	. += matrices[matrices.len]
 
-/// Returns the translate-only matrices moving tilt_plane in lockstep with grounds and optional eye slide.
+/// Returns the translate-only matrices moving tilt_plane in lockstep with grounds, an optional eye slide and the client's pixel offset.
 /datum/free_view/proc/straight_plane(list/grounds, each = 0, list/slide = null)
 	var/list/from = free_view_screen_offset(straight_x - straight_eye[1], straight_y - straight_eye[2], quarter)
 	if (slide && grounds.len == 1)
@@ -176,6 +255,12 @@
 		for (var/k = 0 to length(each))
 			grounds += still
 	. = list()
+	straight_pan = list(owner.pixel_x, owner.pixel_y) // at the end of this tick
+	var/list/pan = free_view_screen_offset(straight_pan[1], straight_pan[2], quarter)
+	var/list/pan_now = pan
+	if (straight_panning)
+		pan_now = free_view_pan_at(straight_panning, world.time)
+		pan_now = free_view_screen_offset(pan_now[1], pan_now[2], quarter)
 	for (var/k = 1 to grounds.len)
 		var/matrix/G = grounds[k]
 		var/x = from[1]
@@ -184,6 +269,9 @@
 			var/list/off = straight_slide_off(slide, free_view_step_at(each, k - 1))
 			x -= off[1]
 			y -= off[2]
+		var/list/beside = k == 1 ? pan_now : pan
+		x -= beside[1]
+		y -= beside[2]
 		. += matrix(1, 0, (G.a - 1) * x + G.b * y + G.c, 0, 1, G.d * x + (G.e - 1) * y + G.f)
 
 /// Applies matrices (and layers/fades) to image I, using the Wave 2 zero-allocation fast path on straight tilt_plane.
@@ -600,8 +688,8 @@ var/global/free_view_raised_dirty = FALSE // TRUE when direct step_x/step_y writ
 	var/list/angles = leg_angles()
 	var/each = leg_each(angles)
 	var/list/slide = straight_slide_of(owner.eye)
+	var/panned = straight_panning && straight_pan_step() // the slide goes on by itself from here
 	var/datum/climb = fv_view_climb()
-	var/tp = tilt_plane
 	if (climb && (climb != climb_drawn || (fv_climb_is_lift(climb) && (now[1] != straight_eye[1] || now[2] != straight_eye[2]))))
 		fv_view_climbs(climb)
 		angles = leg_angles()
@@ -609,19 +697,9 @@ var/global/free_view_raised_dirty = FALSE // TRUE when direct step_x/step_y writ
 	else if (climb && (now[1] != straight_eye[1] || now[2] != straight_eye[2]))
 		draw()
 		return
-	else if (now[1] != straight_eye[1] || now[2] != straight_eye[2] || (slide && slide[3] == world.time))
-		var/time = slide ? slide[3] + slide[4] - world.time : world.tick_lag
+	else if (now[1] != straight_eye[1] || now[2] != straight_eye[2] || (slide && (panned || slide[3] == world.time)) || (!climb && (owner.pixel_x != straight_pan[1] || owner.pixel_y != straight_pan[2])))
 		straight_eye = now
-		var/list/moves = straight_plane(straight_grounds(angles), each, slide)
-		for (var/atom/movable/P in planes)
-			if (P.plane != tp)
-				continue
-			if (angles.len > 1)
-				free_view_run(P, moves, each)
-				continue
-			if (slide)
-				P.transform = moves[1]
-			animate(P, transform = moves[moves.len], time = time)
+		straight_go(angles, each, slide)
 	var/still = angles.len == 1
 	for (var/atom/movable/A as anything in straight_at)
 		var/list/sh = shown[A]
