@@ -56,7 +56,10 @@ On a read stream, `savestream_entry` names an entry's type and saved fields, and
 `savestream_restore` puts those fields into the thing the game made for it, in
 the order they were saved. It stops at each field the game has to put itself
 (links to things not loaded yet, contents, appearances) and goes on from there
-at the next call. The shim gets 512 entries at a time with
+at the next call. It puts links to datums in itself, except to
+types for which the game's global proc `savestream_look_again(type)` says TRUE.
+`savestream_list` (`lists=1` in the version) reads
+one list the same way. The shim gets 512 entries at a time with
 `savestream_preflight`'s `shelf=<number>`, described in `savestream_helper.c`.
 The game needs a global proc `savestream_type(name)` that returns
 `text2path(name)`; without it, or with an older helper, `savestream_entry`

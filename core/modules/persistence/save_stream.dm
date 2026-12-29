@@ -1032,10 +1032,18 @@ var/global/persistence_scratch_sweep_pending = FALSE
 	return list(rebuilt.appearance)
 
 /datum/save_stream/proc/decode_savefile_text(body)
+	// Hundreds of things can hold the same few resource files.
+	var/list/known = decoded_values ? decoded_values[body] : null
+	if (known)
+		return known[1]
 	if (!scratch)
 		scratch = new_scratch_savefile()
 	scratch.ImportText("v", ". = [body]")
 	var/value
 	scratch["v"] >> value
 	scratch.dir.Cut()
+	if (isfile(value) && !istype(value, /datum))
+		if (!decoded_values)
+			decoded_values = list()
+		decoded_values[body] = list(value)
 	return value

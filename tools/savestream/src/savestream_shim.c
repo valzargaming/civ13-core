@@ -55,7 +55,7 @@
 #endif
 #include "savestream_format.h"
 
-#define SHIM_IDENTITY "civ13-savestream-shim;format=1;protocol=3;files=1;preflight=1;blobseed=1;native=1;shelf=1;things=1"
+#define SHIM_IDENTITY "civ13-savestream-shim;format=1;protocol=3;files=1;preflight=1;blobseed=1;native=1;shelf=1;things=1;lists=1"
 #define MAX_SESSIONS 8
 
 typedef struct {
@@ -484,7 +484,11 @@ EXPORT char *savestream_close(int argc, char **argv) {
  *                                                "value" a plain value or list, "entry" and "list" the number of what
  *                                                it refers to, "content" the saved content rows, "ask" read it by path.
  *                                                lists: number as text -> list, shared by all that refer to it.
- *                                                things: number as text -> what that entry became */
+ *                                                things: number as text -> what that entry became
+ *   savestream_list(id, list, lists)          -> list(the list) when it holds only plain values, put into lists;
+ *                                                otherwise kind and value by turns for each key and its value, with
+ *                                                the kinds of savestream_restore and "ask" for a value to read by path;
+ *                                                0 when the library cannot say */
 
 #ifdef _WIN32
 typedef unsigned long u4c;
@@ -912,12 +916,14 @@ static int shelf_refused[MAX_SESSIONS]; /* a helper without shelves, or a file i
 
 /* Field names and type paths come back thousands of times: each once. */
 typedef struct { char *text; size_t len; bval value; } word_t;
+static void forget_datum_types(void);
 static word_t *words[2]; static size_t word_count[2], word_cap[2]; /* names, paths; open addressing */
 static void forget_words(void) {
 	for (int k = 0; k < 2; k++) {
 		for (size_t i = 0; i < word_cap[k]; i++) free(words[k][i].text);
 		free(words[k]); words[k] = NULL; word_count[k] = word_cap[k] = 0;
 	}
+	forget_datum_types();
 }
 static u4c hash_text(const char *s, size_t n) { u4c h = 2166136261u; for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)s[i]) * 16777619u; return h & 0xffffffffu; }
 static const bval *word_value(int is_path, const char *s, size_t n) {
@@ -1113,6 +1119,36 @@ static int take_list(const char **p, const char *end, const bval *lists, bval *o
 	return ok;
 }
 
+/* Datums the game wants to look at when a field gets them (its lazy
+ * references): asked once per type with savestream_look_again(type). */
+static struct { bval type; int plain; } *datum_types; static u4c datum_type_count, datum_type_cap;
+static int plain_datum(const bval *x) {
+	bval type, out = null_value();
+	if (x->type != B_DATUM || !eng.read_var(x, word_value(0, "type", 4)->data.ref, &type)) return 0;
+	for (u4c i = 0; i < datum_type_count; i++) if (datum_types[i].type.type == type.type && datum_types[i].type.data.ref == type.data.ref) { drop(&type); return datum_types[i].plain; }
+	static const char look[] = "savestream_look_again";
+	int asked = eng.call_global(eng.str_id(look), &type, 1, &out), plain = asked && out.type == B_NUM && out.data.num == 0;
+	drop(&out);
+	if (datum_type_count == datum_type_cap) {
+		u4c cap = datum_type_cap ? datum_type_cap * 2 : 64;
+		void *p = realloc(datum_types, cap * sizeof *datum_types);
+		if (!p) { drop(&type); return plain; }
+		datum_types = p; datum_type_cap = cap;
+	}
+	datum_types[datum_type_count].type = type; datum_types[datum_type_count++].plain = plain;
+	return plain;
+}
+static void forget_datum_types(void) { datum_type_count = 0; }
+/* TRUE when the thing holds nothing, not even what its New() made. */
+static int holds_nothing(const bval *thing) {
+	const bval *name = word_value(0, "contents", 8);
+	bval held, count = null_value();
+	if (!name || !eng.read_var(thing, name->data.ref, &held)) return 0;
+	int none = held.type == B_NULL || (eng.length(&held, &count) && count.type == B_NUM && count.data.num == 0);
+	drop(&held);
+	return none;
+}
+
 static bval left_over(size_t next, const bval *name, const char *kind, const bval *value, const field_t *f) {
 	bval row[5], out;
 	row[0] = num_value((float)next); row[1] = *name; row[2] = name_value(eng.add_str(kind)); row[3] = *value;
@@ -1150,8 +1186,7 @@ NATIVE(savestream_restore) {
 			const bval *known = kind == 'H' ? &v[6] : &v[5];
 			int there = !ask && eng.read_index(known, &key, &x);
 			drop(&key);
-			/* A datum may be a lazy reference, which the game looks at again. */
-			if (there && x.type != B_NULL && (kind == 'K' || (x.type >= 1 && x.type <= 3))) {
+						if (there && x.type != B_NULL && (kind == 'K' || (x.type >= 1 && x.type <= 3) || plain_datum(&x))) {
 				int ok = eng.write_var(&v[1], f->name, &x);
 				drop(&x);
 				if (ok) continue;
@@ -1161,7 +1196,9 @@ NATIVE(savestream_restore) {
 		}
 		if (kind == 'C') {
 			p++;
-			if (!read_size(&p, end, ';', &size) || !eng.new_list(&x)) return num_value(0);
+			if (!read_size(&p, end, ';', &size)) return num_value(0);
+			if (!size && holds_nothing(&v[1])) continue;
+			if (!eng.new_list(&x)) return num_value(0);
 			bval *rows = size ? malloc(size * sizeof *rows) : NULL;
 			size_t got = 0;
 			while (rows && got < size && take_plain(&p, end, &rows[got]) == 1) got++;
@@ -1182,6 +1219,43 @@ NATIVE(savestream_restore) {
 		return out;
 	}
 	return null_value();
+}
+
+NATIVE(savestream_list) {
+	session_t *s = n > 2 && engine_ready() ? session_value(&v[0]) : NULL;
+	if (!s || v[1].type != B_NUM || !(v[1].data.num >= 1 && v[1].data.num <= 67108864.0f)) return num_value(0);
+	char ask[40]; int k = snprintf(ask, sizeof ask, "list=%ld", (long)v[1].data.num);
+	const char *p = drain_pending(s) && send_request(s, OP_PREFLIGHT, ask, (size_t)k) ? read_reply(s) : NULL;
+	if (!p || (*p != 'G' && *p != 'L')) return num_value(0);
+	/* No value holds a zero byte, so the text ends where the reply does. */
+	const char *end = p + strlen(p); size_t count; u4c got = 0; bval out, made;
+	if (*p == 'G') {
+		if (!take_list(&p, end, &v[2], &made)) return num_value(0);
+		if (!eng.new_list(&out)) { drop(&made); return num_value(0); }
+		eng.write_list(&out, &made, 1);
+		drop(&made);
+		return out;
+	}
+	p++;
+	if (!read_size(&p, end, ';', &count) || count > 0x0fffffff) return num_value(0);
+	bval *rows = malloc((count ? count : 1) * 4 * sizeof *rows);
+	if (!rows) return num_value(0);
+	bval kinds[4]; static const char *const names[4] = { "value", "entry", "list", "ask" };
+	for (int i = 0; i < 4; i++) kinds[i] = *word_value(0, names[i], strlen(names[i]));
+	int ok = 1;
+	for (size_t i = 0; ok && i < count * 2; i++) {
+		bval x = null_value(); int kind = 0; size_t size;
+		if (*p == 'H' || *p == 'K') { kind = *p++ == 'H' ? 1 : 2; ok = read_size(&p, end, ';', &size); x = num_value((float)size); }
+		else if (*p == '?') { kind = 3; p++; }
+		else if (*p == 'G') ok = take_list(&p, end, &v[2], &x);
+		else ok = take_plain(&p, end, &x) == 1;
+		if (ok) { rows[got++] = kinds[kind]; rows[got++] = x; }
+	}
+	ok = ok && eng.new_list(&out);
+	if (ok) eng.write_list(&out, rows, got);
+	for (u4c i = 1; i < got; i += 2) drop(&rows[i]);
+	free(rows);
+	return ok ? out : num_value(0);
 }
 
 /* ---------- file jobs ----------
