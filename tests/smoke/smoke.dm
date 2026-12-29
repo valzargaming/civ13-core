@@ -1067,6 +1067,9 @@ var/global/smoke_failed = FALSE
 /// Stands in for a client where a test only needs its list of images.
 /datum/smoke_picture_owner
 	var/list/images = null
+	var/list/screen = null
+	var/atom/eye = null
+	var/mob/mob = null
 	var/view_squash = 1
 
 /proc/smoke_check(condition, message)
@@ -5899,6 +5902,16 @@ var/global/list/smoke_heap_log = null
 /datum/smoke_mfd_composed/mfd_providers(mob/user)
 	return provs
 
+/datum/free_view/smoke_hills
+	var/hills_on = TRUE
+	var/ridge_x = -1
+
+/datum/free_view/smoke_hills/fv_hills_enabled()
+	return hills_on
+
+/datum/free_view/smoke_hills/fv_terrain_height_at(x, y, z)
+	return x == ridge_x ? 3 : 0
+
 /datum/smoke_assembly_ear
 	var/mutated_count = 0
 	var/last_reason = null
@@ -6356,3 +6369,117 @@ var/global/list/smoke_heap_log = null
 	core_hooks_instance = prev_hooks
 	qdel(pb)
 	qdel(post_hooks)
+
+	// 9. Signal fast paths, deadline-driven timer wakeups, event-driven MFDs, and flat-ground hill timer gating.
+	var/datum/smoke_bell/sig_hub = new
+	var/datum/smoke_ear/sig_a = new
+	var/datum/smoke_ear/sig_b = new
+	sig_a.RegisterSignal(sig_hub, list("multi_1", "multi_2"), TYPE_PROC_REF(/datum/smoke_ear, on_ring))
+	sig_b.RegisterSignal(sig_hub, "multi_1", TYPE_PROC_REF(/datum/smoke_ear, on_ring_double))
+	sig_hub.RegisterSignal(sig_hub, "self_sig", TYPE_PROC_REF(/datum/smoke_bell, Destroy))
+	sig_hub.UnregisterSignal(sig_hub, "self_sig")
+	smoke_check(SEND_SIGNAL(sig_hub, "multi_1", 2) == 10 && SEND_SIGNAL(sig_hub, "multi_2", 5) == 2 && sig_a.heard == 7 && sig_b.heard == 4, "scalar and list signal registrations dispatch and combine bitmask results identically")
+	sig_a.UnregisterSignal(sig_hub, list("multi_2"))
+	smoke_check(SEND_SIGNAL(sig_hub, "multi_2", 5) == 0 && sig_a.is_registered(sig_hub, "multi_1") && !sig_a.is_registered(sig_hub, "multi_2"), "list UnregisterSignal removes selected signals cleanly")
+	qdel(sig_hub)
+	smoke_check(isnull(sig_a._signal_procs) && isnull(sig_b._signal_procs) && isnull(sig_hub._signal_listeners) && isnull(sig_hub._signal_procs), "in-place _clear_signals unlinks all single and multi-listener maps without residue")
+	qdel(sig_a)
+	qdel(sig_b)
+
+	// Deadline-driven /datum/subsystem/timer skips idle ignite() calls when next timer is in the future.
+	var/datum/scheduler/opt_sched = scheduler()
+	var/datum/subsystem/timer/opt_timer = timer_subsystem()
+	smoke_check(opt_timer && opt_sched.timer_ss == opt_timer, "timer_subsystem caches O(1) scheduler pointer")
+	var/saved_next = list()
+	for (var/datum/subsystem/S in opt_sched.subsystems)
+		if (S != opt_timer)
+			saved_next[S] = S.next_fire
+			S.next_fire = world.time + 100000
+	var/list/saved_timers = opt_timer.queue ? opt_timer.queue.Copy() : null
+	var/list/saved_f_times = list()
+	for (var/datum/timer/ET in saved_timers)
+		saved_f_times[ET] = ET.fire_time
+		ET.fire_time = world.time + 50000
+	opt_timer._sync_next_fire()
+	var/datum/smoke_ear/far_ear = new
+	var/far_tid = addtimer(CALLBACK(far_ear, TYPE_PROC_REF(/datum/smoke_ear, count)), 40000)
+	var/fires_at_idle_start = opt_timer.times_fired
+	for (var/idle_i in 1 to 5)
+		opt_sched.run_tick()
+	smoke_check(opt_timer.times_fired == fires_at_idle_start, "deadline-driven timer subsystem performs zero fires across idle scheduler ticks")
+	var/soon_tid = addtimer(CALLBACK(far_ear, TYPE_PROC_REF(/datum/smoke_ear, count)), 1)
+	smoke_check(soon_tid && opt_timer.next_fire <= world.time + world.tick_lag, "enqueueing an earlier timer lowers timer.next_fire immediately")
+	sleep(world.tick_lag)
+	opt_sched.run_tick()
+	smoke_check(far_ear.heard == 1 && length(opt_timer.pool) >= 1, "due timer wakes on schedule and recycles its retired /datum/timer into the bounded pool")
+	deltimer(far_tid)
+	qdel(far_ear)
+	for (var/datum/timer/ET in saved_timers)
+		ET.fire_time = saved_f_times[ET]
+	opt_timer._sync_next_fire()
+	for (var/datum/subsystem/S in saved_next)
+		S.next_fire = saved_next[S]
+
+	// Event-driven MFD retires polling TIMER_LOOP after mfd_ready, coalesces bursts, and closes immediately on source qdel.
+	var/mob/smoke_pilot/ev_pilot = new(locate(1, 1, 1))
+	var/datum/assembly_blueprint/ev_bp = new
+	ev_bp.name = "Event Driven Rig"
+	ev_bp.domain = "vehicle"
+	ev_bp.set_cell(0, 0, 0, "frame", "steel", null, 50)
+	var/datum/assembly/ev_asm = assembly_instantiate(ev_bp)
+	qdel(ev_bp)
+	smoke_check(ev_asm.mfd_event_driven(), "assembly with event-driven providers opts into event-driven MFD mode")
+	smoke_check(isnull(frame.open_display(ev_pilot, ev_asm, 1)), "event-driven assembly opens in MFD")
+	var/datum/mfd/ev_mfd = frame.display_of(ev_pilot, 1)
+	smoke_check(ev_mfd && ev_mfd.event_driven && !isnull(ev_mfd.timer), "event-driven MFD keeps pre-ready recovery timer until mfd_ready")
+	ev_mfd.handle(ev_pilot, list("mfd" = "mfd_ready"))
+	smoke_check(ev_mfd.client_ready && isnull(ev_mfd.timer), "event-driven MFD retires its polling TIMER_LOOP once client_ready")
+	var/ev_pushes = frame.pushed.len
+	ev_asm.set_extra_mass("box_a", 10, 0, 0, 0)
+	ev_asm.set_extra_mass("box_b", 20, 0, 0, 0)
+	ev_asm.add_cell(1, 0, 0, "frame", "steel", null, 30)
+	smoke_check(!isnull(ev_mfd.dirty_timer) && frame.pushed.len == ev_pushes, "multiple same-tick assembly mutations coalesce into one pending dirty_timer")
+	deltimer(ev_mfd.dirty_timer)
+	ev_mfd.flush_dirty()
+	smoke_check(isnull(ev_mfd.dirty_timer) && frame.pushed.len == ev_pushes + 1 && findtext(frame.pushed[frame.pushed.len], "\"mass\":110"), "flush_dirty pushes one coalesced reading with updated assembly mass")
+	var/datum/mfd_page_provider/smoke_prov/legacy_prov = new("legacy_poll", 40, list("LEGACY"), "LP")
+	ev_asm.add_mfd_provider(legacy_prov)
+	smoke_check(!ev_asm.mfd_event_driven(), "adding a non-event-driven page provider falls back to polling eligibility safely")
+	ev_asm.remove_mfd_provider(legacy_prov)
+	qdel(legacy_prov)
+	var/ev_win = ev_mfd.window()
+	frame.closed.Cut()
+	qdel(ev_asm)
+	smoke_check(QDELETED(ev_mfd) && (ev_win in frame.closed) && !frame.display_of(ev_pilot, 1), "destroying an open MFD source closes and qdels the display immediately without waiting for a poll tick")
+	qdel(ev_pilot)
+
+	// Demand-driven 2.5D hill walk_timer stays off on flat ground and activates only when non-flat hills are visible.
+	var/datum/smoke_picture_owner/fake_hill_owner = new
+	fake_hill_owner.images = list()
+	fake_hill_owner.screen = list()
+	var/datum/free_view/smoke_hills/hfv = new(null)
+	if (hfv.look_timer)
+		deltimer(hfv.look_timer)
+		hfv.look_timer = null
+	hfv.fv_tiles_ic = 'core/icons/free_view_tiles.dmi'
+	hfv.owner = fake_hill_owner
+	var/turf/hc = locate(2, 2, 1)
+	fake_hill_owner.eye = hc
+	fake_hill_owner.view_squash = 0.7
+	hfv.centre = hc
+	var/list/htiles = list(locate(1, 1, 1), locate(2, 2, 1), locate(3, 2, 1))
+	smoke_check(hfv.fv_hill_rebase() && isnull(hfv.walk_timer), "fv_hill_rebase defers starting walk_timer until terrain scan finds hills")
+	hfv.fv_look_hills(htiles, list(0), 1)
+	smoke_check(isnull(hfv.walk_timer) && !length(hfv.hills), "flat terrain keeps 10 Hz hill walk_timer stopped")
+	hfv.ridge_x = 3
+	hfv.hill_from = null
+	hfv.fv_look_hills(htiles, list(0), 1)
+	smoke_check(!isnull(hfv.walk_timer) && length(hfv.hills) > 0, "visible sloped terrain starts walk_timer on demand")
+	hfv.ridge_x = -1
+	for (var/turf/HT as anything in hfv.hills)
+		hfv.hills[HT][3] = world.time - 1
+	hfv.hill_from = null
+	hfv.fv_look_hills(htiles, list(0), 1)
+	smoke_check(isnull(hfv.walk_timer) && !length(hfv.hills), "returning to flat terrain cancels walk_timer immediately")
+	hfv.owner = null
+	qdel(hfv)

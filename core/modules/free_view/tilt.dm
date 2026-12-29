@@ -1627,7 +1627,8 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 		return centre
 	if (view_storey || isnull(fv_building_id(centre)))
 		return null
-	for (var/way in list(NORTH, EAST))
+	var/static/list/hall_axes = list(NORTH, EAST)
+	for (var/way in hall_axes)
 		var/turf/near = null
 		var/sides = 0
 		for (var/side in list(way, turn(way, 180)))
@@ -1794,7 +1795,8 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 /// Returns a key combining T's mark counter with surrounding neighbor marks and cut levels.
 /datum/free_view/proc/site_marks(turf/T)
 	. = "[marks[T]]"
-	for (var/side in list("front", "left", "right", "back"))
+	var/static/list/cardinal_sides = list("front", "left", "right", "back")
+	for (var/side in cardinal_sides)
 		var/turf/N = beside(T, side)
 		. += N ? ",[marks[N]] [tilt_cut(N)]" : ","
 

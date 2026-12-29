@@ -139,7 +139,13 @@ var/global/list/lazy_fields_to_adopt = null
 	fields -= field
 	if (!fields.len)
 		_weak_fields -= key
+		if (!_weak_fields.len)
+			_weak_fields = null
 		UnregisterSignal(target, COMSIG_QDELETED)
+
+/// Optional hook invoked right after a SET_WEAK field clears because its target was destroyed.
+/datum/proc/on_weak_field_cleared(field, datum/old_target)
+	return
 
 /datum/proc/_weak_target_gone(datum/source, force)
 	SIGNAL_HANDLER
@@ -148,9 +154,12 @@ var/global/list/lazy_fields_to_adopt = null
 	if (!fields)
 		return
 	_weak_fields -= key
+	if (!_weak_fields.len)
+		_weak_fields = null
 	for (var/field in fields)
 		if (vars[field] == source)
 			vars[field] = null
+			on_weak_field_cleared(field, source)
 
 // ---------------------------------------------------------------------------
 // Clearing a lazy field when its target is destroyed

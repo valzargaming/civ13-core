@@ -255,6 +255,14 @@ var/global/smoke_ext_failed = FALSE
 	ext_check(!G.blocks_target(1, 0), "los_blocker_grid clears before wall")
 	ext_check(!G.blocks_target(2, 0), "los_blocker_grid exempts same tile")
 	ext_check(G.opaque_borders_visible(2, 0), "los_blocker_grid opaque border visible")
+	var/list/sb_near = G.surface_blockers(3, 0)
+	ext_check(islist(sb_near) && sb_near.len > 0 && sb_near.len < G.blockers.len, "los_blocker_grid flat bin_grid filters surface_blockers")
+	G.add_blocker(40, 40, 40, 40, locate(2, 1, 1), 1, 3)
+	G.index_blockers()
+	var/list/sb_far = G.surface_blockers(40, 40)
+	ext_check(islist(sb_far) && sb_far.len >= 1, "los_blocker_grid surface_blockers handles out-of-window overflow bins")
+	G.clear_footprints.Cut()
+	ext_check(G.opaque_borders_visible(2, 0), "los_blocker_grid opaque_borders_visible refreshes after clear_footprints.Cut()")
 	G.eye_top = 7
 	G.query_top = 7
 	ext_check(!G.blocks_target(4, 0), "los_blocker_grid clears over wall")

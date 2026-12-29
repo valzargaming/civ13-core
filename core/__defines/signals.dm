@@ -19,6 +19,7 @@
 #define COMSIG_QDELETED "qdeleted" // (force): sent by qdel() after Destroy(), unless that asked to live
 #define COMSIG_COMPONENT_ADDED "component_added" // (datum/component/C): after C is attached
 #define COMSIG_COMPONENT_REMOVING "component_removing" // (datum/component/C): before C is detached
+#define COMSIG_MFD_DIRTY "mfd_dirty" // (): sent by an event-driven MFD source when its reading or pages changed
 
 // /datum/component/var/dupe_mode: what AddComponent does when the parent has one already.
 #define COMPONENT_DUPE_HIGHLANDER 0 // the new component replaces the old one (InheritComponent(old) first)

@@ -8,6 +8,9 @@
 // to whole ticks, one tick at least. Destroying a callback's target drops its timers at once. A callback
 // that fails is logged and the other timers go on.
 
+#define TIMER_IDLE_NEXT_FIRE 1e30
+#define TIMER_POOL_LIMIT 256
+
 /datum
 	// The waiting timers whose callback this datum is the target of.
 	var/tmp/list/_timers = null
@@ -48,6 +51,8 @@
 	var/id_tag = null
 	var/rounds = 0
 	var/tmp/firing = FALSE
+	// Bounded pool of retired /datum/timer instances reused by add() to avoid GC churn.
+	var/tmp/list/pool = null
 
 /// What makes two unique timers the same: target, proc and arguments.
 /proc/timer_key(datum/callback/C)
@@ -79,7 +84,12 @@
 			if (!(flags & TIMER_OVERRIDE))
 				return old.id
 			remove(old.id)
-	var/datum/timer/T = new
+	var/datum/timer/T
+	if (pool && pool.len)
+		T = pool[pool.len]
+		pool.len--
+	else
+		T = new
 	T.id = new_id()
 	T.callback = C
 	// Up to whole ticks, and at least one: a wait too small for world.time to show would fire forever within one tick.
@@ -101,6 +111,39 @@
 /datum/subsystem/timer/New()
 	..()
 	id_tag = "[rand(1, 16777215)]"
+	next_fire = TIMER_IDLE_NEXT_FIRE
+
+/datum/subsystem/timer/on_scheduler_ready()
+	_sync_next_fire()
+
+/datum/subsystem/timer/schedule_next_fire()
+	_sync_next_fire()
+
+/// Aligns next_fire to the earliest queued timer, or puts the subsystem to sleep when empty.
+/datum/subsystem/timer/proc/_sync_next_fire()
+	if (queue && queue.len)
+		var/datum/timer/head = queue[1]
+		next_fire = head.fire_time
+	else
+		next_fire = TIMER_IDLE_NEXT_FIRE
+
+/// Clears T's fields and returns it to the bounded pool once no references remain.
+/datum/subsystem/timer/proc/_recycle(datum/timer/T)
+	if (!T || !T.id)
+		return
+	T.id = null
+	T.callback = null
+	T.hash = null
+	T.fire_time = 0
+	T.wait = 0
+	T.flags = 0
+	T.queued_round = 0
+	T.heap_index = 0
+	T.seq = 0
+	if (!pool)
+		pool = list(T)
+	else if (pool.len < TIMER_POOL_LIMIT)
+		pool += T
 
 /// An id no waiting timer has. Counting stops being exact past 2^24, so ids start again before it.
 /datum/subsystem/timer/proc/new_id()
@@ -124,8 +167,14 @@
 /// A timer must not keep a destroyed target in memory until it would have fired.
 /datum/subsystem/timer/proc/on_target_qdeleted(datum/source, force)
 	SIGNAL_HANDLER
-	for (var/datum/timer/T in source._timers?.Copy())
-		remove(T.id)
+	var/list/timers = source._timers
+	if (!timers)
+		return
+	source._timers = null
+	UnregisterSignal(source, COMSIG_QDELETED)
+	for (var/datum/timer/T as anything in timers)
+		if (T && T.id)
+			remove(T.id)
 
 /// Strict ordering comparator for the binary min-heap (soonest fire_time first, FIFO by seq on ties).
 /datum/subsystem/timer/proc/_timer_before(datum/timer/A, datum/timer/B)
@@ -228,6 +277,7 @@
 /datum/subsystem/timer/proc/_flush_deferred()
 	if (!length(deferred_queue))
 		deferred_queue = null
+		_sync_next_fire()
 		return
 	LAZYINITLIST(queue)
 	var/list/Q = queue
@@ -249,6 +299,7 @@
 			idx = parent_idx
 		Q[idx] = T
 		T.heap_index = idx
+	_sync_next_fire()
 
 /// Puts T into the heap (or deferred_queue while firing) in (fire_time, seq) order.
 /datum/subsystem/timer/proc/enqueue(datum/timer/T)
@@ -278,6 +329,8 @@
 		idx = parent_idx
 	Q[idx] = T
 	T.heap_index = idx
+	if (idx == 1 && ft < next_fire)
+		next_fire = ft
 
 /datum/subsystem/timer/proc/remove(id)
 	var/datum/timer/T = by_id && istext(id) ? by_id[id] : null
@@ -341,6 +394,9 @@
 			item.heap_index = idx
 	else if (deferred_queue)
 		LAZYREMOVE(deferred_queue, T)
+	_recycle(T)
+	if (!firing)
+		_sync_next_fire()
 	return TRUE
 
 /datum/subsystem/timer/fire(resumed)
@@ -391,16 +447,21 @@
 					idx = child_idx
 				Q[idx] = item
 				item.heap_index = idx
-		if (!(T.flags & TIMER_LOOP) || !T.callback.valid())
+		var/datum/callback/cb = T.callback
+		var/recycle_after = FALSE
+		if (!(T.flags & TIMER_LOOP) || !cb.valid())
 			forget(T)
+			recycle_after = TRUE
 		else
 			T.fire_time = world.time + T.wait
 			T.seq = 0
 			enqueue(T)
 		try
-			T.callback.InvokeAsync()
+			cb.InvokeAsync()
 		catch (var/exception/E)
-			core_hooks().caught_error(E, "Timer [T.callback.delegate]")
+			core_hooks().caught_error(E, "Timer [cb.delegate]")
+		if (recycle_after)
+			_recycle(T)
 		if (MC_TICK_CHECK)
 			firing = FALSE
 			_flush_deferred()
@@ -424,7 +485,17 @@
 	return T ? max(0, T.fire_time - world.time) : null
 
 /proc/timer_subsystem()
-	var/datum/scheduler/M = scheduler()
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/subsystem/timer // checked by DreamChecker; nothing at compile time
+#endif
+	var/datum/scheduler/M = scheduler_instance
+	if (M && M.timer_ss)
+		return M.timer_ss
+	M = scheduler()
 	if (!M.subsystems)
 		M.make_subsystems()
-	return M.get(/datum/subsystem/timer)
+	M.timer_ss = M.get(/datum/subsystem/timer)
+	return M.timer_ss
+
+#undef TIMER_IDLE_NEXT_FIRE
+#undef TIMER_POOL_LIMIT

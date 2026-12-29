@@ -131,6 +131,15 @@ var/global/datum/scheduler/scheduler_instance = null
 	cost_average = times_fired ? cost_average * 0.8 + cost * 0.2 : cost
 	times_fired++
 	last_fire = world.time
+	schedule_next_fire()
+
+/// Sets initial next_fire when the scheduler finishes subsystem initialization.
+/// Event-driven subsystems override this to sleep until work is queued.
+/datum/subsystem/proc/on_scheduler_ready()
+	next_fire = world.time
+
+/// Computes next_fire after one completed round of work.
+/datum/subsystem/proc/schedule_next_fire()
 	// From the start of the round of work, so one that needs several ticks still keeps its pace.
 	next_fire = max(((flags & SS_KEEP_TIMING) ? next_fire : round_started) + wait, world.time)
 
@@ -150,6 +159,8 @@ var/global/datum/scheduler/scheduler_instance = null
 /datum/scheduler
 	// Subsystems by priority, highest first.
 	var/list/subsystems = null
+	// Cached timer subsystem pointer for O(1) timer_subsystem() lookups.
+	var/tmp/datum/subsystem/timer_ss = null
 	var/running = FALSE
 	var/initialized = FALSE
 	var/ticks = 0
@@ -190,6 +201,7 @@ var/global/datum/scheduler/scheduler_instance = null
 	return null
 
 /datum/scheduler/proc/make_subsystems()
+	timer_ss = null
 	subsystems = list()
 	for (var/path in typesof(/datum/subsystem))
 		var/datum/subsystem/T = path
@@ -234,7 +246,7 @@ var/global/datum/scheduler/scheduler_instance = null
 			core_hooks().log_core("Scheduler: initialized [S.name] in [S.init_seconds]s.")
 		CHECK_TICK
 	for (var/datum/subsystem/S in subsystems)
-		S.next_fire = world.time
+		S.on_scheduler_ready()
 	initialized = TRUE
 
 /datum/scheduler/proc/loop(list/token)
@@ -271,35 +283,62 @@ var/global/datum/scheduler/scheduler_instance = null
 
 /// Runs this tick's subsystems: paused ones first, then due ones by priority, background ones last.
 /datum/scheduler/proc/run_tick()
-	var/list/queue = list()
-	var/list/due = list()
-	var/list/background = list()
+	var/list/queue = null
+	var/list/due = null
+	var/list/background = null
 	// A little ahead, so a rounding error in next_fire doesn't cost a subsystem a whole tick.
 	var/now = world.time + world.tick_lag * 0.1
-	for (var/datum/subsystem/S in subsystems)
-		if (S.state == SS_RUNNING || S.state == SS_PAUSING)
-			S.state = SS_IDLE // the loop died inside its fire()
+	for (var/datum/subsystem/S as anything in subsystems)
+		var/st = S.state
+		if (st == SS_RUNNING || st == SS_PAUSING)
+			st = SS_IDLE // the loop died inside its fire()
+			S.state = SS_IDLE
 		if (!S.can_fire)
 			continue
-		if (S.state == SS_PAUSED)
-			queue += S
-		else if (S.state == SS_IDLE && S.initialized && !(S.flags & SS_NO_FIRE) && now >= S.next_fire)
-			if (S.flags & SS_BACKGROUND)
-				background += S
+		if (st == SS_PAUSED)
+			if (!queue)
+				queue = list(S)
 			else
-				due += S
-	queue += due
+				queue += S
+		else if (st == SS_IDLE && S.initialized && !(S.flags & SS_NO_FIRE) && now >= S.next_fire)
+			if (S.flags & SS_BACKGROUND)
+				if (!background)
+					background = list(S)
+				else
+					background += S
+			else
+				if (!due)
+					due = list(S)
+				else
+					due += S
+	if (!queue && !due && !background)
+		return
+	if (due)
+		if (queue)
+			queue += due
+		else
+			queue = due
 	var/limit = tick_limit()
 	// A server that is always busy when the loop wakes must not keep the scheduler from ever running.
-	run_queue(queue, max(limit, world.tick_usage + scheduler_minimum_share))
-	run_queue(background, limit)
+	if (queue)
+		run_queue(queue, max(limit, world.tick_usage + scheduler_minimum_share))
+	if (background)
+		run_queue(background, limit)
 	// Time the others left goes to those that spent their share.
-	for (var/datum/subsystem/S in queue + background)
-		if (world.tick_usage >= limit)
-			break
-		if (S.state == SS_PAUSED && S.wants_more && S.can_fire)
-			scheduler_share_limit = limit
-			run_one(S)
+	if (queue)
+		for (var/datum/subsystem/S as anything in queue)
+			if (world.tick_usage >= limit)
+				break
+			if (S.state == SS_PAUSED && S.wants_more && S.can_fire)
+				scheduler_share_limit = limit
+				run_one(S)
+	if (background && world.tick_usage < limit)
+		for (var/datum/subsystem/S as anything in background)
+			if (world.tick_usage >= limit)
+				break
+			if (S.state == SS_PAUSED && S.wants_more && S.can_fire)
+				scheduler_share_limit = limit
+				run_one(S)
 	scheduler_share_limit = scheduler_tick_limit
 
 /// Runs each subsystem in queue once, sharing what is left of the tick up to limit by priority.

@@ -22,13 +22,30 @@
 /datum/proc/RegisterSignal(datum/target, sig, proctype, override = FALSE)
 	if (QDELETED(src) || QDELETED(target) || !proctype)
 		return
-	var/list/sigs = islist(sig) ? sig : list(sig)
 	LAZYINITLIST(_signal_procs)
 	var/list/procs = _signal_procs[target]
 	if (!procs)
 		procs = list()
 		_signal_procs[target] = procs
 	LAZYINITLIST(target._signal_listeners)
+	if (!islist(sig))
+		if (procs[sig])
+			if (!override)
+				core_hooks().log_core("[type] registered [sig] on [target.type] twice; pass override to replace the handler.")
+				return
+			procs[sig] = proctype
+			return
+		procs[sig] = proctype
+		var/current = target._signal_listeners[sig]
+		if (!current)
+			target._signal_listeners[sig] = src
+		else if (islist(current))
+			var/list/listeners = current
+			listeners += src
+		else
+			target._signal_listeners[sig] = list(current, src)
+		return
+	var/list/sigs = sig
 	for (var/signal in sigs)
 		if (procs[signal])
 			if (!override)
@@ -48,30 +65,51 @@
 
 /// Stops src handling sig (or each signal in a list) from target.
 /datum/proc/UnregisterSignal(datum/target, sig)
-	if (!target || !_signal_procs || !_signal_procs[target])
+	if (!target || !_signal_procs)
 		return
-	var/list/sigs = islist(sig) ? sig : list(sig)
 	var/list/procs = _signal_procs[target]
-	for (var/signal in sigs)
-		if (!procs[signal])
-			continue
-		procs -= signal
-		var/current = target._signal_listeners ? target._signal_listeners[signal] : null
-		if (current == src)
-			target._signal_listeners -= signal
-		else if (islist(current))
-			var/list/listeners = current
-			listeners -= src
-			if (listeners.len == 1)
-				target._signal_listeners[signal] = listeners[1]
-			else if (!listeners.len)
+	if (!procs)
+		return
+	if (!islist(sig))
+		if (!procs[sig])
+			return
+		procs -= sig
+		var/list/t_listeners = target._signal_listeners
+		if (t_listeners)
+			var/current = t_listeners[sig]
+			if (current == src)
+				t_listeners -= sig
+			else if (islist(current))
+				var/list/listeners = current
+				listeners -= src
+				if (listeners.len == 1)
+					t_listeners[sig] = listeners[1]
+				else if (!listeners.len)
+					t_listeners -= sig
+			if (!t_listeners.len)
+				target._signal_listeners = null
+	else
+		var/list/sigs = sig
+		for (var/signal in sigs)
+			if (!procs[signal])
+				continue
+			procs -= signal
+			var/current = target._signal_listeners ? target._signal_listeners[signal] : null
+			if (current == src)
 				target._signal_listeners -= signal
+			else if (islist(current))
+				var/list/listeners = current
+				listeners -= src
+				if (listeners.len == 1)
+					target._signal_listeners[signal] = listeners[1]
+				else if (!listeners.len)
+					target._signal_listeners -= signal
+		if (target._signal_listeners && !target._signal_listeners.len)
+			target._signal_listeners = null
 	if (!procs.len)
 		_signal_procs -= target
-	if (!_signal_procs.len)
-		_signal_procs = null
-	if (target._signal_listeners && !target._signal_listeners.len)
-		target._signal_listeners = null
+		if (!_signal_procs.len)
+			_signal_procs = null
 
 /// TRUE when src handles sig from target.
 /datum/proc/is_registered(datum/target, sig)
@@ -81,9 +119,26 @@
 /datum/proc/_send_signal(sigtype, list/arguments)
 	var/current = _signal_listeners[sigtype]
 	. = 0
+	if (!islist(current))
+		var/datum/listener = current
+		if (!listener)
+			if (_signal_listeners)
+				_signal_listeners -= sigtype
+				if (!_signal_listeners.len)
+					_signal_listeners = null
+			return 0
+		var/list/procs = listener._signal_procs ? listener._signal_procs[src] : null
+		var/proctype = procs ? procs[sigtype] : null
+		if (!proctype)
+			return 0
+		try
+			. |= call(listener, proctype)(arglist(arguments))
+		catch (var/exception/E)
+			core_hooks().caught_error(E, "Signal [sigtype] from [type] to [listener ? listener.type : "deleted"]")
+		return .
 	// A handler may unregister others; work from a copy and skip those that left.
 	var/list/listeners = current
-	listeners = islist(current) ? listeners.Copy() : list(current)
+	listeners = listeners.Copy()
 	for (var/raw in listeners)
 		var/datum/listener = raw
 		if (!listener)
@@ -115,17 +170,42 @@
 
 /// Drops every registration to and from src. qdel() calls it.
 /datum/proc/_clear_signals()
-	if (_signal_procs)
-		for (var/datum/target in _signal_procs.Copy())
-			var/list/procs = _signal_procs[target]
-			UnregisterSignal(target, procs.Copy())
-	if (_signal_listeners)
-		for (var/signal in _signal_listeners.Copy())
-			var/current = _signal_listeners ? _signal_listeners[signal] : null
-			var/list/listeners = islist(current) ? current : list(current)
-			for (var/raw in listeners.Copy())
-				var/datum/listener = raw
-				if (!listener)
-					continue
-				listener.UnregisterSignal(src, signal)
-	_signal_listeners = null
+	var/list/my_procs = _signal_procs
+	if (my_procs)
+		_signal_procs = null
+		for (var/datum/target in my_procs)
+			var/list/t_listeners = target._signal_listeners
+			if (!t_listeners)
+				continue
+			var/list/procs = my_procs[target]
+			for (var/signal in procs)
+				var/current = t_listeners[signal]
+				if (current == src)
+					t_listeners -= signal
+				else if (islist(current))
+					var/list/listeners = current
+					listeners -= src
+					if (listeners.len == 1)
+						t_listeners[signal] = listeners[1]
+					else if (!listeners.len)
+						t_listeners -= signal
+			if (!t_listeners.len)
+				target._signal_listeners = null
+	var/list/my_listeners = _signal_listeners
+	if (my_listeners)
+		_signal_listeners = null
+		for (var/signal in my_listeners)
+			var/current = my_listeners[signal]
+			if (!islist(current))
+				var/datum/listener = current
+				if (listener && listener._signal_procs && listener._signal_procs[src])
+					listener._signal_procs -= src
+					if (!listener._signal_procs.len)
+						listener._signal_procs = null
+			else
+				var/list/listeners = current
+				for (var/datum/listener in listeners)
+					if (listener._signal_procs && listener._signal_procs[src])
+						listener._signal_procs -= src
+						if (!listener._signal_procs.len)
+							listener._signal_procs = null

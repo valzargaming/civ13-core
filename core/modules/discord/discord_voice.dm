@@ -885,8 +885,8 @@ var/global/datum/discord_voice/discord_voice_instance = null
 /// Encodes the roster payload sent to the bot.
 /// Pass gen = 0 to omit "gen" for content-diffing in roster_tick(); otherwise emits "gen"
 /// when provided (> 0) or when enable_voice_matrix is TRUE.
-/datum/discord_voice/proc/roster_body(gen = null)
-	var/list/payload = list("v" = 1, "members" = roster())
+/datum/discord_voice/proc/roster_body(gen = null, list/pre_members = null, list/pre_matrix = null)
+	var/list/payload = list("v" = 1, "members" = islist(pre_members) ? pre_members : roster())
 	var/emit_gen = isnum(gen) ? gen : (enable_voice_matrix ? max(1, roster_gen) : 0)
 	if (emit_gen > 0)
 		payload["gen"] = emit_gen
@@ -894,7 +894,7 @@ var/global/datum/discord_voice/discord_voice_instance = null
 	if (istext(world_id) && length(world_id))
 		payload["world"] = world_id
 	if (enable_voice_matrix)
-		payload["matrix"] = voice_matrix()
+		payload["matrix"] = islist(pre_matrix) ? pre_matrix : voice_matrix()
 	return json_encode(payload)
 
 /// TRUE when the roster changed or the keep-alive time has passed.
@@ -923,12 +923,14 @@ var/global/datum/discord_voice/discord_voice_instance = null
 				forget(vkey)
 	if (roster_busy || !roster_url || !roster_key)
 		return
-	var/content = roster_body(0)
+	var/list/members = roster()
+	var/list/matrix = enable_voice_matrix ? voice_matrix() : null
+	var/content = roster_body(0, members, matrix)
 	if (!roster_due(content, world.time))
 		return
 	roster_busy = TRUE
 	roster_gen++
-	var/body = roster_body(roster_gen)
+	var/body = roster_body(roster_gen, members, matrix)
 	last_roster = content
 	var/sent_at = world.time
 	last_roster_at = sent_at

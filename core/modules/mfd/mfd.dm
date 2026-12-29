@@ -62,6 +62,10 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 /datum/mfd_page_provider/proc/provider_usable(datum/source, mob/user)
 	return !QDELETED(src)
 
+/// TRUE when every reading/page change contributed by this provider emits COMSIG_MFD_DIRTY on source.
+/datum/mfd_page_provider/proc/provider_event_driven(datum/source)
+	return FALSE
+
 /// Returns the page ids this provider contributes on source for user.
 /datum/mfd_page_provider/proc/provider_pages(datum/source, mob/user)
 	return islist(pages) ? pages.Copy() : list()
@@ -167,6 +171,14 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 /// Checked before every reading and every order.
 /datum/proc/mfd_usable(mob/user)
 	return FALSE
+
+/// TRUE when this source pushes COMSIG_MFD_DIRTY on every reading/page mutation and needs no 5 ds polling loop once ready.
+/datum/proc/mfd_event_driven()
+	return FALSE
+
+/// Signals open event-driven displays on this source to coalesce and push a fresh reading.
+/datum/proc/mfd_notify_dirty()
+	SEND_SIGNAL(src, COMSIG_MFD_DIRTY)
 
 /// What page shows now: an associative list the window draws. view keeps the page's own
 /// settings (view.setting()). Delegates to mfd_providers(user) when present.
@@ -324,6 +336,9 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 	D.open_key = "\ref[M]#[slot]"
 	D.client_ready = FALSE
 	D.last_static_key = null
+	D.event_driven = !!(D.source && D.source.mfd_event_driven())
+	if (D.event_driven)
+		D.RegisterSignal(D.source, COMSIG_MFD_DIRTY, TYPE_PROC_REF(/datum/mfd, on_source_dirty))
 	LAZYSET(open, D.open_key, D)
 	var/list/first = D.reading()
 	var/first_json = json_encode(first)
@@ -361,6 +376,8 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 	// Settings a page keeps while the display is open, such as a range: key -> value.
 	var/list/settings = null
 	var/tmp/timer = null
+	var/tmp/dirty_timer = null
+	var/tmp/event_driven = FALSE
 	var/tmp/last_order = -100
 	var/tmp/last_reading_digest = null
 	var/tmp/last_reading_sent = 0
@@ -371,6 +388,11 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 	if (timer)
 		deltimer(timer)
 		timer = null
+	if (dirty_timer)
+		deltimer(dirty_timer)
+		dirty_timer = null
+	if (source && is_registered(source, COMSIG_MFD_DIRTY))
+		UnregisterSignal(source, COMSIG_MFD_DIRTY)
 	var/datum/mfd_frame/F = mfd_frame()
 	if (open_key && F.open && F.open[open_key] == src)
 		LAZYREMOVE(F.open, open_key)
@@ -381,12 +403,36 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 	last_static_key = null
 	return ..()
 
+/datum/mfd/on_weak_field_cleared(field, datum/old_target)
+	if ((field == "source" || field == "viewer") && !QDELETED(src))
+		close()
+
 /// Starts (or restarts) this display's TIMER_LOOP polling timer.
 /datum/mfd/proc/start_timer()
 	if (timer)
 		deltimer(timer)
 		timer = null
+	if (event_driven && client_ready)
+		return
 	timer = addtimer(CALLBACK(src, PROC_REF(tick)), mfd_frame().step, TIMER_LOOP | TIMER_STOPPABLE)
+
+/// Queues a coalesced next-tick reading push when an event-driven source mutates.
+/datum/mfd/proc/on_source_dirty(datum/src_datum)
+	SIGNAL_HANDLER
+	if (QDELETED(src))
+		return
+	if (!dirty_timer)
+		dirty_timer = addtimer(CALLBACK(src, PROC_REF(flush_dirty)), 0, TIMER_STOPPABLE)
+
+/// Flushes a coalesced dirty signal to the window.
+/datum/mfd/proc/flush_dirty()
+	dirty_timer = null
+	if (QDELETED(src))
+		return
+	if (!usable())
+		close()
+		return
+	send(FALSE)
 
 /// This display's window id.
 /datum/mfd/proc/window()
@@ -403,9 +449,13 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 	LAZYSET(settings, key, value)
 
 /// Marks the client window ready so stationary displays stop periodic full-state rebroadcasts.
+/// Event-driven displays also retire their polling TIMER_LOOP once the handshake completes.
 /// Pass sync = TRUE to immediately push a full reading (including any static payload).
 /datum/mfd/proc/mark_ready(sync = FALSE)
 	client_ready = TRUE
+	if (event_driven && timer)
+		deltimer(timer)
+		timer = null
 	if (sync && usable())
 		send(TRUE, TRUE)
 
@@ -473,6 +523,9 @@ var/global/datum/mfd_frame/mfd_frame_instance = null
 /// after `repeat` deciseconds. Once mark_ready() is called, identical readings are never resent.
 /// Returns TRUE if a reading was pushed, FALSE when skipped.
 /datum/mfd/proc/send(force = TRUE, force_static = FALSE)
+	if (dirty_timer)
+		deltimer(dirty_timer)
+		dirty_timer = null
 	var/datum/mfd_frame/F = mfd_frame()
 	var/list/R = reading()
 	var/base_json = json_encode(R)

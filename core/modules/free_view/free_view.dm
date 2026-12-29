@@ -1578,7 +1578,7 @@ var/global/list/free_view_avg_colours = null
 		fv_riders_look()
 	if (!looks++)
 		fv_on_first_look()
-	var/list/tiles = tiles_round(reach, back, list(bearing) | (quarter + angles[1]) | (quarter + angles[angles.len]))
+	var/list/tiles = tiles_round(reach, back, back ? (list(bearing) | (quarter + angles[1]) | (quarter + angles[angles.len])) : null)
 	if (back)
 		reach = max(sent_map())
 	var/raising = tilted && (crossing || reorder || centre != raised_from || !(looks % (turning ? 12 : 6)) || fv_own_storey() != view_storey)

@@ -190,11 +190,13 @@
 		if (!pic[FREE_PIC_STANDS])
 			continue
 		var/image/I = pic[FREE_PIC_IMAGE]
+		if (I.plane != tp || !I.alpha || !I.icon || isarea(A) || fv_atom_flies(A))
+			continue
 		var/turf/T = map_turn_atom_turf(A)
 		var/wet = T ? mirror_wets[T] : 0
 		if (isnull(wet))
 			wet = mirror_wet(T, bearing)
-		if (!wet || I.plane != tp || !I.alpha || !I.icon || isarea(A) || fv_atom_flies(A))
+		if (!wet)
 			continue
 		var/up = fv_storey_of(A) * TILT_STOREY
 		var/top = up + free_view_icon_size(I.icon)[2]

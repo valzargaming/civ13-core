@@ -173,6 +173,13 @@
 	var/list/loose_blockers = null
 	var/list/clear_footprints = list()
 	var/list/blocking_tiles = null
+	var/tmp/list/blocking_tile_grid = null
+	var/tmp/list/clear_tile_grid = null
+	var/tmp/list/bin_grid = null
+	var/tmp/bin_min_x = 0
+	var/tmp/bin_min_y = 0
+	var/tmp/bin_width = 0
+	var/tmp/bin_height = 0
 	var/grid_frac_x = 0
 	var/grid_frac_y = 0
 	var/grid_min_x = 0
@@ -208,7 +215,10 @@
 /// Builds the flat static tile grid and loose blocker list from blockers.
 /datum/los_blocker_grid/proc/index_blockers()
 	blocker_bins = null
+	bin_grid = null
 	blocking_tiles = null
+	blocking_tile_grid = null
+	clear_tile_grid = null
 	blocker_grid = null
 	loose_blockers = null
 	if (blockers.len <= 16)
@@ -233,16 +243,47 @@
 
 /// Builds 4-tile spatial bins on demand for surface-edge visibility queries.
 /datum/los_blocker_grid/proc/ensure_blocker_bins()
-	if (blocker_bins || blockers.len <= 16)
-		return blocker_bins
+	if (bin_grid || blocker_bins || blockers.len <= 16)
+		return bin_grid || blocker_bins
+	bin_min_x = los_bucket_index(-radius_x - 6)
+	bin_min_y = los_bucket_index(-radius_y - 6)
+	var/bin_max_x = los_bucket_index(radius_x + 6)
+	var/bin_max_y = los_bucket_index(radius_y + 6)
+	bin_width = bin_max_x - bin_min_x + 1
+	bin_height = bin_max_y - bin_min_y + 1
+	var/total_bins = bin_width * bin_height
+	if (total_bins > 0 && total_bins <= 4096)
+		bin_grid = new /list(total_bins)
+		for (var/datum/los_blocker_cell/B as anything in blockers)
+			var/bx = los_bucket_index(B.cell_x)
+			var/by = los_bucket_index(B.cell_y)
+			if (bx < bin_min_x || bx > bin_max_x || by < bin_min_y || by > bin_max_y)
+				if (!blocker_bins)
+					blocker_bins = list()
+				var/okey = "[bx],[by]"
+				var/list/obin = blocker_bins[okey]
+				if (!obin)
+					obin = list(B)
+					blocker_bins[okey] = obin
+				else
+					obin += B
+				continue
+			var/slot = (bx - bin_min_x) * bin_height + (by - bin_min_y) + 1
+			var/list/bin = bin_grid[slot]
+			if (!bin)
+				bin_grid[slot] = list(B)
+			else
+				bin += B
+		return bin_grid
 	blocker_bins = list()
-	for (var/datum/los_blocker_cell/B in blockers)
+	for (var/datum/los_blocker_cell/B as anything in blockers)
 		var/bin_key = "[los_bucket_index(B.cell_x)],[los_bucket_index(B.cell_y)]"
 		var/list/bin = blocker_bins[bin_key]
 		if (!bin)
-			bin = list()
+			bin = list(B)
 			blocker_bins[bin_key] = bin
-		bin += B
+		else
+			bin += B
 	return blocker_bins
 
 /// Returns candidate blocker cells whose 4-tile bins overlap the hull to (tx, ty).
@@ -254,6 +295,28 @@
 	var/max_x = los_bucket_upper(tx, 0.5)
 	var/min_y = los_bucket_lower(ty, 0.5)
 	var/max_y = los_bucket_upper(ty, 0.5)
+	if (bin_grid)
+		var/b_max_x = bin_min_x + bin_width - 1
+		var/b_max_y = bin_min_y + bin_height - 1
+		var/cx_low = max(min_x, bin_min_x)
+		var/cx_high = min(max_x, b_max_x)
+		var/cy_low = max(min_y, bin_min_y)
+		var/cy_high = min(max_y, b_max_y)
+		for (var/bx = cx_low, bx <= cx_high, bx++)
+			var/col_base = (bx - bin_min_x) * bin_height - bin_min_y + 1
+			for (var/by = cy_low, by <= cy_high, by++)
+				var/list/bin = bin_grid[col_base + by]
+				if (bin)
+					candidates += bin
+		if (blocker_bins)
+			for (var/bx in min_x to max_x)
+				for (var/by in min_y to max_y)
+					if (bx >= bin_min_x && bx <= b_max_x && by >= bin_min_y && by <= b_max_y)
+						continue
+					var/list/obin = blocker_bins["[bx],[by]"]
+					if (obin)
+						candidates += obin
+		return candidates
 	for (var/bx in min_x to max_x)
 		for (var/by in min_y to max_y)
 			var/list/bin = blocker_bins["[bx],[by]"]
@@ -339,9 +402,60 @@
 
 /// Returns TRUE when at least one of the 8 neighbours of eye-relative tile (target_tile_x, target_tile_y) is open and visible.
 /datum/los_blocker_grid/proc/opaque_borders_visible(target_tile_x, target_tile_y)
+	if (blocker_grid && target_tile_x == round(target_tile_x) && target_tile_y == round(target_tile_y))
+		if (!blocking_tile_grid)
+			blocking_tile_grid = new /list(grid_size)
+			for (var/datum/los_blocker_cell/B as anything in blockers)
+				var/btx = B.tile_x
+				var/bty = B.tile_y
+				if (btx == round(btx) && bty == round(bty) && btx >= grid_min_x && btx < grid_min_x + grid_width && bty >= grid_min_y && bty < grid_min_y + grid_height)
+					blocking_tile_grid[(btx - grid_min_x) * grid_height + (bty - grid_min_y) + 1] = TRUE
+				else
+					if (!blocking_tiles)
+						blocking_tiles = list()
+					blocking_tiles["[btx],[bty]"] = TRUE
+		if (!clear_tile_grid || !clear_footprints.len)
+			if (!clear_footprints.len)
+				clear_footprints["__grid_active"] = TRUE
+			clear_tile_grid = new /list(grid_size)
+		var/max_gx = grid_min_x + grid_width - 1
+		var/max_gy = grid_min_y + grid_height - 1
+		for (var/dx = -1, dx <= 1, dx++)
+			var/nx = target_tile_x + dx
+			if (abs(nx) > radius_x + 0.5)
+				continue
+			var/in_gx = nx >= grid_min_x && nx <= max_gx
+			var/col_base = in_gx ? ((nx - grid_min_x) * grid_height - grid_min_y + 1) : 0
+			for (var/dy = -1, dy <= 1, dy++)
+				if (!dx && !dy)
+					continue
+				var/ny = target_tile_y + dy
+				if (abs(ny) > radius_y + 0.5)
+					continue
+				if (in_gx && ny >= grid_min_y && ny <= max_gy)
+					var/slot = col_base + ny
+					if (blocking_tile_grid[slot])
+						continue
+					var/neighbour = clear_tile_grid[slot]
+					if (isnull(neighbour))
+						neighbour = blocks_target(nx, ny, nx, ny, FALSE) ? LOS_DENY : LOS_WORLD
+						clear_tile_grid[slot] = neighbour
+					if (neighbour)
+						return TRUE
+				else
+					if (blocking_tiles && blocking_tiles["[nx],[ny]"])
+						continue
+					var/neighbour_key = "0|[nx],[ny]|[nx],[ny]"
+					var/neighbour = clear_footprints[neighbour_key]
+					if (isnull(neighbour))
+						neighbour = blocks_target(nx, ny, nx, ny, FALSE) ? LOS_DENY : LOS_WORLD
+						clear_footprints[neighbour_key] = neighbour
+					if (neighbour)
+						return TRUE
+		return FALSE
 	if (!blocking_tiles)
 		blocking_tiles = list()
-		for (var/datum/los_blocker_cell/B in blockers)
+		for (var/datum/los_blocker_cell/B as anything in blockers)
 			blocking_tiles["[B.tile_x],[B.tile_y]"] = TRUE
 	for (var/dx in -1 to 1)
 		for (var/dy in -1 to 1)

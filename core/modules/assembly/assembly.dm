@@ -374,6 +374,9 @@
 	if (!_emitting_mutated && !QDELETED(src))
 		_emitting_mutated = TRUE
 		SEND_SIGNAL(src, COMSIG_ASSEMBLY_MUTATED, reason, detail)
+#ifdef CORE_HAS_MFD_V2
+		SEND_SIGNAL(src, COMSIG_MFD_DIRTY)
+#endif
 		_emitting_mutated = FALSE
 
 /datum/assembly/proc/on_sub_mutated(datum/source, reason, detail)
@@ -386,6 +389,9 @@
 		return
 	stats_dirty = TRUE
 	revision++
+#ifdef CORE_HAS_MFD_V2
+	SEND_SIGNAL(src, COMSIG_MFD_DIRTY)
+#endif
 
 /// Adds or updates a live 3D cell at (lx, ly, storey) and returns it.
 /datum/assembly/proc/add_cell(lx, ly, storey = 0, base_kind = null, base_material = null, base_skin = null, base_mass = 0)
@@ -730,6 +736,9 @@
 	priority = 10
 	pages = list("STATUS", "BUSES")
 
+/datum/mfd_page_provider/assembly_overview/provider_event_driven(datum/source)
+	return TRUE
+
 /datum/mfd_page_provider/assembly_overview/provider_pages(datum/source, mob/user)
 	var/datum/assembly/A = source
 	if (!istype(A))
@@ -792,6 +801,15 @@
 /datum/assembly/mfd_usable(mob/user)
 	return user && !QDELETED(user)
 
+/datum/assembly/mfd_event_driven()
+	var/list/provs = mfd_providers(null)
+	if (!islist(provs) || !provs.len)
+		return FALSE
+	for (var/datum/mfd_page_provider/P in provs)
+		if (!P.provider_event_driven(src))
+			return FALSE
+	return TRUE
+
 /// Aggregates MFD page providers from default overview, custom_providers, root slot_host, and
 /// every cell's slot_host in deterministic order.
 /datum/assembly/mfd_providers(mob/user)
@@ -825,13 +843,17 @@
 	LAZYINITLIST(custom_providers)
 	if (!(P in custom_providers))
 		custom_providers += P
+		SEND_SIGNAL(src, COMSIG_MFD_DIRTY)
 	return TRUE
 
 /// Removes an attached /datum/mfd_page_provider from this assembly.
 /datum/assembly/proc/remove_mfd_provider(datum/mfd_page_provider/P)
 	if (!custom_providers)
 		return FALSE
+	var/was_len = custom_providers.len
 	LAZYREMOVE(custom_providers, P)
+	if (length(custom_providers) != was_len)
+		SEND_SIGNAL(src, COMSIG_MFD_DIRTY)
 	return TRUE
 
 /// Read-only virtual MFD preview adapter for any /datum/assembly_blueprint.
