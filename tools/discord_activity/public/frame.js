@@ -7,8 +7,9 @@ import { formatStatusSnapshot } from './inspector.js';
 import { topics } from './commands.js';
 import { SOUTH } from './limbs.js';
 import { ORDER, paintDance, poseAt } from './moves.js';
+import { createPlace } from './place.js';
 
-const KEPT = 'civ13-page'; // {on, cols, book, story, filter} on this device
+const KEPT = 'civ13-page'; // {on, view, cols, book, story} on this device
 const small = matchMedia('(max-width: 760px), (max-height: 520px)'); // the tabs and the story take turns
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const SVG = 'http://www.w3.org/2000/svg';
@@ -36,6 +37,8 @@ const ICONS = {
   you: 'M12 3a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM4 21c0-5 3-8 8-8s8 3 8 8z', near: 'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm0 4a3 3 0 1 1 0 6 3 3 0 0 1 0-6z',
   all: 'M3 5h18v3H3zm0 5.5h18v3H3zM3 16h18v3H3z', settings: 'M4 6h9v2H4zm13 0h3v2h-3zM14 4h2v6h-2zM4 11h3v2H4zm7 0h9v2h-9zM8 9h2v6H8zm-4 7h9v2H4zm13 0h3v2h-3zm-3-2h2v6h-2z',
 };
+/** What of the page is seen: the picture with the story under it, or one of the two. */
+const VIEWS = [['both', 'Both', 'The picture and the story'], ['picture', 'Picture', 'The picture alone, with the line to type in'], ['story', 'Story', 'The story alone, for a slow device or a screen reader']];
 const OWN_TABS = [{ id: 'near', name: 'Nearby' }, { id: 'all', name: 'Commands' }, { id: 'settings', name: 'Settings' }];
 const GAUGES = { health: '#a3322b', hunger: '#a8762a', thirst: '#2f6f9c', blood: '#7c2036', stamina: '#5a7d3a' };
 
@@ -52,7 +55,7 @@ export const inChannel = (line, classes) => !classes || classes.some(name => lin
 
 /**
  * kit: send(...inputs), post(body), scene(), playing(), offered(id), lit() (presses that are on), commands(force), run(row), openMenu(aimed),
- * openKeys(), openTop(), inspect() for the character's own tile, focus(), tell(text), refit() after the picture changed its size, and scope() for the address of the game's pictures.
+ * row(e) puts a block in the story, around() and me() as typed commands take them, openKeys(), openTop(), inspect() for the character's own tile, focus(), tell(text), refit() after the picture changed its size, and scope() for the address of the game's pictures.
  */
 export function createFrame(kit) {
   const $ = id => document.getElementById(id), body = document.body, book = $('book'), orbs = $('book-orbs'), panel = $('book-panel'), rows = [$('book-tabs'), $('book-tabs-2')];
@@ -67,6 +70,12 @@ export function createFrame(kit) {
   const cols = () => kept.cols === WIDE || kept.cols === SQUARE ? kept.cols : small.matches ? SQUARE : WIDE;
   const mine = () => !game.tabs?.some(t => t.id === tab); // the page's own tab: the land has nothing to say about it
   const set = (part, value) => kit.send({ do: 'set', part, value });
+
+  const place = createPlace({
+    act: set, row: kit.row, around: kit.around, me: kit.me,
+    menu(thing, from) { const box = from.getBoundingClientRect(); kit.openMenu({ hit: { id: thing.id, x: thing.x, y: thing.y }, at: [box.left, box.bottom] }); },
+  });
+  const view = () => VIEWS.some(([id]) => id === kept.view) ? kept.view : 'both';
 
   // --- What the land is told ------------------------------------------------------------
 
@@ -251,6 +260,7 @@ export function createFrame(kit) {
     };
     const toggle = (id, name) => { const from = $(id); return from && !from.hidden && button(`toggle:${id}`, name, () => { from.click(); render(); }, { ariaPressed: from.getAttribute('aria-pressed') }); };
     return [
+      heading('Show'), el('div', { className: 'set' }, ...viewButtons()),
       heading('Picture'),
       el('div', { className: 'set' }, ...[[0, 'Fit the window'], [WIDE, '21 x 15 tiles'], [SQUARE, '15 x 15 tiles']].map(([value, name]) => button(`cols:${value}`, name, () => { keep({ cols: value }); sync(); render(); }, { ariaPressed: String((kept.cols || 0) === value) })), toggle('tilt', 'Tilted view')),
       small.matches ? null : el('p', { className: 'note', textContent: 'Drag the bars beside and under the picture to change its size. A double click puts them back.' }),
@@ -404,6 +414,22 @@ export function createFrame(kit) {
   const log = $('log'), channels = $('channels');
   let filter = '';
   const classesOf = () => (game.channels ?? DEFAULT_CHANNELS).find(([name]) => name === filter)?.[1];
+  /** Shows the picture, the story or both. */
+  function lookAt(id) {
+    keep({ view: id });
+    views();
+    render();
+    size();
+    log.scrollTop = log.scrollHeight;
+    kit.focus();
+  }
+  const viewButtons = () => VIEWS.map(([id, name, does]) => button(`view:${id}`, name, () => lookAt(id), { title: does, ariaPressed: String(id === view()) }));
+  function views() {
+    for (const [id] of VIEWS) body.classList.toggle(`only-${id}`, Boolean(kept.on) && id === view());
+    $('views').replaceChildren(...viewButtons());
+    $('place').hidden = !kept.on || view() !== 'story';
+    place.render(true);
+  }
   const sift = line => { line.hidden = Boolean(kept.on) && !inChannel(line, classesOf()); };
   function renderChannels() {
     const all = [['All'], ...(game.channels ?? DEFAULT_CHANNELS)];
@@ -448,7 +474,8 @@ export function createFrame(kit) {
     keep({ on });
     body.classList.toggle('framed', on);
     body.classList.toggle('book-open', on && open);
-    book.hidden = channels.hidden = !on;
+    book.hidden = $('story-bar').hidden = !on;
+    views();
     turnButton.setAttribute('aria-pressed', String(on));
     if (on) {
       if (!tabs().some(t => t.id === tab)) tab = tabs()[0].id;
@@ -498,8 +525,13 @@ export function createFrame(kit) {
         if (told.id === tab && !sub) render();
       }
       if (kept.on && news?.on) { const lit = kit.lit(); for (const b of panel.querySelectorAll('[data-lit]')) if (b.ariaPressed !== null || lit.has(b.dataset.lit)) b.ariaPressed = String(lit.has(b.dataset.lit)); }
+      if (kept.on) place.hear(news, view() === 'story');
       sync(Boolean(frame.reset));
     },
+    /** The place in words, and what typed commands may name of it. */
+    look: () => place.look(),
+    get ways() { return kept.on ? place.ways : []; },
+    get details() { return kept.on ? place.details : []; },
     /** A line came into the chat. */
     line(row) { if (kept.on) sift(row); },
     /** Does what was typed when that is the page's own business. */
@@ -514,7 +546,7 @@ export function createFrame(kit) {
     /** Opens the tab of what lies on a tile. */
     nearby() { if (kept.on && !(tab === 'near' && open)) show('near'); },
     /** Puts away what belonged to a character. */
-    quiet() { verbs = null; told = null; status = null; sub = null; asked = ''; dances.all = null; dances.steps.clear(); dances.pieces.clear(); pictures.clear(); game = { tabs: [] }; if (kept.on) { tab = tabs()[0].id; renderOrbs(); renderTabs(); render(); } },
+    quiet() { place.quiet(); verbs = null; told = null; status = null; sub = null; asked = ''; dances.all = null; dances.steps.clear(); dances.pieces.clear(); pictures.clear(); game = { tabs: [] }; if (kept.on) { tab = tabs()[0].id; renderOrbs(); renderTabs(); render(); } },
     /** The commands may be others now. */
     forget() { verbs = null; },
   };

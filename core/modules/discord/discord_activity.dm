@@ -23,6 +23,7 @@
 #define DISCORD_ACTIVITY_RADIUS 7
 #define DISCORD_ACTIVITY_WIDE 10
 #define DISCORD_ACTIVITY_PANEL 5 // ds between two looks at the open side tab
+#define DISCORD_ACTIVITY_PLACE 30 // ds between two looks at the place of a character who stands still
 #define DISCORD_ACTIVITY_PART 24000
 #define DISCORD_ACTIVITY_MAX_BYTES 4000000
 #define DISCORD_ACTIVITY_MAX_PARTS 200
@@ -483,6 +484,12 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/panel_due = 0
 	/// TRUE while the page shows more columns than rows.
 	var/wide = FALSE
+	/// What the page was last told of the place the character is in and of who is in sight, as JSON.
+	var/place_told = null
+	var/beings_told = null
+	/// Where the character stood when the place was last looked at, and when it is looked at again.
+	var/turf/place_seen_from = null
+	var/place_due = 0
 
 	// Held-walk stepper & cooldowns
 	var/walk_dir = 0
@@ -553,6 +560,9 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	frame_told = null
 	panel_told = null
 	panel_due = 0
+	place_told = null
+	beings_told = null
+	place_due = 0
 
 	flicks = list()
 	giving_off_told = null
@@ -1672,6 +1682,21 @@ var/global/datum/discord_activity/discord_activity_instance = null
 /datum/discord_activity/proc/page_dances(datum/discord_watch/W, mob/M, name)
 	return null
 
+/// The place M is in, in words, from what M can see: list("id" = what tells it from other places, "name" = "The mill", "text" = "...", "note" = "It is dark.",
+/// "details" = list(names to look closer at), "ways" = list(list(key, "north oak door"))). A way that leads up or down says so in its name.
+/// Null when there is nothing to say, and FALSE where one place goes over into the next, such as in a doorway, to stay with the last.
+/// Asked for after each step, and every few seconds for one who stands still.
+/datum/discord_activity/proc/page_place(datum/discord_watch/W, mob/M)
+	return null
+
+/// Starts M's walk to the way with this key. The page sends it, so the game looks it up among the place's ways now. Returns TRUE when it began.
+/datum/discord_activity/proc/page_way(datum/discord_watch/W, mob/M, key)
+	return FALSE
+
+/// Reads M the detail of the place with this name. Returns TRUE when there is one.
+/datum/discord_activity/proc/page_detail(datum/discord_watch/W, mob/M, name)
+	return FALSE
+
 /// Takes what the page's own controls send: the open tab, the width of the view and choices on a tab. Returns null for any other input.
 /datum/discord_activity/proc/page_input(datum/discord_watch/W, mob/M, list/row)
 	switch (row["do"])
@@ -1688,7 +1713,13 @@ var/global/datum/discord_activity/discord_activity_instance = null
 				return FALSE
 			var/old_usr = usr
 			usr = M
-			. = page_act(W, M, part, value) ? TRUE : FALSE
+			switch (part)
+				if ("way")
+					. = istext(value) && page_way(W, M, value) ? TRUE : FALSE
+				if ("detail")
+					. = istext(value) && page_detail(W, M, value) ? TRUE : FALSE
+				else
+					. = page_act(W, M, part, value) ? TRUE : FALSE
 			usr = old_usr
 			W.panel_due = 0
 			W.busy = TRUE
@@ -1704,6 +1735,9 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	frame_told = null
 	panel_told = null
 	panel_due = 0
+	place_told = null
+	beings_told = null
+	place_due = 0
 
 /// Goes over to the wide view or back.
 /datum/discord_watch/proc/widen(on)
@@ -1733,6 +1767,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		W.frame_told = now
 		state["frame"] = frame
 		. = TRUE
+	if (add_place_news(W, M, state))
+		. = TRUE
 	if (!length(W.panel))
 		return
 	var/list/blocks = page_panel(W, M, W.panel)
@@ -1740,6 +1776,31 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	if (now != W.panel_told)
 		W.panel_told = now
 		state["panel"] = list("id" = W.panel, "blocks" = blocks || list())
+		. = TRUE
+
+/// Adds the place M is in and who is in sight to state, where they are others than the page knows. Returns TRUE when something was.
+/datum/discord_activity/proc/add_place_news(datum/discord_watch/W, mob/M, list/state)
+	var/turf/here = get_step(M, 0)
+	if (here != W.place_seen_from || world.time >= W.place_due)
+		W.place_seen_from = here
+		W.place_due = world.time + DISCORD_ACTIVITY_PLACE
+		var/list/place = page_place(W, M)
+		if (isnull(place) || islist(place))
+			var/now = json_encode(place)
+			if (now != W.place_told)
+				W.place_told = now
+				W.place_due = world.time + 5 // the ways on may come from things that the page is only now shown
+				W.next_whole = 0 // somebody who opens their eyes or steps indoors sees all of it at once
+				state["place"] = place || list()
+				. = TRUE
+	var/list/beings = list()
+	for (var/mob/other in W.near) // only what the page is shown
+		if (other != M && mob_stat_value(other) < 2)
+			beings += W.near[other]
+	var/told = json_encode(beings)
+	if (told != W.beings_told)
+		W.beings_told = told
+		state["beings"] = beings
 		. = TRUE
 
 // --- Frame & News Builders -------------------------------------------------
@@ -2405,6 +2466,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 #undef DISCORD_ACTIVITY_RADIUS
 #undef DISCORD_ACTIVITY_WIDE
 #undef DISCORD_ACTIVITY_PANEL
+#undef DISCORD_ACTIVITY_PLACE
 #undef DISCORD_ACTIVITY_PART
 #undef DISCORD_ACTIVITY_MAX_BYTES
 #undef DISCORD_ACTIVITY_MAX_PARTS

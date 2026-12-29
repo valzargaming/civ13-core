@@ -2129,6 +2129,35 @@ test('a typed command names a thing, walks to it and does what a click or its me
   assert.deepEqual(playRequest({ op: 'input', wait: { a: 1 }, inputs: [{ do: 'walk', dir: 1 }] }), { op: 'input', inputs: [{ do: 'walk', dir: 1 }] });
 });
 
+test('a place in words: who and what is about, who comes, and the ways on by name', async () => {
+  const { about, stirrings } = await import('./public/place.js');
+  const { parse, endings, createOrders } = await import('./public/orders.js');
+  const things = [{ id: 9, name: 'Orm', x: 11, y: 10 }, { id: 5, name: 'oak', x: 12, y: 10 }, { id: 6, name: 'Oak ', x: 10, y: 15 }, { id: 0, name: 'grass', x: 10, y: 10 }];
+  const told = about(things, [9]);
+  assert.deepEqual(told.people.map(row => [row.id, row.count]), [[9, 1]]);
+  assert.deepEqual(told.things.map(row => [row.id, row.name, row.count]), [[5, 'oak', 2]], 'things of one name together, the nearest first, and no bare ground');
+
+  const at = rows => new Map(rows.map(([id, name, x, y]) => [id, { name, x, y }])), me = { x: 10, y: 10 };
+  assert.deepEqual(stirrings(at([]), at([[9, 'a wolf', 10, 16]]), me, me), ['A wolf comes into sight, 6 north.']);
+  assert.deepEqual(stirrings(at([[9, 'a wolf', 10, 14]]), at([[9, 'a wolf', 10, 11]]), me, me), ['A wolf comes up to you.']);
+  assert.deepEqual(stirrings(at([[9, 'Orm', 10, 14]]), at([[9, 'Orm', 10, 14]]), me, { x: 10, y: 13 }), [], 'whoever stands still was walked up to');
+  const herd = stirrings(at([]), at([1, 2, 3, 4, 5].map(n => [n, 'cow', 10, 11 + n])), me, me);
+  assert.equal(herd.length, 3);
+  assert.equal(herd[2], '3 more come into sight.');
+
+  assert.deepEqual(parse('look'), { way: 'place' });
+  assert.equal(parse('look oak').way, 'look');
+  assert.deepEqual(parse('climb up'), { way: 'go', where: 'near', verb: 'go', noun: 'up', climb: true });
+  const ways = [{ way: 'door', name: 'north wood door' }, { way: 'stairs', name: 'stairs up' }];
+  assert.deepEqual(endings('go wood', { around: things, carried: [], me, ways }), [{ text: 'go north wood door', tab: 'Way on' }]);
+  const run = async line => { const w = land({ things }); let looked = 0; Object.assign(w.kit, { look: () => { looked++; }, ways: () => ways, details: () => ['millstone'] }); const said = []; const act = w.kit.act; w.kit.act = async (...inputs) => { const set = inputs.find(row => row.do === 'set'); if (set) { said.push(`${set.part} ${set.value}`); return true; } return act(...inputs); }; await createOrders(w.kit).run(line); return { ...w, looked, set: said }; };
+  assert.equal((await run('look')).looked, 1);
+  assert.deepEqual((await run('go to wood door; up')).set, ['way door', 'way stairs']);
+  assert.deepEqual((await run('down')).said, ['You see no way down here.']);
+  assert.deepEqual((await run('look at millstone')).set, ['detail millstone']);
+  assert.deepEqual((await run('look oak')).sent, ['verb examinate 5']);
+});
+
 test('a dance shown before it is danced goes round and round, and moves every piece it draws', async () => {
   const { ORDER, place, poseAt } = await import('./public/moves.js');
   const steps = [[2, 'line', 2, { r_arm: 20 }], [2, 'line', 0, { r_arm: 60, hop: 4 }]];

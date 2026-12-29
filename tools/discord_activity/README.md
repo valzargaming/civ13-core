@@ -62,6 +62,14 @@ Discord client -> Discord's proxy -> HTTPS tunnel -> server.mjs (127.0.0.1) -> e
   - `page_carried(W, M)`: what is in the hands, worn and in bags, as `[id, name, "hand" | "worn" | "bag"]`.
   - `is_working(W, M)`: whether the character is in the middle of timed work; the next command waits for its end.
   - `stride_begins(W, M)` and `stride_danger(W, M)`: why a typed walk must stop now, as a line of chat, or null.
+- **Places in words** (`place.js`): when the character comes to a place, the story tells its name and text, the ways on,
+  who is about and what there is to see, and each name is a link. The game gives the place; people and things come from the
+  picture, so the words never tell more than it shows. `look` tells it again, `up` and `down` take the stairs, and
+  `go to` takes a way on by its name. **Both**, **Picture** and **Story** over the story choose what stands there. In
+  Story the place stays over the lines with how far everything is, and the story says who comes. A game overrides:
+  - `page_place(W, M)`: `id`, `name`, `text`, and if it has them `note`, `details` and `ways` as `[key, name]`; `unseen`
+    for somebody who can't see. Null for no place, FALSE to stay with the last one, as in a doorway.
+  - `page_way(W, M, key)`: starts the walk to a way on. `page_detail(W, M, name)`: tells a detail of the place.
 - **Moving limbs** (`limbs.js`) and **Tilted view** (`tilt.js`) render animated limbs and
   angled walls/objects when the world supplies `limbs`/`walls` frame metadata.
   Until the player presses the button, `discord_watch` has no `tilt`, and the game shows what suits the

@@ -33,16 +33,21 @@ const LONGEST = [...VERBS.keys()].sort((a, b) => b.length - a.length);
 const JOINED = { throw: / (?:at|to|into|on) /, give: / to /, use: / (?:on|in|into|onto) /, put: / (?:in|into|on|onto) / };
 /** What is done with an empty hand: a click with a shovel in hand hits a crate and doesn't open it. */
 const BARE = new Set(['open', 'close', 'pick', 'gather', 'sit on', 'climb', 'touch', 'tap', 'knock on', 'talk to', 'talk']);
+/** Typed on their own: the place once more, and the ways between storeys. */
+const LOOKS = new Set(['look', 'l', 'where am i']), CLIMBS = { up: 'up', u: 'up', down: 'down', d: 'down' };
 /** What some words do with nothing named. */
 const ALONE = { drop: 'drop', use: 'use', swap: 'swap', 'swap hands': 'swap', wear: 'equip', 'put on': 'equip', 'put away': 'bag', stow: 'bag', resist: 'resist' };
 
 const noun = text => plain(text).replace(/^(?:the|a|an|my) /, '');
 
-/** One typed command as the page understands it, or null: {way, verb, noun, on, tool}, {way: 'step', dir, steps}, {way: 'press', key} or {way: 'stop'}. */
+/** One typed command as the page understands it, or null: {way, verb, noun, on, tool}, {way: 'step', dir, steps}, {way: 'press', key}, {way: 'place'} or {way: 'stop'}. */
 export function parse(text) {
   const line = plain(text);
   if (!line) return null;
   if (line === 'stop') return { way: 'stop' };
+  if (LOOKS.has(line)) return { way: 'place' };
+  const climb = line.replace(/^(?:go|walk|climb) /, '');
+  if (Object.hasOwn(CLIMBS, climb)) return { way: 'go', where: 'near', verb: 'go', noun: CLIMBS[climb], climb: true };
   if (Object.hasOwn(ALONE, line)) return { way: 'press', key: ALONE[line] };
   const step = /^(?:(?:go|walk) )?([a-z]+)(?: (\d+))?$/.exec(line), way = step && (Object.hasOwn(SHORT, step[1]) ? SHORT[step[1]] : step[1]);
   if (way && Object.hasOwn(WAYS, way)) return { way: 'step', dir: WAYS[way], steps: Math.min(FAR, Math.max(1, Number(step[2] ?? FAR))) };
@@ -109,13 +114,13 @@ export function nearest(word, known = [...VERBS.keys(), ...Object.keys(WAYS)]) {
 }
 
 /** What could end the command being typed: [{text, name, tab}] with the whole command, and where the thing is. */
-export function endings(text, { around, carried, me }, most = 7) {
+export function endings(text, { around, carried, me, ways = [] }, most = 7) {
   const order = /\s/.test(text.trimStart()) ? parse(/\s$/.test(text) ? `${text}*` : text) : null;
   if (!order || order.noun === undefined) return [];
   const last = noun(order.tool ?? order.on ?? order.noun).replace(/\*$/, ''), mine = order.tool || (order.on === undefined ? order.where !== 'near' || order.way === 'take' : last && (order.way === 'put' || order.way === 'use')) ? carried : [];
-  const near = order.tool || order.on === undefined && order.where === 'mine' ? [] : around, counts = new Map(), told = new Set(), out = [];
+  const near = order.tool || order.on === undefined && order.where === 'mine' ? [] : order.way === 'go' ? [...ways, ...around] : around, counts = new Map(), told = new Set(), out = [];
   const head = order.tool ? `${text.trimStart().replace(/ with (?!.* with ).*$/i, '')} with ` : order.on === undefined ? `${order.verb} ` : text.slice(0, text.length - text.toLowerCase().split(JOINED[order.way]).at(-1).length).trimStart();
-  const tiles = near.filter(thing => last || thing.id);
+  const tiles = near.filter(thing => last || thing.id || thing.way);
   const [held, seen] = [mine, tiles].map(things => matching(things, last.replace(/^\d+\./, '')).all), work = order.way === 'use' && !order.tool && order.on === undefined;
   for (const thing of work ? [...seen, ...held] : [...held, ...seen]) { // to open or chop is mostly for what stands about
     const name = noun(thing.name), own = thing.at !== undefined, key = `${own}${name}`, n = (counts.get(key) ?? 0) + 1;
@@ -124,7 +129,7 @@ export function endings(text, { around, carried, me }, most = 7) {
     if (told.has(spot)) continue; // a heap of the same is said once
     told.add(spot);
     if (n > 9) continue; // nine of a kind are enough to choose from
-    out.push({ text: `${head}${n > 1 ? `${n}.` : ''}${name}`, tab: own ? { hand: 'In your hand', worn: 'Worn', bag: 'Carried' }[thing.at] : side(me, thing) });
+    out.push({ text: `${head}${n > 1 ? `${n}.` : ''}${name}`, tab: own ? { hand: 'In your hand', worn: 'Worn', bag: 'Carried' }[thing.at] : thing.way ? 'Way on' : side(me, thing) });
     if (out.length === most) break;
   }
   return out;
@@ -134,7 +139,7 @@ export function endings(text, { around, carried, me }, most = 7) {
  * Carries typed commands out, one after the other.
  * kit: around() -> [{id, name, x, y}] the nearest first, me() -> {x, y, id}, carried() -> {hands, things}, menu(thing) -> {id: name},
  * act(...inputs) -> true once all of it is done, lit() -> presses that are on, own(text) runs a command of the character's own or answers false,
- * tell(text), echo(text).
+ * tell(text), echo(text), look() tells the place, ways() -> [{way, name}] and details() -> [name] of it.
  */
 export function createOrders(kit) {
   let turn = 0;
@@ -175,6 +180,7 @@ export function createOrders(kit) {
     if (/^(?:me|myself|self)$/.test(wanted)) return kit.me();
     return pick(kit.around(), wanted) ?? pick((await kit.carried()).things, wanted) ?? nearBy(wanted);
   }
+  const ways = () => kit.ways?.() ?? [];
   const nearBy = wanted => pick(kit.around(), wanted) ?? (no(`You don't see "${wanted}" here.`), null);
 
   /** The command of the thing's own menu that a word names, or ''. */
@@ -187,6 +193,12 @@ export function createOrders(kit) {
     const { way, verb } = order;
     if (way === 'stop') return kit.act({ do: 'walk', dir: 0 });
     if (way === 'press') return kit.act(press(order.key));
+    if (way === 'place') { kit.look(); return true; }
+    if (way === 'go') {
+      const on = pick([...ways(), ...order.climb ? [] : kit.around()], order.noun);
+      if (on?.way) return kit.act({ do: 'set', part: 'way', value: on.way });
+      if (order.climb) return no(`You see no way ${order.noun} here.`);
+    }
     if (way === 'step') return kit.act({ do: 'walk', dir: order.dir, steps: order.steps });
     if (order.where === 'mine') {
       const thing = await mineBy(order.noun);
@@ -227,6 +239,8 @@ export function createOrders(kit) {
       const own = pick((await kit.carried()).things, order.noun);
       if (own) return hold(own);
     }
+    const detail = way === 'look' && !pick(kit.around(), order.noun) && pick((kit.details?.() ?? []).map(name => ({ name })), order.noun);
+    if (detail) return kit.act({ do: 'set', part: 'detail', value: detail.name });
     const thing = nearBy(order.noun);
     if (!thing) return false;
     if (way === 'look') return kit.act({ do: 'verb', verb: 'examinate', ...at(thing) });

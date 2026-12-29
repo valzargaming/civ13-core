@@ -18,9 +18,12 @@
 .framed #inspector, .framed #hands { display: none; }
 .framed #talk { padding: 4px; gap: 4px; border: 0; }
 .framed #log { margin: 0 3px; background: var(--deep); }
-#channels { display: flex; flex: none; gap: 2px; padding: 2px 4px 0; overflow-x: auto; }
-#channels button { min-height: 30px; padding: 0 10px; font-size: 13px; font-weight: 500; color: var(--light); background: none; border: 0; border-radius: 0; opacity: .8; }
-#channels button[aria-pressed="true"] { opacity: 1; color: var(--gold); box-shadow: inset 0 -2px var(--gold); }
+#story-bar { display: flex; flex: none; justify-content: space-between; gap: 8px; padding: 2px 4px 0; }
+#story-bar[hidden] { display: none; }
+#channels, #views { display: flex; flex: none; gap: 2px; }
+#channels { flex: 0 1 auto; min-width: 0; overflow-x: auto; }
+#story-bar button { min-height: 30px; padding: 0 10px; font-size: 13px; font-weight: 500; color: var(--light); background: none; border: 0; border-radius: 0; opacity: .8; }
+#story-bar button[aria-pressed="true"] { opacity: 1; color: var(--gold); box-shadow: inset 0 -2px var(--gold); }
 
 #book { display: none; }
 .framed.playing #book:not([hidden]) { grid-area: book; display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; color: var(--light); }
@@ -103,6 +106,27 @@
 #book-panel [data-shown] { border-color: var(--gold) !important; }
 #book-panel select { width: 100%; margin-bottom: 8px; }
 
+/* The place in words, and the views with the picture or the story alone. */
+.g-place { padding: 4px 0 4px 8px; border-left: 2px solid var(--gold, #a68b7d); }
+.g-place p, #place p { margin: 2px 0; }
+:is(.g-place, #place) :is(b, h2) { color: var(--gold); }
+:is(.g-place, #place) .link { font: inherit; font-weight: 500; color: var(--drawn, #d9c79c); text-align: left; }
+:is(.g-place, #place) .link:hover { color: #fff; background: none; }
+:is(.g-place, #place) .note, #place small { color: var(--soft); }
+#place { flex: none; max-height: 50%; margin: 2px 3px 4px; padding: 10px 14px; overflow-y: auto; font-size: 16px; line-height: 1.45; background: var(--well); }
+#place[hidden] { display: none; }
+#place h2 { margin: 0 0 4px; font: 700 21px/1.2 var(--font-display); }
+#place .listed { margin-top: 6px; }
+.framed.playing.only-story #live { grid-template: "view bar book" 0 "story bar book" minmax(0, 1fr) / minmax(0, 1fr) 10px var(--book, 320px); }
+.framed.playing.only-picture #live { grid-template: "view bar book" minmax(0, 1fr) "story bar book" auto / minmax(0, 1fr) 10px var(--book, 320px); }
+.framed.playing:is(.only-story, .only-picture) #split-story { display: none; }
+.framed.playing.only-story #stage { height: 0; min-height: 0; border: 0; overflow: visible; }
+.framed.playing.only-story :is(#view, #hover-bar, #aim-cross, #view-zoom) { display: none; }
+.framed.playing.only-story #story-bar { padding-left: 56px; }
+.framed.playing.only-story #log { font-size: 16px; line-height: 1.45; }
+.framed.playing.only-picture :is(#chat-wrap, #channels) { display: none; }
+.framed.playing.only-picture #story-bar { justify-content: flex-end; }
+
 /* Small screens: the story and the open tab take turns. */
 @media (max-width: 760px), (max-height: 520px) {
   .framed.playing #live { grid-template: "orbs" auto "view" min(calc(100vw * 15 / var(--shape, 15)), 52vh) "turn" minmax(0, 1fr) "tabs" auto "tabs2" auto / minmax(0, 1fr); gap: 3px; padding: 3px; }
@@ -113,6 +137,10 @@
   .framed #book-tabs-2 { grid-area: tabs2; }
   .framed #book-panel { grid-area: turn; }
   .framed.playing #side { grid-area: turn; }
+  .framed.playing.only-story #live { grid-template: "orbs" auto "view" 0 "turn" minmax(0, 1fr) "tabs" auto "tabs2" auto / minmax(0, 1fr); }
+  .framed.playing.only-picture:not(.book-open) #live { grid-template: "orbs" auto "view" minmax(0, 1fr) "turn" auto "tabs" auto "tabs2" auto / minmax(0, 1fr); }
+  .framed.playing.only-story #story-bar { padding-left: 4px; }
+  #story-bar button { padding: 0 7px; }
   .framed:not(.book-open) #book-panel, .framed.book-open.playing #side { display: none; }
   .framed .book-tabs { color: var(--light); }
   #book .book-tabs button { height: 44px; }

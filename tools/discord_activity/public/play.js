@@ -209,6 +209,7 @@ const orders = createOrders({
     if (!fit.itemId) { ran(fit.id); remember({ id: fit.id, name: fit.name, own: true }); }
     return act(fit.itemId ? { do: 'verb', verb: fit.id, id: fit.itemId } : { do: 'verb', verb: fit.id, own: 1 });
   },
+  look: () => frame.look(), ways: () => frame.ways, details: () => frame.details,
   echo: text => chat(el('span', { className: 'g-typed', textContent: `> ${text}` })),
 });
 let carriedNow = { hands: [0, 0], things: [] };
@@ -1230,8 +1231,9 @@ function run(fit) {
 }
 function suggest() {
   const typed = $('words').value, on = $('how').value === 'command' && document.activeElement === $('words') && !spoken(typed);
-  const aimed = on ? endings(typed.split(';').at(-1).trimStart(), { around: link?.scene?.around() ?? [], carried: carriedNow.things, me: { x: link?.scene?.center?.[0] ?? 0, y: link?.scene?.center?.[1] ?? 0 } }).map(row => ({ ...row, name: row.text })) : [];
-  fits = $('how').value !== 'command' ? [] : aimed.length ? aimed : known && !typed.includes(';') ? fitting(known, typed, knownItems) : [];
+  const aimed = on ? endings(typed.split(';').at(-1).trimStart(), { around: link?.scene?.around() ?? [], carried: carriedNow.things, me: { x: link?.scene?.center?.[0] ?? 0, y: link?.scene?.center?.[1] ?? 0 }, ways: frame.ways }).map(row => ({ ...row, name: row.text })) : [];
+  const idle = !typed.trim() && !canvas.clientWidth; // the list would lie over the story, which is all there is to read
+  fits = $('how').value !== 'command' || idle ? [] : aimed.length ? aimed : known && !typed.includes(';') ? fitting(known, typed, knownItems) : [];
   chosen = !aimed.length && fits.length && typed.trim() && !parse(typed) ? 0 : -1;
   $('fits').replaceChildren(...fits.map((fit, i) => el('button', { type: 'button', id: `fit${i}`, role: 'option', tabIndex: -1, className: 'item', onclick: () => run(fit) }, el('span', { textContent: fit.name }), el('small', { textContent: fit.tab }))));
   $('fits').hidden = !on || !fits.length;
@@ -1432,9 +1434,12 @@ const frame = createFrame({
     remember({ id, name, own: !itemId, itemId });
     send(itemId ? { do: 'verb', verb: id, id: itemId } : { do: 'verb', verb: id, own: 1 });
   },
+  row: e => chat(e),
+  around: () => link?.scene?.around() ?? [],
+  me: () => ({ x: link?.scene?.center?.[0] ?? 0, y: link?.scene?.center?.[1] ?? 0 }),
   inspect: () => inspectTile(null),
   openTop: () => openTop(true),
-  focus: () => canvas.focus({ preventScroll: true }),
+  focus: () => (canvas.clientWidth ? canvas : $('words')).focus({ preventScroll: true }),
   refit() { if (viewZoom.scale > 1) applyZoom(clampView(viewZoom, stageBounds())); updateAimCross(); },
   turned(on) { $('how').value = on ? 'command' : 'say'; ways(); },
 });
