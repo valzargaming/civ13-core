@@ -452,7 +452,7 @@ test('streams multi-part frames, serves window assets, and forwards play inputs 
     const playRes = await fetch(`${base}/api/play`, {
       method: 'POST',
       headers: signedHeaders(),
-      body: JSON.stringify({ view: watchRes.view, op: 'input', inputs: [{ do: 'walk', dir: 4, extra: 'ignored' }] }),
+      body: JSON.stringify({ view: watchRes.view, op: 'input', inputs: [{ do: 'walk', dir: 4, extra: 'ignored' }, { do: 'walkto', x: 12, y: 9, dir: 4 }] }),
     });
     assert.equal(playRes.status, 200);
     assert.deepEqual(await playRes.json(), { done: 1 });
@@ -460,7 +460,7 @@ test('streams multi-part frames, serves window assets, and forwards play inputs 
       discord: ADA,
       watch: 7,
       op: 'input',
-      inputs: [{ do: 'walk', dir: 4 }],
+      inputs: [{ do: 'walk', dir: 4 }, { do: 'walkto', x: 12, y: 9 }],
     });
 
     const otherPlay = await fetch(`${base}/api/play`, {

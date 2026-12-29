@@ -122,6 +122,10 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		params += "screen-loc=[round(sx / 32) + 1]:[sx % 32 + 1],[round(sy / 32) + 1]:[sy % 32 + 1]"
 	return jointext(params, ";")
 
+/// TRUE when an input is a left click with no key held.
+/proc/discord_activity_plain_click(list/row)
+	return !(row["button"] in list("right", "middle")) && !row["shift"] && !row["ctrl"] && !row["alt"]
+
 /// Returns the terminal identifier segment of a verb procpath.
 /proc/discord_activity_verb_id(P)
 	if (!P)
@@ -465,6 +469,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	// Held-walk stepper & cooldowns
 	var/walk_dir = 0
 	var/walk_until = 0
+	/// TRUE while the mob walks a route of the game's to a place somebody clicked (follow_route()).
+	var/walk_routed = FALSE
 	var/walking = FALSE
 	var/next_move = 0
 	var/last_walk_delay = 0
@@ -902,28 +908,62 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	walk_dir = (d in list(NORTH, SOUTH, EAST, WEST, NORTH | EAST, NORTH | WEST, SOUTH | EAST, SOUTH | WEST)) ? d : 0
 	walk_until = world.time + walk_hold
 	if (walk_dir && controller)
+		end_route(controller)
 		keep_walking(controller)
 	return TRUE
 
-/// Steps the watched mob continuously while walk_dir is held and the session stays active.
+/// Walks the watched mob along the route the game has just planned for it (start_walk_to()), step by step as walk_to_next() tells.
+/datum/discord_watch/proc/follow_route(datum/discord_activity/controller)
+	if (!controller || !playing)
+		return FALSE
+	walk_dir = 0
+	walk_routed = TRUE
+	keep_walking(controller)
+	return TRUE
+
+/// Ends a walk along a route, if there is one, and lets the game forget it.
+/datum/discord_watch/proc/end_route(datum/discord_activity/controller)
+	if (!walk_routed)
+		return
+	walk_routed = FALSE
+	controller?.walk_to_end(src, target_mob())
+
+/// Steps the watched mob continuously while walk_dir is held, or along its route, and the session stays active.
 /datum/discord_watch/proc/keep_walking(datum/discord_activity/controller)
 	set waitfor = FALSE
 	if (walking || !controller)
 		return
 	walking = TRUE
-	while (walk_dir && world.time <= walk_until && playing)
+	while (playing)
+		var/d = world.time <= walk_until ? walk_dir : 0
+		if (!d && !walk_routed)
+			break
 		var/mob/M = target_mob()
-		if (!M || QDELETED(M) || M.client || !controller.can_walk(src, M, walk_dir))
+		if (!M || QDELETED(M) || M.client)
 			break
 		if (world.time < next_move)
 			sleep(world.tick_lag)
 			continue
+		var/on_route = !d
+		if (on_route)
+			d = controller.walk_to_next(src, M)
+			if (!d)
+				end_route(controller)
+				continue
+			if (d < 0)
+				sleep(world.tick_lag)
+				continue
+		if (!controller.can_walk(src, M, d))
+			break
 		var/old_usr = usr
 		usr = M
-		controller.walk_step(src, M, walk_dir)
+		var/moved = controller.walk_step(src, M, d)
 		usr = old_usr
+		if (on_route && walk_routed && !moved)
+			controller.walk_to_blocked(src, M, d)
 		sleep(world.tick_lag)
 	walking = FALSE
+	end_route(controller)
 
 // ---------------------------------------------------------------------------
 // Discord Activity coordinator & virtual game hooks
@@ -1235,6 +1275,30 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	if (moved)
 		W.busy = TRUE
 	return moved
+
+/// Plans a walk for M to A, a thing or tile the page shows, and starts it with W.follow_route(). Returns TRUE when it began. Games opt in.
+/datum/discord_activity/proc/start_walk_to(datum/discord_watch/W, mob/M, atom/A)
+	return FALSE
+
+/// TRUE when a plain click by M on A means "walk there" rather than a use of A from afar.
+/datum/discord_activity/proc/click_walks(datum/discord_watch/W, mob/M, atom/A)
+	return FALSE
+
+/// TRUE when the menu over A should offer to walk there.
+/datum/discord_activity/proc/offers_walk_to(datum/discord_watch/W, mob/M, atom/A)
+	return FALSE
+
+/// The direction of the next step of M's route, 0 when it has ended, or -1 to wait a tick.
+/datum/discord_activity/proc/walk_to_next(datum/discord_watch/W, mob/M)
+	return 0
+
+/// Called when the last step of the route, in direction d, did not move M.
+/datum/discord_activity/proc/walk_to_blocked(datum/discord_watch/W, mob/M, d)
+	return
+
+/// Called when M's route is over, whether it arrived or something broke it off. M may be null.
+/datum/discord_activity/proc/walk_to_end(datum/discord_watch/W, mob/M)
+	return
 
 /datum/discord_activity/proc/handle_say(datum/discord_watch/W, mob/M, text)
 	return FALSE
@@ -1933,6 +1997,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 			var/atom/A = resolve_input_target(W, M, row["id"], row["x"], row["y"])
 			if (!A)
 				return FALSE
+			if (verb_do == "click" && discord_activity_plain_click(row) && click_walks(W, M, A))
+				return start_walk_to(W, M, A)
 			var/params = discord_activity_click_params(row)
 			var/old_usr = usr
 			usr = M
@@ -1943,6 +2009,11 @@ var/global/datum/discord_activity/discord_activity_instance = null
 			usr = old_usr
 			W.busy = TRUE
 			return TRUE
+		if ("walkto")
+			if (!can_act(W, M))
+				return FALSE
+			var/atom/goal = resolve_input_target(W, M, row["id"], row["x"], row["y"])
+			return goal ? start_walk_to(W, M, goal) : FALSE
 		if ("drag")
 			if (!can_act(W, M))
 				return FALSE
@@ -2100,7 +2171,11 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		if ("commands")
 			return build_commands(W, M)
 		if ("menu")
-			return list("things" = build_menu_things(W, M, req))
+			var/list/menu = list("things" = build_menu_things(W, M, req))
+			var/atom/over = W.playing ? resolve_input_target(W, M, req["id"], req["x"], req["y"]) : null
+			if (over && offers_walk_to(W, M, over))
+				menu["walk"] = 1
+			return menu
 		if ("input")
 			if (!W.playing)
 				fail("refused", "Press Play before sending inputs.")

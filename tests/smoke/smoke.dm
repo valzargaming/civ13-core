@@ -3828,6 +3828,36 @@ var/global/smoke_failed = FALSE
 	smoke_check(wp1["parts"] > 1 && wp2["part"] == 2 && wp2["frame"] == wp1["frame"], "handle_watch serves multi-part frame continuations")
 	act.part_chars = 24000
 
+	// Walking to a clicked place: a plain click and "walkto" follow the game's route, a held key or a refusal ends it.
+	var/turf/way_start = act_mob.loc
+	var/turf/way_goal = locate(way_start.x, way_start.y - 2, way_start.z)
+	act_watch.playing = TRUE
+	act_mob.density = FALSE // others stand on the way
+	var/list/way_menu = act.handle_play(null, list("discord" = act_did, "watch" = wid, "op" = "menu", "x" = way_goal.x, "y" = way_goal.y))
+	smoke_check(way_menu["walk"] == 1, "discord_activity menu offers to walk to a tile the game can route to")
+	act.apply_play_input(act_watch, act_mob, list("do" = "walkto", "x" = way_goal.x, "y" = way_goal.y))
+	for (var/way_wait in 1 to 40)
+		if (!act_watch.walk_routed)
+			break
+		sleep(world.tick_lag)
+	smoke_check(act_mob.loc == way_goal && !act_watch.walk_routed && act.ways_ended == 1, "discord_activity walks to a place step by step and ends the route on arrival")
+	act.apply_play_input(act_watch, act_mob, list("do" = "click", "button" = "left", "shift" = 1, "x" = way_start.x, "y" = way_start.y))
+	smoke_check(!act_watch.walk_routed, "discord_activity leaves a click with a key held to the game")
+	act.apply_play_input(act_watch, act_mob, list("do" = "click", "button" = "left", "x" = way_start.x, "y" = way_start.y))
+	smoke_check(act_watch.walk_routed, "discord_activity walks where a plain click on the ground says")
+	act.apply_play_input(act_watch, act_mob, list("do" = "walk", "dir" = EAST))
+	smoke_check(!act_watch.walk_routed && act.ways_ended == 2, "discord_activity drops the route when a walking key is held")
+	act_watch.walk_dir = 0
+	sleep(3)
+	act.way_blocked = TRUE
+	act.apply_play_input(act_watch, act_mob, list("do" = "walkto", "x" = way_start.x, "y" = way_start.y))
+	sleep(3)
+	smoke_check(!act_watch.walk_routed && !act_watch.walking && act.ways_ended == 3, "discord_activity tells the game of a blocked step, which can end the route")
+	act.way_blocked = FALSE
+	act_mob.density = TRUE
+	act_mob.loc = way_start
+	act_watch.playing = FALSE
+
 	// Active playing_count() excludes idle watches, and should_resume_playing() restores playing on reconnect.
 	var/datum/discord_activity/smoke/re_act = new
 	re_act.watch_target = act_mob
@@ -5491,6 +5521,34 @@ var/global/smoke_failed = FALSE
 
 /datum/discord_activity/smoke/can_walk(datum/discord_watch/W, mob/M, d)
 	return TRUE
+
+/datum/discord_activity/smoke
+	var/turf/way_to = null
+	var/way_blocked = FALSE
+	var/ways_ended = 0
+
+/datum/discord_activity/smoke/start_walk_to(datum/discord_watch/W, mob/M, atom/A)
+	way_to = isturf(A) ? A : A.loc
+	return W.follow_route(src)
+
+/datum/discord_activity/smoke/click_walks(datum/discord_watch/W, mob/M, atom/A)
+	return isturf(A)
+
+/datum/discord_activity/smoke/offers_walk_to(datum/discord_watch/W, mob/M, atom/A)
+	return isturf(A)
+
+/datum/discord_activity/smoke/walk_to_next(datum/discord_watch/W, mob/M)
+	return way_to && M.loc != way_to ? get_dir(M, way_to) : 0
+
+/datum/discord_activity/smoke/walk_step(datum/discord_watch/W, mob/M, d)
+	return way_blocked ? FALSE : ..()
+
+/datum/discord_activity/smoke/walk_to_blocked(datum/discord_watch/W, mob/M, d)
+	W.end_route(src)
+
+/datum/discord_activity/smoke/walk_to_end(datum/discord_watch/W, mob/M)
+	way_to = null
+	ways_ended++
 
 /datum/core_hooks/smoke_scratch
 	var/scratch_dir = null

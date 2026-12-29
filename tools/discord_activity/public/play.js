@@ -641,7 +641,7 @@ async function openMenu(aimed) {
   if (mine !== menus) return;
   if (answer.error) return tell(answer.message);
   // The HUD's own buttons have no menu: for them this is a right click.
-  if (!answer.things.length) return click('click', aimed, {}, 'right');
+  if (!answer.things.length && !answer.walk) return click('click', aimed, {}, 'right');
   const things = [], alike = new Map();
   // What was pointed at comes first, and things that are alike share a group.
   for (const thing of answer.things.sort((a, b) => (b.here ?? 0) - (a.here ?? 0))) {
@@ -650,6 +650,9 @@ async function openMenu(aimed) {
   }
   const clickedSelf = Boolean(things[0]?.me);
   const groups = [];
+  if (answer.walk) {
+    groups.push({ label: 'Walk', defaultOpen: true, items: [{ id: '__walk__', text: 'Walk here', custom: () => send({ do: 'walkto', ...named(hit) }) }] });
+  }
   if (clickedSelf && recentCommands.length) {
     groups.push({
       label: 'Recent',
