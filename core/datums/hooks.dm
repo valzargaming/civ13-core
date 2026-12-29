@@ -332,3 +332,55 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /// pack_id, or null. Must return compiled resource literals, never fcopy_rsc() or icon(file(...)).
 /datum/core_hooks/proc/asset_files_for_pack(pack_id)
 	return null
+
+// ---------------------------------------------------------------------------
+// Gameplay recording and moderation evidence hooks (core/modules/recording/)
+
+/// Root directory for saved recording evidence bundles (trailing slash).
+/datum/core_hooks/proc/recording_storage_dir()
+	return "data/recordings/"
+
+/// TRUE when player ckey (mob M) may start an opt-in self-recording session.
+/// Disabled by default so games explicitly opt in.
+/datum/core_hooks/proc/recording_player_allowed(ckey, mob/M)
+	return FALSE
+
+/// TRUE when movable A should be included in a recording frame centered on center.
+/// Player-mode recordings always enforce see_invis = 0 so invisible staff/ghosts never leak.
+/datum/core_hooks/proc/recording_should_include_movable(atom/movable/A, atom/center, see_invis, mode)
+	if (!istype(A) || !isturf(A.loc))
+		return FALSE
+	var/effective_see = (mode == "player") ? 0 : see_invis
+	return A.invisibility <= effective_see
+
+/// Called after a recording bundle is finalized and written to disk with its manifest list.
+/datum/core_hooks/proc/recording_on_evidence_saved(list/manifest)
+	return
+
+/// Optional hook for dispatching a live Dream Seeker capture job (rigmesh.byond.live_capture.v1)
+/// to a Rigmesh worker. Return TRUE when accepted externally, FALSE to spool locally only.
+/datum/core_hooks/proc/recording_dispatch_rigmesh(list/job_spec)
+	return FALSE
+
+/// TRUE when a game/ruleset (for example TDM) enables Overwatch-style deathcam clips for victim/killer.
+/datum/core_hooks/proc/recording_deathcam_enabled(mob/victim, mob/killer)
+	return FALSE
+
+/// Lookback window in seconds for a deathcam clip (default 10s).
+/datum/core_hooks/proc/recording_deathcam_seconds(mob/victim, mob/killer)
+	return 10
+
+/// Called when a deathcam clip has been finalized for victim_ckey so the game can display
+/// a deathcam viewer / Overwatch report prompt to the player.
+/datum/core_hooks/proc/recording_on_deathcam_ready(victim_ckey, list/manifest)
+	return
+
+/// Optional HTTPS web replay viewer URL for clip_id (for example "https://play.example.com/replay?id=<clip_id>"),
+/// or null when using an in-game DreamSeeker viewer only.
+/datum/core_hooks/proc/recording_viewer_url(clip_id)
+	return null
+
+/// Called after victim_ckey saves a deathcam clip. result["delivery"] is "discord_mail" for
+/// Discord-linked players or "ingame_only" for unlinked players (to open in-game web/DreamSeeker UI).
+/datum/core_hooks/proc/recording_on_deathcam_saved(victim_ckey, list/result)
+	return

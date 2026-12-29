@@ -13,6 +13,8 @@
 // names its round through the hooks below. Ported from Civ13's ahelp tickets
 // (code/modules/admin/verbs/ahelp_tickets.dm).
 
+#define CORE_HAS_DISCORD_TICKETS 1
+
 #ifndef PROC_REF
 #define PROC_REF(X) (nameof(.proc/##X))
 #endif
@@ -107,10 +109,15 @@ var/global/datum/discord_tickets/discord_tickets_instance = null
 			. += T
 
 /// Adds a line to the player's ticket, opening or reopening it when open is TRUE, and tells the bot.
-/// kind is "ahelp" or "mhelp". Returns the ticket, or null when there was nothing to add to.
-/datum/discord_tickets/proc/note(ckey, key, kind, author, text, from_staff = FALSE, open = TRUE)
+/// kind is "ahelp" or "mhelp". attachments is an optional list of sanitized attachment dicts.
+/// Returns the ticket, or null when there was nothing to add to.
+/datum/discord_tickets/proc/note(ckey, key, kind, author, text, from_staff = FALSE, open = TRUE, list/attachments = null)
 	ckey = ckey(ckey)
-	if (!length(ckey) || !istext(text) || !length(text))
+	if (!length(ckey) || (!istext(text) && !length(attachments)))
+		return null
+	if (!istext(text))
+		text = ""
+	if (!length(text) && !length(attachments))
 		return null
 	var/datum/discord_ticket/T = ticket_of(ckey)
 	var/event = "message"
@@ -133,8 +140,75 @@ var/global/datum/discord_tickets/discord_tickets_instance = null
 		T.closed_by = null
 		event = "reopen"
 	T.last_activity = world.time
-	send_event(event, T, author, text, from_staff)
+	send_event(event, T, author, text, from_staff, attachments)
 	return T
+
+/// Attaches one or more evidence/screenshot descriptors to ckey's ticket thread.
+/// Opens a new ahelp ticket only when open is TRUE. Returns TRUE when queued to the bridge.
+/datum/discord_tickets/proc/attach(ckey, author, list/attachments, message = "", from_staff = TRUE, open = FALSE, kind = "ahelp")
+	ckey = ckey(ckey)
+	if (!length(ckey) || !islist(attachments) || !length(attachments))
+		return FALSE
+	var/list/clean = sanitize_attachments(attachments)
+	if (!length(clean))
+		return FALSE
+	var/datum/discord_ticket/T = ticket_of(ckey)
+	var/event = "attachment"
+	if (!T)
+		if (!open)
+			return FALSE
+		T = new
+		count++
+		T.id = "[round_id()]-[count]"
+		T.ckey = ckey
+		T.key = ckey
+		T.kind = kind == "mhelp" ? "mhelp" : "ahelp"
+		LAZYSET(tickets, ckey, T)
+		event = "open"
+	else if (T.state != "open")
+		if (!open)
+			return FALSE
+		T.state = "open"
+		T.closed_at = 0
+		T.closed_by = null
+		event = "reopen"
+	T.last_activity = world.time
+	return send_event(event, T, author, istext(message) ? message : "", from_staff, clean)
+
+/// Validates and strips attachment descriptors to safe wire fields.
+/datum/discord_tickets/proc/sanitize_attachments(list/attachments)
+	. = list()
+	if (!islist(attachments))
+		return
+	var/limit = min(length(attachments), 8)
+	for (var/i in 1 to limit)
+		var/list/item = attachments[i]
+		if (!islist(item))
+			continue
+		var/name = istext(item["name"]) ? trim(copytext_char(item["name"], 1, 129)) : ""
+		var/kind = istext(item["kind"]) ? lowertext(trim(copytext_char(item["kind"], 1, 33))) : "evidence"
+		var/url = istext(item["url"]) ? trim(copytext(item["url"], 1, 513)) : null
+		var/path = istext(item["path"]) ? trim(copytext(item["path"], 1, 257)) : null
+		if (!length(name) || (!length(url) && !length(path)))
+			continue
+		if (url && copytext(lowertext(url), 1, 9) != "https://")
+			url = null
+		if (path && (findtext(path, "..") || copytext(path, 1, 2) == "/"))
+			path = null
+		if (!url && !path)
+			continue
+		var/list/entry = list("name" = name, "kind" = kind)
+		if (url)
+			entry["url"] = url
+		if (path)
+			entry["path"] = path
+		if (istext(item["hash"]) && length(item["hash"]))
+			entry["hash"] = copytext(item["hash"], 1, 129)
+		if (isnum(item["bytes"]) && item["bytes"] > 0)
+			entry["bytes"] = round(item["bytes"])
+		if (istext(item["content_type"]) && length(item["content_type"]))
+			entry["content_type"] = copytext(item["content_type"], 1, 65)
+		. += list(entry)
 
 /// Closes ckey's open ticket as how ("resolved", "closed" or "rejected") for closer. Returns TRUE
 /// when a ticket closed. from_discord is TRUE when the close came from the bot, which already knows.
@@ -155,10 +229,10 @@ var/global/datum/discord_tickets/discord_tickets_instance = null
 	return TRUE
 
 /// Sends one ticket event to the bot.
-/datum/discord_tickets/proc/send_event(event, datum/discord_ticket/T, author, text, from_staff = FALSE)
+/datum/discord_tickets/proc/send_event(event, datum/discord_ticket/T, author, text, from_staff = FALSE, list/attachments = null)
 	if (!T)
 		return FALSE
-	return discord_bridge().send("ticket", list(
+	var/list/payload = list(
 		"event" = event,
 		"id" = T.id,
 		"kind" = T.kind,
@@ -167,7 +241,13 @@ var/global/datum/discord_tickets/discord_tickets_instance = null
 		"author" = author,
 		"from_staff" = from_staff ? TRUE : FALSE,
 		"message" = text,
-		"staff_online" = staff_online()))
+		"staff_online" = staff_online(),
+	)
+	if (islist(attachments) && length(attachments))
+		var/list/clean = sanitize_attachments(attachments)
+		if (length(clean))
+			payload["attachments"] = clean
+	return discord_bridge().send("ticket", payload)
 
 /// A close record from the bot: closer:::ckey:::how:::ticket id.
 /datum/discord_tickets/proc/close_from_discord(closer, account, how, ticket_id)

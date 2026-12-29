@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Civ13 Core - Gameplay Replay & Evidence Viewer</title>
+  <style>
+    :root { color-scheme: dark; --bg: #0f131a; --panel: #171d27; --border: #2a3444; --text: #e6edf7; --muted: #93a3b8; --accent: #58a6ff; --danger: #f85149; --ok: #3fb950; --warn: #d29922; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--text); display: flex; flex-direction: column; min-height: 100vh; }
+    header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border); }
+    header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+    .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+    .badge.ok { color: var(--ok); border-color: var(--ok); }
+    .badge.bad { color: var(--danger); border-color: var(--danger); }
+    .badge.warn { color: var(--warn); border-color: var(--warn); }
+    main { display: grid; grid-template-columns: 1fr 340px; gap: 12px; padding: 12px; flex: 1; }
+    @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+    .stage { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+    canvas { background: #0a0d12; border: 1px solid var(--border); image-rendering: pixelated; max-width: 100%; height: auto; cursor: crosshair; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+    button, select, input[type="file"] { background: #212a38; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+    button:hover { border-color: var(--accent); }
+    .scrubber-wrap { width: 100%; display: flex; flex-direction: column; gap: 4px; }
+    input[type="range"] { width: 100%; }
+    .markers { position: relative; height: 10px; background: #10151e; border-radius: 4px; overflow: hidden; }
+    .marker-dot { position: absolute; top: 1px; width: 4px; height: 8px; border-radius: 2px; }
+    .sidebar { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; max-height: 82vh; overflow: hidden; }
+    .meta { font-size: 12px; color: var(--muted); line-height: 1.5; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+    .inspector { font-size: 12px; background: #11161f; border: 1px solid var(--border); border-radius: 6px; padding: 8px; min-height: 54px; }
+    .events { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+    .ev-row { text-align: left; width: 100%; font-size: 12px; padding: 6px 8px; border-radius: 6px; background: #121822; border: 1px solid var(--border); }
+    .ev-row.anomaly { border-left: 3px solid var(--danger); }
+    .ev-row.combat { border-left: 3px solid var(--warn); }
+    .ev-row.chat { border-left: 3px solid var(--accent); }
+    .ev-row.active { border-color: var(--accent); background: #1a2435; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Civ13 Core Replay Viewer</h1>
+    <label>Load bundle (manifest.json + stream.jsonl): <input id="fileInput" type="file" multiple accept=".json,.jsonl"></label>
+    <span id="verifyBadge" class="badge">No bundle loaded</span>
+    <span id="frameLabel" class="badge">0 / 0</span>
+  </header>
+  <main>
+    <section class="stage">
+      <canvas id="viewport" width="480" height="480"></canvas>
+      <div class="scrubber-wrap">
+        <input id="scrubber" type="range" min="0" max="0" value="0">
+        <div id="markers" class="markers"></div>
+      </div>
+      <div class="controls">
+        <button id="prevBtn" type="button">Prev</button>
+        <button id="playBtn" type="button">Play</button>
+        <button id="nextBtn" type="button">Next</button>
+        <label>Speed:
+          <select id="speedSelect">
+            <option value="0.25">0.25x</option>
+            <option value="0.5">0.5x</option>
+            <option value="1" selected>1x</option>
+            <option value="2">2x</option>
+            <option value="4">4x</option>
+          </select>
+        </label>
+        <button id="downloadManifestBtn" type="button">Export Manifest JSON</button>
+      </div>
+    </section>
+    <aside class="sidebar">
+      <div id="metaBox" class="meta">Load a recording bundle (`manifest.json` and `stream.jsonl`) to inspect frames, verify the hash chain, and scrub events.</div>
+      <div id="inspectorBox" class="inspector">Click any tile on the viewport to inspect its coordinates and entities.</div>
+      <div id="eventList" class="events"></div>
+    </aside>
+  </main>
+  <script type="module" src="/replay.js"></script>
+</body>
+</html>

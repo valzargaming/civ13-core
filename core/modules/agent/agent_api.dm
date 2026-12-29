@@ -187,7 +187,7 @@ var/global/datum/agent_api/agent_api_instance = null
 /// TRUE when an agent may not read or change the variable name on target. Keys and tokens of the
 /// core's own services are never readable.
 /datum/agent_api/proc/protected_var(target, name)
-	if (name in list("token", "config_text", "agents", "current_agent", "computer_id", "lastKnownIP", "address", "agent_api_instance", "agent_api_type", "account_salt", "roster_key"))
+	if (name in list("token", "config_text", "agents", "current_agent", "computer_id", "lastKnownIP", "address", "agent_api_instance", "agent_api_type", "account_salt", "roster_key", "upload_token", "fallback_token", "bug_report_github_token", "bug_report_screenshot_token"))
 		return TRUE
 #ifdef CORE_HAS_DISCORD_BRIDGE
 	if (istype(target, /datum/discord_bridge))
