@@ -6654,6 +6654,9 @@ var/global/list/smoke_heap_log = null
 	// Gameplay recording, rolling ring buffer, Overwatch deathcams, ticket attachments, and GitHub upload.
 	smoke_test_recording()
 
+	// Generic sparse saver: ground, uniform, generated, authored baselines, plain RLE templates, link closure, and /savefile.
+	smoke_test_sparse_saver()
+
 /datum/core_hooks/smoke_recording
 	var/player_opt_in = FALSE
 	var/deathcam_on = FALSE
@@ -6792,4 +6795,304 @@ var/global/list/smoke_heap_log = null
 	qdel(suspect)
 	qdel(victim)
 	qdel(ghost_admin)
+	core_hooks_instance = prev_hooks
+
+// ---------------------------------------------------------------------------
+// Generic sparse saver smoke suite
+
+/area/smoke_sparse_rock
+/area/smoke_sparse_station
+/area/smoke_sparse_space
+
+/turf/smoke_sparse_rock
+/turf/smoke_sparse_dirt
+	var/nutrition = 10
+/turf/smoke_sparse_plating
+/turf/smoke_sparse_wood
+/turf/smoke_sparse_hull
+	density = TRUE
+/turf/smoke_sparse_space
+
+/obj/smoke_sparse_crate
+	name = "shipped crate"
+	var/tag_note = "default"
+	var/tmp/rebuilt_wire = 0
+	var/runtime_stamp = 0
+	LAZY_VAR(/obj/smoke_sparse_beacon, linked_beacon)
+	var/after_loaded = FALSE
+
+/obj/smoke_sparse_crate/New(loc)
+	..()
+	// Constructor randomization that omitted pixel_x / default contents must not drift on load.
+	pixel_x = 5
+	new /obj/smoke_sparse_note(src)
+
+/obj/smoke_sparse_crate/sparse_runtime_var(name)
+	return name == "runtime_stamp"
+
+/obj/smoke_sparse_crate/sparse_map_rebuilt_var(name)
+	return name == "rebuilt_wire"
+
+/obj/smoke_sparse_crate/sparse_after_load()
+	after_loaded = TRUE
+
+/obj/smoke_sparse_note
+	name = "note"
+	var/info = "starter"
+
+/obj/smoke_sparse_beacon
+	name = "beacon"
+	var/code = 1
+
+/datum/sparse_baseline/uniform/smoke_space
+	turf_type = /turf/smoke_sparse_space
+	area_type = /area/smoke_sparse_space
+
+/datum/sparse_baseline/generated/smoke_gen/proc/lot(x, y)
+	return ((seed * 31 + x * 17 + y * 13) % 256)
+
+/datum/sparse_baseline/generated/smoke_gen/cell_type(x, y)
+	return lot(x, y) < 128 ? /turf/smoke_sparse_rock : /turf/smoke_sparse_dirt
+
+/datum/sparse_baseline/generated/smoke_gen/cell_fields(x, y)
+	var/l = lot(x, y)
+	return l < 128 ? null : list("nutrition" = 20 + (l % 30))
+
+/datum/core_hooks/smoke_sparse
+	var/mode = "ground"
+	var/gen_seed = 4242
+	var/can_record = TRUE
+	var/settled = 0
+	var/list/loaded_levels = null
+	var/list/extra_tags = null
+
+/datum/core_hooks/smoke_sparse/sparse_saved_levels()
+	return list(1)
+
+/datum/core_hooks/smoke_sparse/sparse_seed(z)
+	return gen_seed
+
+/datum/core_hooks/smoke_sparse/sparse_can_record_authored()
+	return can_record
+
+/datum/core_hooks/smoke_sparse/sparse_settle_map()
+	settled++
+
+/datum/core_hooks/smoke_sparse/sparse_level_loaded(z)
+	LAZYADD(loaded_levels, z)
+
+/datum/core_hooks/smoke_sparse/sparse_baselines(z)
+	switch (mode)
+		if ("ground")
+			return list(/datum/sparse_baseline/ground)
+		if ("generated")
+			return list(/datum/sparse_baseline/generated/smoke_gen)
+		if ("authored")
+			return list(/datum/sparse_baseline/authored, /datum/sparse_baseline/uniform/smoke_space)
+		if ("uniform")
+			return list(/datum/sparse_baseline/uniform/smoke_space)
+		if ("full")
+			return list()
+	return null
+
+/datum/core_hooks/smoke_sparse/sparse_atom_extra_save(atom/A)
+	if (extra_tags && extra_tags[A])
+		return list("mat" = extra_tags[A])
+	return null
+
+/datum/core_hooks/smoke_sparse/sparse_atom_extra_load(atom/A, list/extra)
+	if (islist(extra) && extra["mat"])
+		LAZYSET(extra_tags, A, extra["mat"])
+
+/proc/smoke_sparse_clear_level(z, turf_path, area_path)
+	var/area/A = sparse_area_instance(area_path)
+	for (var/y in 1 to world.maxy)
+		for (var/x in 1 to world.maxx)
+			var/turf/T = locate(x, y, z)
+			for (var/atom/movable/M in T.contents.Copy())
+				if (M.loc == T && !ismob(M))
+					qdel(M)
+			if (T.type != turf_path)
+				new turf_path(T)
+				T = locate(x, y, z)
+			sparse_assign_area(T, A)
+			T.name = initial(T.name)
+
+/proc/smoke_sparse_build_authored(version)
+	smoke_sparse_clear_level(1, /turf/smoke_sparse_plating, /area/smoke_sparse_station)
+	// Outer row y=4 is hull wall
+	for (var/x in 1 to world.maxx)
+		var/turf/WT = locate(x, 4, 1)
+		new /turf/smoke_sparse_hull(WT)
+		sparse_assign_area(locate(x, 4, 1), sparse_area_instance(/area/smoke_sparse_station))
+	// Shipped crate at (1,1) with specific note
+	var/obj/smoke_sparse_crate/C1 = new(locate(1, 1, 1))
+	C1.pixel_x = 0
+	var/obj/smoke_sparse_note/N1 = locate() in C1
+	N1.info = "one"
+	// Linked pair: crate at (2,1) pointing to beacon on untouched cell (3,1)
+	var/obj/smoke_sparse_beacon/B = new(locate(3, 1, 1))
+	B.code = 77
+	var/obj/smoke_sparse_crate/C2 = new(locate(2, 1, 1))
+	C2.pixel_x = 0
+	SET_LAZY_ON(C2, linked_beacon, B)
+	// Untouched cell (4,2) that v2 upgrades on the map
+	if (version == 2)
+		var/turf/U = locate(4, 2, 1)
+		new /turf/smoke_sparse_wood(U)
+		sparse_assign_area(locate(4, 2, 1), sparse_area_instance(/area/smoke_sparse_station))
+		// Map v2 also changes (1,1) to wood, which player changes must override on load
+		var/turf/ChangedByMap = locate(1, 1, 1)
+		for (var/atom/movable/AM in ChangedByMap.contents.Copy())
+			qdel(AM)
+		new /turf/smoke_sparse_wood(ChangedByMap)
+		sparse_assign_area(locate(1, 1, 1), sparse_area_instance(/area/smoke_sparse_station))
+
+/proc/smoke_test_sparse_saver()
+	var/datum/core_hooks/prev_hooks = core_hooks_instance
+	var/datum/core_hooks/smoke_sparse/H = new
+	core_hooks_instance = H
+	var/datum/sparse_saver/SS = sparse_saver()
+	SS.clear_authored_prints()
+	SS.level_overrides = null
+
+	// 1. Ground baseline + plain-cell RLE templates + /savefile helper
+	H.mode = "ground"
+	smoke_sparse_clear_level(1, /turf/smoke_sparse_rock, /area/smoke_sparse_rock)
+	var/list/untouched_ground = SS.save_world("smoke_sparse_ground_0/")
+	smoke_check(islist(untouched_ground) && untouched_ground["total_cells"] == 0 && untouched_ground["kinds"]["1"] == "ground", "untouched ground level writes 0 full cells")
+	// Add two plain dirt cells (compressed via RLE template, 0 full cells) and one crate cell (1 full cell)
+	new /turf/smoke_sparse_dirt(locate(2, 2, 1))
+	sparse_assign_area(locate(2, 2, 1), sparse_area_instance(/area/smoke_sparse_rock))
+	var/turf/smoke_sparse_dirt/D2 = new /turf/smoke_sparse_dirt(locate(3, 2, 1))
+	sparse_assign_area(D2, sparse_area_instance(/area/smoke_sparse_rock))
+	D2.nutrition = 55
+	var/obj/smoke_sparse_crate/GC = new(locate(4, 3, 1))
+	GC.pixel_x = 0
+	GC.tag_note = "mined"
+	GC.runtime_stamp = 9999
+	H.extra_tags = list()
+	H.extra_tags[GC] = "iron"
+	var/list/ground_sum = SS.save_world("smoke_sparse_ground/")
+	smoke_check(islist(ground_sum) && ground_sum["total_cells"] == 1, "ground level stores empty dirt tiles as plain RLE templates and only crate tile in full")
+
+	var/savefile/SF = new("smoke_sparse_z1.sav")
+	smoke_check(SS.write_level_savefile(SF, 1), "write_level_savefile writes level 1 sparse savefile")
+	var/list/sf_hdr = SS.read_savefile_header(SF)
+	smoke_check(islist(sf_hdr) && sf_hdr["kind"] == "ground" && sf_hdr["cells"] == 1 && sf_hdr["plain"] == TRUE, "read_savefile_header inspects /sparse header cleanly")
+
+	// Wipe world to space and restore from atomic folder save
+	smoke_sparse_clear_level(1, /turf/smoke_sparse_space, /area/smoke_sparse_space)
+	smoke_check(SS.load_world("smoke_sparse_ground/"), "load_world restores ground level ([SS.last_error])")
+	var/turf/restored_rock = locate(1, 1, 1)
+	var/turf/smoke_sparse_dirt/restored_dirt = locate(3, 2, 1)
+	var/obj/smoke_sparse_crate/restored_gc = locate() in locate(4, 3, 1)
+	smoke_check(istype(restored_rock, /turf/smoke_sparse_rock) && istype(restored_rock.loc, /area/smoke_sparse_rock), "untouched ground cell regenerated from baseline")
+	smoke_check(istype(restored_dirt) && restored_dirt.nutrition == 55, "plain RLE cell restored turf type and scalar field")
+	smoke_check(istype(restored_gc) && restored_gc.tag_note == "mined" && restored_gc.pixel_x == 0 && restored_gc.runtime_stamp == 0 && restored_gc.after_loaded && H.extra_tags[restored_gc] == "iron", "full cell restored crate, omitted pixel_x reset, excluded runtime var, ran sparse_after_load and extra hooks")
+
+	// Also verify /savefile single-level restore
+	smoke_sparse_clear_level(1, /turf/smoke_sparse_space, /area/smoke_sparse_space)
+	smoke_check(SS.read_level_savefile(SF, 1), "read_level_savefile restores level 1 from /savefile")
+	del(SF)
+	fdel("smoke_sparse_z1.sav")
+
+	// 2. Generated baseline: untouched = 0 cells, seed verification & refusal
+	H.mode = "generated"
+	H.gen_seed = 8080
+	H.extra_tags = null
+	smoke_sparse_clear_level(1, /turf/smoke_sparse_rock, /area/smoke_sparse_rock)
+	var/datum/sparse_baseline/generated/smoke_gen/GB = new
+	GB.seed = H.gen_seed
+	var/area/gen_area = sparse_area_instance(/area/smoke_sparse_rock)
+	for (var/y in 1 to world.maxy)
+		for (var/x in 1 to world.maxx)
+			var/gt = GB.cell_type(x, y)
+			new gt(locate(x, y, 1))
+			var/turf/GT = locate(x, y, 1)
+			sparse_assign_area(GT, gen_area)
+			var/list/gf = GB.cell_fields(x, y)
+			for (var/gk in gf)
+				GT.vars[gk] = gf[gk]
+	var/list/gen_untouched = SS.save_world("smoke_sparse_gen_0/")
+	smoke_check(islist(gen_untouched) && gen_untouched["total_cells"] == 0 && gen_untouched["kinds"]["1"] == "generated", "untouched generated level writes 0 cells")
+	new /obj/smoke_sparse_beacon(locate(2, 3, 1))
+	var/list/gen_changed = SS.save_world("smoke_sparse_gen/")
+	smoke_check(islist(gen_changed) && gen_changed["total_cells"] == 1, "generated level writes only the 1 modified cell")
+	// Seed mismatch fails closed without touching the world
+	H.gen_seed = 9999
+	smoke_sparse_clear_level(1, /turf/smoke_sparse_space, /area/smoke_sparse_space)
+	smoke_check(!SS.load_world("smoke_sparse_gen/") && findtext(SS.last_error, "another seed"), "generated baseline refuses load when seed differs ([SS.last_error])")
+	smoke_check(istype(locate(1, 1, 1), /turf/smoke_sparse_space), "failed seed preflight leaves world untouched")
+	// Matching seed rebuilds all untouched generated cells + nutrition values + saved beacon
+	H.gen_seed = 8080
+	smoke_check(SS.load_world("smoke_sparse_gen/"), "generated baseline loads when seed matches ([SS.last_error])")
+	var/gen_mismatch = 0
+	for (var/y in 1 to world.maxy)
+		for (var/x in 1 to world.maxx)
+			var/turf/CT = locate(x, y, 1)
+			if (CT.type != GB.cell_type(x, y))
+				gen_mismatch++
+			var/list/exp_f = GB.cell_fields(x, y)
+			if (exp_f && CT.vars["nutrition"] != exp_f["nutrition"])
+				gen_mismatch++
+	smoke_check(gen_mismatch == 0 && (locate(/obj/smoke_sparse_beacon) in locate(2, 3, 1)), "generated baseline rebuilds per-cell types/fields and overlays saved cell")
+
+	// 3. Authored (shipped-map) baseline + secondary uniform space baseline + link closure + map v2 upgrade + dirty-server refusal
+	H.mode = "authored"
+	H.can_record = TRUE
+	SS.clear_authored_prints()
+	smoke_sparse_build_authored(1)
+	smoke_check(SS.record_authored_map(), "record_authored_map snapshots shipped v1 map")
+	// Map-rebuilt var change does not dirty an untouched cell
+	var/obj/smoke_sparse_crate/shipped_c1 = locate() in locate(1, 1, 1)
+	shipped_c1.rebuilt_wire = 42
+	var/list/auth_untouched = SS.save_world("smoke_sparse_auth_0/")
+	smoke_check(islist(auth_untouched) && auth_untouched["total_cells"] == 0, "untouched authored map writes 0 cells (ignoring sparse_map_rebuilt_var)")
+
+	// Player edits:
+	// - Put an extra note inside crate at (1,1)
+	var/obj/smoke_sparse_note/added_note = new(shipped_c1)
+	added_note.info = "player log"
+	// - Modify crate at (2,1) which holds LAZY_VAR to beacon on untouched (3,1) -> must promote BOTH (2,1) and (3,1)!
+	var/obj/smoke_sparse_crate/shipped_c2 = locate() in locate(2, 1, 1)
+	shipped_c2.tag_note = "linked edit"
+	// - Breach hull wall at (2,4) to open space (/turf/smoke_sparse_space in /area/smoke_sparse_space) -> matched by secondary uniform baseline (plain RLE, NOT full cell!)
+	new /turf/smoke_sparse_space(locate(2, 4, 1))
+	sparse_assign_area(locate(2, 4, 1), sparse_area_instance(/area/smoke_sparse_space))
+
+	var/list/auth_saved = SS.save_world("smoke_sparse_auth/")
+	// Full cells should be (1,1), (2,1), and promoted (3,1) = 3 full cells; breached (2,4) is a secondary-baseline plain template!
+	smoke_check(islist(auth_saved) && auth_saved["total_cells"] == 3, "authored save writes (1,1), (2,1), and link-promoted (3,1) as 3 full cells while RLE-templating breached space tile (got [auth_saved ? auth_saved["total_cells"] : "null"])")
+
+	// Dirty server refusal: mutate untouched cell (4,1) on running server, attempt load -> refused with "Restart the server"
+	var/turf/dirty_t = locate(4, 1, 1)
+	dirty_t.name = "played on"
+	smoke_check(!SS.load_world("smoke_sparse_auth/") && findtext(SS.last_error, "Restart the server"), "authored load refuses server whose untouched cells changed ([SS.last_error])")
+
+	// Fresh boot with Map Version 2: untouched (4,2) upgraded to wood, while (1,1) also changed on map v2
+	SS.clear_authored_prints()
+	smoke_sparse_build_authored(2)
+	smoke_check(SS.record_authored_map(), "record_authored_map snapshots shipped v2 map")
+	H.loaded_levels = null
+	smoke_check(SS.load_world("smoke_sparse_auth/"), "authored save loads cleanly onto upgraded v2 map ([SS.last_error])")
+	smoke_check(istype(locate(4, 2, 1), /turf/smoke_sparse_wood), "untouched cell (4,2) adopts v2 map's new wood floor")
+	smoke_check(istype(locate(2, 4, 1), /turf/smoke_sparse_space) && istype(locate(2, 4, 1):loc, /area/smoke_sparse_space), "breached hull at (2,4) restores to open space from secondary baseline")
+	var/obj/smoke_sparse_crate/loaded_c1 = locate() in locate(1, 1, 1)
+	var/note_count = 0
+	if (loaded_c1)
+		for (var/obj/smoke_sparse_note/N in loaded_c1.contents)
+			note_count++
+	smoke_check(istype(locate(1, 1, 1), /turf/smoke_sparse_plating) && loaded_c1 && note_count == 2, "player-edited cell (1,1) preserves player crate and notes over v2 map edit")
+	var/obj/smoke_sparse_crate/loaded_c2 = locate() in locate(2, 1, 1)
+	var/obj/smoke_sparse_beacon/loaded_b = locate() in locate(3, 1, 1)
+	smoke_check(loaded_c2 && loaded_b && loaded_c2.linked_beacon == loaded_b && loaded_b.code == 77, "cross-cell LAZY_VAR link between (2,1) and promoted (3,1) resolves without duplication")
+	smoke_check(islist(H.loaded_levels) && (1 in H.loaded_levels), "sparse_level_loaded hook fires after level restore")
+
+	// Cleanup scratch folders and restore world turf defaults
+	for (var/dir_name in list("smoke_sparse_ground_0/", "smoke_sparse_ground/", "smoke_sparse_gen_0/", "smoke_sparse_gen/", "smoke_sparse_auth_0/", "smoke_sparse_auth/"))
+		if (fexists(dir_name))
+			fdel(dir_name)
+	SS.clear_authored_prints()
+	smoke_sparse_clear_level(1, /turf, /area)
 	core_hooks_instance = prev_hooks
