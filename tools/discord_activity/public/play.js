@@ -1438,6 +1438,7 @@ const frame = createFrame({
   },
   row: e => chat(e),
   go: goal => orders.go(goal),
+  leave: () => $('stop').click(),
   around: () => link?.scene?.around() ?? [],
   me: () => ({ x: link?.scene?.center?.[0] ?? 0, y: link?.scene?.center?.[1] ?? 0 }),
   inspect: () => inspectTile(null),
@@ -1582,3 +1583,5 @@ export async function join(job = null) {
 }
 export const openSetup = () => link.post({ op: 'setup' });
 export const stop = () => link.post({ op: 'stop' });
+/** Whether the player may stop now: the page asks once more when the character is in danger. */
+export const mayLeave = () => frame.mayLeave();

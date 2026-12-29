@@ -507,8 +507,9 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/sparse_atlas_cull_dormant_env(z = 1)
 	return FALSE
 
+/// (Bubbles are plain datums here, so a game can take the hooks without the atlas.)
 /// TRUE when bubble B on z-level z may relocate its pinned squares right now (FALSE while a square is mid-build).
-/datum/core_hooks/proc/sparse_atlas_can_relocate_bubble(z, datum/atlas_bubble/B)
+/datum/core_hooks/proc/sparse_atlas_can_relocate_bubble(z, datum/B)
 	return TRUE
 
 /// Moves one loaded square (cx, cy) of size sq_size on z from physical (old_px0, old_py0) to empty filler (new_px0, new_py0).
@@ -516,7 +517,7 @@ var/global/datum/core_hooks/core_hooks_instance = null
 	return
 
 /// Called after all pinned squares of bubble B on z have shifted by (dx_tiles, dy_tiles) from old physical box (old_x1, old_y1, old_x2, old_y2).
-/datum/core_hooks/proc/sparse_atlas_on_bubble_shifted(z, datum/atlas_bubble/B, dx_tiles, dy_tiles, old_x1, old_y1, old_x2, old_y2)
+/datum/core_hooks/proc/sparse_atlas_on_bubble_shifted(z, datum/B, dx_tiles, dy_tiles, old_x1, old_y1, old_x2, old_y2)
 	return
 
 /// Called right before the Sparse Bubble Atlas grows or shrinks world.maxx / world.maxy for z.

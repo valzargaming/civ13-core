@@ -1,7 +1,7 @@
 // The page Discord opens: says hello to the Discord client, follows the character on view and
 // draws them, and starts or stops playing them (play.js).
 import { Painter, unpack } from './paint.js';
-import { connect, covered, hear, isPlaying, join, offeredPresses, openSetup, quiet, setBrowserVoice, setLauncherVoice, start, stop } from './play.js';
+import { connect, covered, hear, isPlaying, join, mayLeave, offeredPresses, openSetup, quiet, setBrowserVoice, setLauncherVoice, start, stop } from './play.js';
 import { BrowserVoiceClient } from './voice.js';
 
 let plannersMod = null;
@@ -912,7 +912,7 @@ $('play').onclick = async () => {
 addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.repeat && !$('live').hidden && !$('play').hidden && !$('play').disabled && (event.target === document.body || event.target === canvas)) $('play').click();
 });
-$('stop').onclick = () => { voiceClient.disconnect(); stop(); };
+$('stop').onclick = () => { if (!mayLeave()) return; voiceClient.disconnect(); stop(); };
 $('join').onclick = async () => {
   $('join').disabled = true;
   $('birth-said').textContent = '';

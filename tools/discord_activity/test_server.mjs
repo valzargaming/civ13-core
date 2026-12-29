@@ -2049,6 +2049,8 @@ test('side tabs: what a player typed, the channels of the story, and what the pa
   assert.deepEqual(typedHere('  Dance  squat kick ', tabs), { dance: 'squat kick' });
   assert.deepEqual(typedHere('FIGHT', tabs), { tab: 'fight' });
   assert.equal(typedHere('bag of nails', tabs), null);
+  assert.equal(typedHere('leave', tabs), null);
+  assert.deepEqual(typedHere('Leave game', [...tabs, { id: 'rest', name: 'Rest' }]), { tab: 'rest' });
   const line = { querySelector: q => q === '.g-say' };
   assert.ok(inChannel(line, null));
   assert.ok(inChannel(line, ['emote', 'say']));
