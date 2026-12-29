@@ -210,6 +210,8 @@ const orders = createOrders({
     return act(fit.itemId ? { do: 'verb', verb: fit.id, id: fit.itemId } : { do: 'verb', verb: fit.id, own: 1 });
   },
   look: () => frame.look(), ways: () => frame.ways, details: () => frame.details,
+  here: () => frame.map?.here, places: () => (frame.map?.places ?? []).map(place => ({ ...place, place: true })), route: (goal, avoid) => frame.map?.route(goal, avoid),
+  remember: name => frame.map ? frame.map.remember(name) : (tell('Turn on the new page to keep a map.'), false), forget: place => frame.map.forget(place),
   echo: text => chat(el('span', { className: 'g-typed', textContent: `> ${text}` })),
 });
 let carriedNow = { hands: [0, 0], things: [] };
@@ -1231,7 +1233,7 @@ function run(fit) {
 }
 function suggest() {
   const typed = $('words').value, on = $('how').value === 'command' && document.activeElement === $('words') && !spoken(typed);
-  const aimed = on ? endings(typed.split(';').at(-1).trimStart(), { around: link?.scene?.around() ?? [], carried: carriedNow.things, me: { x: link?.scene?.center?.[0] ?? 0, y: link?.scene?.center?.[1] ?? 0 }, ways: frame.ways }).map(row => ({ ...row, name: row.text })) : [];
+  const aimed = on ? endings(typed.split(';').at(-1).trimStart(), { around: link?.scene?.around() ?? [], carried: carriedNow.things, me: { x: link?.scene?.center?.[0] ?? 0, y: link?.scene?.center?.[1] ?? 0 }, ways: frame.ways, places: (frame.map?.places ?? []).map(place => ({ ...place, id: 0, place: true })) }).map(row => ({ ...row, name: row.text })) : [];
   const idle = !typed.trim() && !canvas.clientWidth; // the list would lie over the story, which is all there is to read
   fits = $('how').value !== 'command' || idle ? [] : aimed.length ? aimed : known && !typed.includes(';') ? fitting(known, typed, knownItems) : [];
   chosen = !aimed.length && fits.length && typed.trim() && !parse(typed) ? 0 : -1;
@@ -1435,6 +1437,7 @@ const frame = createFrame({
     send(itemId ? { do: 'verb', verb: id, id: itemId } : { do: 'verb', verb: id, own: 1 });
   },
   row: e => chat(e),
+  go: goal => orders.go(goal),
   around: () => link?.scene?.around() ?? [],
   me: () => ({ x: link?.scene?.center?.[0] ?? 0, y: link?.scene?.center?.[1] ?? 0 }),
   inspect: () => inspectTile(null),

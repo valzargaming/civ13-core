@@ -2171,3 +2171,61 @@ test('a dance shown before it is danced goes round and round, and moves every pi
     for (const part of ORDER[facing].filter(p => p !== 'gear' && p !== 'r_skirt')) assert.ok(at[part].every(Number.isFinite), `${part} facing ${facing}`);
   }
 });
+
+test('the map: what was seen is remembered, a way is found over it, and a far walk goes stretch by stretch', async () => {
+  const { Ground, leg } = await import('./public/map.js');
+  const { parse, endings, createOrders } = await import('./public/orders.js');
+  const learn = (ground, rows, storey = 0) => { const told = []; rows.forEach((row, i) => [...row].forEach((kind, x) => { if (kind !== ' ') told.push(`${x + 1},${rows.length - i}${kind}`); })); ground.learn(told.join(''), storey, () => 0xffff); };
+  const at = (x, y, storey = 0) => ({ x, y, storey });
+
+  const ground = new Ground();
+  learn(ground, ['.....', '.###.', '...#.', '.....']);
+  assert.deepEqual(ground.at(2, 3, 0), { kind: '#', walked: false });
+  assert.equal(ground.at(9, 9, 0), null);
+  assert.equal(ground.at(2, 3, 1), null);
+  const way = ground.route(at(1, 2), at(5, 2));
+  assert.deepEqual(way.at(-1), at(5, 2));
+  assert.ok(way.every(t => ground.at(t.x, t.y, 0).kind !== '#'));
+  assert.ok(way.some(t => t.y === 1), 'round the wall by the south, the shorter side');
+  assert.equal(ground.route(at(1, 2), at(5, 2), new Set(['4,1,0', '1,4,0', '2,4,0'])), null, 'no way where neither side can be passed');
+  assert.equal(ground.route(at(1, 1), at(9, 9)), null, 'never to ground that was not seen');
+
+  const upstairs = new Ground();
+  learn(upstairs, ['...']);
+  learn(upstairs, ['...'], 1);
+  assert.equal(upstairs.route(at(1, 1), at(1, 1, 1)), null);
+  upstairs.stand(at(3, 1, 1), at(2, 1));
+  upstairs.stand(at(2, 1), at(3, 1, 1));
+  assert.equal(upstairs.links.length, 1, 'the same stairs up and down are one');
+  assert.deepEqual(upstairs.route(at(1, 1), at(1, 1, 1)), [at(2, 1), at(3, 1, 1), at(2, 1, 1), at(1, 1, 1)]);
+  assert.deepEqual(leg(at(1, 1), upstairs.route(at(1, 1), at(1, 1, 1))), at(3, 1, 1), 'one go ends on the next floor');
+  assert.equal(leg(at(1, 1), Array.from({ length: 30 }, (_, i) => at(i + 2, 1))).x, 8);
+
+  ground.remember({ name: 'Camp', ...at(1, 1) });
+  ground.remember({ name: 'the camp', ...at(5, 1) });
+  ground.remember({ id: 'room 1', name: 'Old Mill', ...at(5, 4) });
+  ground.remember({ id: 'room 1', name: 'New Mill', ...at(1, 4) });
+  assert.deepEqual(ground.places.map(p => [p.name, p.x, p.y]), [['the camp', 5, 1], ['New Mill', 5, 4]], 'naming a place again moves it; a place of the land keeps its spot');
+  assert.ok(ground.forget('room 1') && !ground.forget('room 1'));
+
+  assert.deepEqual(parse('remember this place as North Camp'), { way: 'remember', name: 'North Camp' });
+  assert.deepEqual(parse('forget camp'), { way: 'forget', name: 'camp' });
+  const road = new Ground();
+  learn(road, ['.'.repeat(40)]);
+  const places = [{ name: 'Old Mill', place: true, id: 0, ...at(30, 1) }], me = at(10, 1);
+  assert.deepEqual(endings('go to old', { around: [], carried: [], me, places }), [{ text: 'go to old mill', tab: 'Known, 20 east' }]);
+  const walk = async (line, stuck) => {
+    const w = land(), here = { ...me }, act = w.kit.act;
+    Object.assign(w.kit, { here: () => ({ ...here }), places: () => places, route: (goal, avoid) => road.route(here, goal, avoid),
+      act: async input => { await act(input); if (!stuck?.(input)) Object.assign(here, { x: input.x, y: input.y, storey: input.storey }); return true; } });
+    return { done: await createOrders(w.kit).run(line), ...w, here };
+  };
+  const walked = await walk('go to old mill');
+  assert.ok(walked.done);
+  assert.deepEqual(walked.sent, ['walkto 17,1', 'walkto 24,1', 'walkto 30,1']);
+  const stopped = await walk('go to old mill', input => input.x > 17);
+  assert.ok(!stopped.done);
+  assert.deepEqual(stopped.said, ["You can't get to Old Mill the way you know."]);
+  assert.deepEqual((await walk('go to old well')).said, ['You don\'t see "old well" here.']);
+  assert.deepEqual(playRequest({ op: 'input', inputs: [{ do: 'walkto', x: 4, y: 5, storey: -1, far: 1 }] }).inputs, [{ do: 'walkto', x: 4, y: 5, storey: -1 }]);
+});

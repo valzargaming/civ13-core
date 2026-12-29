@@ -166,7 +166,10 @@
     </div>
   </aside>
   <aside id="book" aria-label="Your character" hidden>
-    <div id="book-orbs"></div>
+    <div id="book-top">
+      <button id="book-map" type="button" title="Click to walk there. The Map tab shows more." aria-label="Map of what you have seen" tabindex="-1" hidden><canvas aria-hidden="true"></canvas></button>
+      <div id="book-orbs"></div>
+    </div>
     <div id="book-tabs" class="book-tabs" role="tablist" aria-label="Tabs"></div>
     <div id="book-tabs-2" class="book-tabs" role="tablist" aria-label="More tabs"></div>
     <div id="book-panel" role="tabpanel"></div>
