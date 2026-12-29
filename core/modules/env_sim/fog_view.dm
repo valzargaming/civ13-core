@@ -74,13 +74,13 @@ var/global/list/fog_view_cutout_cache = null
 			return 315
 	return 180
 
-/// Returns per-layer target alpha values for mist veil, thick fog veil, and two drifting wisp sheets.
+/// Returns per-layer target alpha values for rolling mist wisps and subtle atmospheric depth wash.
 /proc/fog_view_layer_alphas(density)
 	var/f = clamp(isnum(density) ? density : 0, 0, 1)
-	var/mist_a = f > 0.2 ? round(220 * clamp((f - 0.2) / 0.25, 0, 1)) : 0
-	var/fog_a = f > 0.5 ? round(235 * clamp((f - 0.5) / 0.3, 0, 1)) : 0
-	var/wisp_a = f > 0.15 ? round(165 * clamp((f - 0.15) / 0.65, 0, 1)) : 0
-	var/wisp_b = f > 0.22 ? round(130 * clamp((f - 0.22) / 0.65, 0, 1)) : 0
+	var/mist_a = f > 0.2 ? round(75 * clamp((f - 0.2) / 0.3, 0, 1)) : 0
+	var/fog_a = f > 0.5 ? round(95 * clamp((f - 0.5) / 0.35, 0, 1)) : 0
+	var/wisp_a = f > 0.12 ? round(215 * clamp((f - 0.12) / 0.68, 0, 1)) : 0
+	var/wisp_b = f > 0.18 ? round(185 * clamp((f - 0.18) / 0.68, 0, 1)) : 0
 	return list("mist" = mist_a, "fog" = fog_a, "wisp_a" = wisp_a, "wisp_b" = wisp_b)
 
 /// Computes seamless single-period drift offsets (dx, dy) in screen pixels and loop duration (deciseconds).
