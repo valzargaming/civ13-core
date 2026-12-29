@@ -140,6 +140,7 @@ var/global/smoke_ext_failed = FALSE
 	ext_test_shadows()
 	ext_test_visibility()
 	ext_test_fog_view()
+	ext_test_side_tabs()
 
 /proc/ext_test_body_motion()
 	ext_check(body_motion_matrix_same(matrix(), matrix()), "body_motion_matrix_same identity")
@@ -333,6 +334,43 @@ var/global/smoke_ext_failed = FALSE
 	FV.update(0.8, "#b8bfd4", list(2, 0), list("dir" = EAST, "power" = 1, "range" = 7, "color" = "#dff6f0", "directional" = TRUE))
 	ext_check(FV.last_density == 0, "fog_view safely no-ops without client")
 	qdel(FV)
+
+/datum/discord_activity/ext_probe
+	var/chosen = null
+
+/datum/discord_activity/ext_probe/page_frame(datum/discord_watch/W, mob/M)
+	return list("tabs" = list(list("id" = "bag", "name" = "Bag")))
+
+/datum/discord_activity/ext_probe/page_panel(datum/discord_watch/W, mob/M, panel)
+	return list(list("kind" = "title", "text" = panel))
+
+/datum/discord_activity/ext_probe/page_act(datum/discord_watch/W, mob/M, part, value)
+	chosen = "[part]=[value] by [usr == M]"
+	return TRUE
+
+/proc/ext_test_side_tabs()
+	var/datum/discord_activity/ext_probe/A = new
+	var/datum/discord_watch/W = new
+	var/mob/ext_mob/M = new(locate(6, 6, 1))
+	var/list/state = list()
+	ext_check(!A.add_page_news(W, M, state) && !state.len, "the plain page gets no side tabs")
+	ext_check(isnull(A.page_input(W, M, list("do" = "press", "key" = "drop"))), "page_input leaves other input alone")
+	ext_check(A.reach_across(W) == A.view_radius && A.view_span(W) == A.view_radius, "the narrow view")
+	A.page_input(W, M, list("do" = "wide", "on" = 1))
+	ext_check(A.reach_across(W) == A.wide_radius && A.view_span(W) == "[A.wide_radius * 2 + 1]x[A.view_radius * 2 + 1]", "the wide view")
+	A.page_input(W, M, list("do" = "panel", "panel" = "bag"))
+	ext_check(A.add_page_news(W, M, state) && state["frame"] && state["panel"]["id"] == "bag" && length(state["panel"]["blocks"]) == 1, "an open tab is told")
+	W.panel_due = 0
+	state = list()
+	ext_check(!A.add_page_news(W, M, state) && !state.len, "and told once")
+	ext_check(A.page_input(W, M, list("do" = "set", "part" = "aim", "value" = "head")) && A.chosen == "aim=head by 1", "a choice reaches the game")
+	A.chosen = null
+	ext_check(!A.page_input(W, M, list("do" = "set", "part" = "aim", "value" = list("head"))) && isnull(A.chosen), "a list is no choice")
+	A.page_input(W, M, list("do" = "panel", "panel" = null))
+	ext_check(isnull(W.panel), "and back to the plain page")
+	qdel(W)
+	qdel(M)
+	qdel(A)
 """
 
 

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Civ13</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/frame.css">
 <script type="module" src="/app.js" data-application="APPLICATION_ID"></script>
 </head>
 <body>
@@ -40,6 +41,7 @@
     </label>
     <button id="tilt" class="plain" aria-pressed="false">Tilted view</button>
     <button id="click-walk" class="plain" aria-pressed="true" title="Walk to far ground when you click it">Click to walk</button>
+    <button id="new-page" class="plain" aria-pressed="false" title="Side tabs for what you carry, wear and can do">New page</button>
     <label id="loud">Sound <input id="volume" type="range" min="0" max="100" step="5"></label>
     <label id="music-loud">Music <input id="music-volume" type="range" min="0" max="100" step="5"></label>
   </div>
@@ -115,6 +117,7 @@
         <div id="inspector-verbs" role="tabpanel" aria-label="Verbs" hidden></div>
       </div>
     </section>
+    <div id="channels" role="group" aria-label="Show in the chat" hidden></div>
     <div id="chat-wrap">
       <div id="log" role="log" aria-label="Chat"></div>
       <div id="touch-overlay" class="touch-overlay" aria-label="Touch controls" hidden>
@@ -158,6 +161,14 @@
       <div id="acts"></div>
     </div>
   </aside>
+  <aside id="book" aria-label="Your character" hidden>
+    <div id="book-orbs"></div>
+    <div id="book-tabs" class="book-tabs" role="tablist" aria-label="Tabs"></div>
+    <div id="book-tabs-2" class="book-tabs" role="tablist" aria-label="More tabs"></div>
+    <div id="book-panel" role="tabpanel"></div>
+  </aside>
+  <div id="split-side" role="separator" aria-orientation="vertical" aria-label="Width of the tabs" tabindex="0"></div>
+  <div id="split-story" role="separator" aria-orientation="horizontal" aria-label="Height of the chat" tabindex="0"></div>
 </main>
 <div id="windows"></div>
 <div id="menu" hidden></div>

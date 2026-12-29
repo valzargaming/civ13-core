@@ -45,6 +45,15 @@ Discord client -> Discord's proxy -> HTTPS tunnel -> server.mjs (127.0.0.1) -> e
   where the game plans routes: it overrides `start_walk_to()`, `click_walks()`, `offers_walk_to()` and
   `walk_to_next()` of `/datum/discord_activity`. A held walking key takes over. **Click to walk** in the page's menu
   turns the plain click off or on for that device.
+- **The new page** (`frame.js`, `frame.css`) stands beside the old one: **New page** in the page's menu goes to it
+  and back, for that device. The picture is 21x15 tiles or 15x15 (Settings, or drag the edges), the story with its
+  channels and a typed line is under it, and side tabs are beside it. The page names no game. A game fills it in by
+  overriding these procs of `/datum/discord_activity`:
+  - `page_frame(W, M)`: its tabs, gauges and channels. Null, the default, offers no new page.
+  - `page_panel(W, M, panel)`: the blocks of the open tab. The kinds are listed over `BLOCKS` in `frame.js`; bodies
+    for aiming, worn things and wounds are drawn from the character's own limb masks.
+  - `page_act(W, M, part, value)`: what a press does. The game checks it again; the page is never trusted.
+  - `page_dances(W, M, name)`: the dances by kind, and the poses of one for its preview (`moves.js`).
 - **Moving limbs** (`limbs.js`) and **Tilted view** (`tilt.js`) render animated limbs and
   angled walls/objects when the world supplies `limbs`/`walls` frame metadata.
   Until the player presses the button, `discord_watch` has no `tilt`, and the game shows what suits the

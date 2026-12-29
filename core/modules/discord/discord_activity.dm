@@ -21,6 +21,8 @@
 #define CORE_HAS_DISCORD_MOVEMENTS 1
 
 #define DISCORD_ACTIVITY_RADIUS 7
+#define DISCORD_ACTIVITY_WIDE 10
+#define DISCORD_ACTIVITY_PANEL 5 // ds between two looks at the open side tab
 #define DISCORD_ACTIVITY_PART 24000
 #define DISCORD_ACTIVITY_MAX_BYTES 4000000
 #define DISCORD_ACTIVITY_MAX_PARTS 200
@@ -117,7 +119,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/sx_raw = text2num("[row["sx"]]")
 	var/sy_raw = text2num("[row["sy"]]")
 	if (isnum(sx_raw) && isnum(sy_raw))
-		var/sx = clamp(round(sx_raw), 0, 479)
+		var/sx = clamp(round(sx_raw), 0, (DISCORD_ACTIVITY_WIDE * 2 + 1) * 32 - 1)
 		var/sy = clamp(round(sy_raw), 0, 479)
 		params += "screen-loc=[round(sx / 32) + 1]:[sx % 32 + 1],[round(sy / 32) + 1]:[sy % 32 + 1]"
 	return jointext(params, ";")
@@ -467,6 +469,17 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/list/window_calls = null
 	var/list/radio_music = null
 
+	// The page with side tabs (public/frame.js); null while the page shows its plain layout.
+	/// The tab that is open, "" for none.
+	var/panel = null
+	/// What the page was last told of its tabs and of the open one, as JSON.
+	var/frame_told = null
+	var/panel_told = null
+	/// When the open tab is looked at again.
+	var/panel_due = 0
+	/// TRUE while the page shows more columns than rows.
+	var/wide = FALSE
+
 	// Held-walk stepper & cooldowns
 	var/walk_dir = 0
 	var/walk_until = 0
@@ -527,6 +540,10 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	shown_at = list()
 	near = null
 	near_hud = null
+
+	frame_told = null
+	panel_told = null
+	panel_due = 0
 
 	flicks = list()
 	giving_off_told = null
@@ -974,6 +991,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/tmp/list/plays_on = null
 	var/tmp/watch_seq = 0
 	var/view_radius = DISCORD_ACTIVITY_RADIUS
+	/// How far a wide view reaches to each side. It reaches view_radius up and down.
+	var/wide_radius = DISCORD_ACTIVITY_WIDE
 	var/part_chars = DISCORD_ACTIVITY_PART
 	var/max_frame_bytes = DISCORD_ACTIVITY_MAX_BYTES
 	var/idle_timeout = DISCORD_ACTIVITY_IDLE
@@ -1583,6 +1602,98 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		W.pages.Cut()
 		W.serial++
 
+// --- The page with side tabs --------------------------------------------------
+
+/// How the page with side tabs looks for M: list("tabs" = list(list("id" = "bag", "name" = "Bag", "icon" = list(icon file, state)))), and if the game wants
+/// "theme" = list("--wood" = "#2a231b") and "channels" = list(list(name, list(classes of chat lines))). Null leaves the page with its own tabs.
+/// While W.panel isn't null the tabs show what the character holds and wears, so collect_hud_objects() can leave that out.
+/datum/discord_activity/proc/page_frame(datum/discord_watch/W, mob/M)
+	return null
+
+/// What tab panel shows of M, as a list of blocks that public/frame.js draws. Asked for only while that tab is open.
+/// Pictures of things are the numbers of W.dump.app_index(), and W.menu_id() names them for clicks.
+/datum/discord_activity/proc/page_panel(datum/discord_watch/W, mob/M, panel)
+	return null
+
+/// M chose value for part on a tab, such as where to aim or a slot to dress. Runs with usr = M.
+/datum/discord_activity/proc/page_act(datum/discord_watch/W, mob/M, part, value)
+	return FALSE
+
+/// The dances M can choose: list("groups" = list(list(name, note, list(dances))), "joints" = numbers of /datum/limb_joints, "masks" = a mask set), or for one
+/// of them list("steps" = list(list(beats, how it eases, way to face or 0, pose))). Null when there are none.
+/datum/discord_activity/proc/page_dances(datum/discord_watch/W, mob/M, name)
+	return null
+
+/// Takes what the page's own controls send: the open tab, the width of the view and choices on a tab. Returns null for any other input.
+/datum/discord_activity/proc/page_input(datum/discord_watch/W, mob/M, list/row)
+	switch (row["do"])
+		if ("panel")
+			W.open_side_tab(row["panel"])
+			return TRUE
+		if ("wide")
+			W.widen(text2num("[row["on"]]") ? TRUE : FALSE)
+			return TRUE
+		if ("set")
+			var/part = row["part"]
+			var/value = row["value"]
+			if (!istext(part) || !length(part) || !(isnull(value) || istext(value) || isnum(value)) || !can_act(W, M))
+				return FALSE
+			var/old_usr = usr
+			usr = M
+			. = page_act(W, M, part, value) ? TRUE : FALSE
+			usr = old_usr
+			W.panel_due = 0
+			W.busy = TRUE
+			return .
+	return null
+
+/// Opens tab id, "" for none. Null is the page without side tabs.
+/datum/discord_watch/proc/open_side_tab(id)
+	var/was_plain = isnull(panel)
+	panel = istext(id) ? copytext(id, 1, 33) : null
+	if (was_plain != isnull(panel))
+		busy = TRUE // the HUD changes with it
+	frame_told = null
+	panel_told = null
+	panel_due = 0
+
+/// Goes over to the wide view or back.
+/datum/discord_watch/proc/widen(on)
+	if (wide == on)
+		return
+	wide = on
+	whole = TRUE
+	next_whole = 0
+
+/// How far W sees to each side.
+/datum/discord_activity/proc/reach_across(datum/discord_watch/W)
+	return W?.wide ? max(view_radius, wide_radius) : view_radius
+
+/// What view() takes for all W shows.
+/datum/discord_activity/proc/view_span(datum/discord_watch/W)
+	var/across = reach_across(W)
+	return across == view_radius ? view_radius : "[across * 2 + 1]x[view_radius * 2 + 1]"
+
+/// Adds what is new of the side tabs to state. Returns TRUE when something was.
+/datum/discord_activity/proc/add_page_news(datum/discord_watch/W, mob/M, list/state)
+	if (isnull(W.panel) || world.time < W.panel_due)
+		return FALSE
+	W.panel_due = world.time + DISCORD_ACTIVITY_PANEL
+	var/list/frame = page_frame(W, M) || list("tabs" = list())
+	var/now = json_encode(frame)
+	if (now != W.frame_told)
+		W.frame_told = now
+		state["frame"] = frame
+		. = TRUE
+	if (!length(W.panel))
+		return
+	var/list/blocks = page_panel(W, M, W.panel)
+	now = json_encode(blocks)
+	if (now != W.panel_told)
+		W.panel_told = now
+		state["panel"] = list("id" = W.panel, "blocks" = blocks || list())
+		. = TRUE
+
 // --- Frame & News Builders -------------------------------------------------
 
 /// Builds the incremental play news dictionary for W, or null when unchanged.
@@ -1611,7 +1722,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	if (islist(presses))
 		state["presses"] = presses
 	var/now = json_encode(state)
-	if (W.told == W.serial && W.told_state == now)
+	if (!add_page_news(W, M, state) && W.told == W.serial && W.told_state == now)
 		return null
 	W.told_state = now
 	if (W.told < W.serial)
@@ -1685,9 +1796,10 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/turf/center = get_step(M, 0)
 	var/cx = center ? center.x : 1
 	var/cy = center ? center.y : 1
-	var/x1 = max(1, cx - view_radius)
+	var/across = reach_across(W)
+	var/x1 = max(1, cx - across)
 	var/y1 = max(1, cy - view_radius)
-	var/x2 = min(world.maxx, cx + view_radius)
+	var/x2 = min(world.maxx, cx + across)
 	var/y2 = min(world.maxy, cy + view_radius)
 	var/z = center ? center.z : 1
 	var/see = M.see_invisible
@@ -1705,7 +1817,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		W.new_names[me_id_key] = me_name
 
 	var/list/hidden = center ? hidden_atoms(W, M, center, see) : null
-	var/list/tiles = force_whole_scan(W, M, center) ? null : W.lively_tiles(M, center, see, view_radius)
+	var/list/tiles = force_whole_scan(W, M, center) ? null : W.lively_tiles(M, center, see, view_span(W))
 	W.whole = !tiles
 	var/list/numbers = W.near || alist()
 	var/list/next_near = W.whole ? alist() : numbers
@@ -1779,6 +1891,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		"asleep" = is_mob_asleep(M) ? 1 : 0,
 		"playing" = W.playing ? 1 : 0,
 	)
+	if (W.wide)
+		out["cols"] = across * 2 + 1
 	var/head_json = json_encode(out)
 	var/changed = first || new_masters || head_json != W.last_head
 	W.last_head = head_json
@@ -1960,7 +2074,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	var/ny = text2num("[ty]")
 	if (center && isnum(nx) && isnum(ny))
 		var/turf/T = locate(round(nx), round(ny), center.z)
-		if (T && get_dist(center, T) <= view_radius + 1)
+		if (T && get_dist(center, T) <= reach_across(W) + 1)
 			return T
 	return null
 
@@ -1974,6 +2088,10 @@ var/global/datum/discord_activity/discord_activity_instance = null
 /datum/discord_activity/proc/apply_play_input(datum/discord_watch/W, mob/M, list/row)
 	if (!M || QDELETED(M))
 		return FALSE
+	. = page_input(W, M, row)
+	if (!isnull(.))
+		return
+	. = FALSE
 	var/verb_do = row["do"]
 	switch (verb_do)
 		if ("walk")
@@ -2171,6 +2289,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 			return list("ok" = TRUE, "voice" = 0)
 		if ("commands")
 			return build_commands(W, M)
+		if ("dances")
+			return page_dances(W, M, istext(req["name"]) ? req["name"] : null) || list("groups" = list())
 		if ("menu")
 			var/list/menu = list("things" = build_menu_things(W, M, req))
 			var/atom/over = W.playing ? resolve_input_target(W, M, req["id"], req["x"], req["y"]) : null
@@ -2198,6 +2318,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 				if (start_play_input(W, M, row))
 					applied++
 			W.busy = TRUE
+			W.panel_due = 0
 			return list("ok" = TRUE, "applied" = applied, "done" = inputs.len)
 	var/list/custom = on_play_op(A, W, M, op, req)
 	if (islist(custom))
@@ -2228,6 +2349,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 #endif
 
 #undef DISCORD_ACTIVITY_RADIUS
+#undef DISCORD_ACTIVITY_WIDE
+#undef DISCORD_ACTIVITY_PANEL
 #undef DISCORD_ACTIVITY_PART
 #undef DISCORD_ACTIVITY_MAX_BYTES
 #undef DISCORD_ACTIVITY_MAX_PARTS
