@@ -104,7 +104,7 @@ select { color: var(--heading); background: var(--bg-deep); border: 1px solid va
 .hub-kicker { color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; margin-bottom: 4px; }
 #hub-title { font-family: var(--font-display); font-size: clamp(26px, 3.4vw, 36px); line-height: 1.1; letter-spacing: -.02em; }
 #hub-lead { color: var(--text-muted); margin-top: 4px; max-width: 60ch; }
-.hub-head-actions { display: flex; align-items: center; gap: 8px; }
+.hub-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .hub-banner {
   display: flex;
   flex-wrap: wrap;

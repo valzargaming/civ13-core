@@ -222,7 +222,7 @@ async function ask(url, options) {
 }
 const post = (url, body) => ask(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-let run = 0, view = null, modes = [], games = [], activeGame = null, activeFilter = 'all';
+let run = 0, view = null, modes = [], games = [], activeGame = null, activeFilter = 'all', byondClient = null;
 let autoHubOnAbsent = false, hubBannerState = null, currentTab = 'live', currentLand = null;
 const launcherWebView = typeof window !== 'undefined' ? window.chrome?.webview ?? null : null;
 let lastBridgeStateJson = '';
@@ -377,7 +377,14 @@ if (voiceVolume) voiceVolume.oninput = () => voiceClient.setVolume(Number(voiceV
 
 const birthJobWrap = $('birth-job-wrap'), birthJob = $('birth-job');
 const tabHub = $('tab-hub'), tabLive = $('tab-live'), tabPlan = $('tab-plan');
-const hubNotice = $('hub-notice'), hubFilters = $('hub-filters'), hubGrid = $('hub-grid'), hubRefresh = $('hub-refresh');
+const hubNotice = $('hub-notice'), hubFilters = $('hub-filters'), hubGrid = $('hub-grid'), hubRefresh = $('hub-refresh'), hubByondDownload = $('hub-byond-download');
+if (hubByondDownload) {
+  hubByondDownload.addEventListener('click', event => {
+    if (!inDiscord || !hubByondDownload.href) return;
+    event.preventDefault();
+    browse(hubByondDownload.href);
+  });
+}
 
 function updateBirthJobs(jobs, selectedJob) {
   if (!birthJobWrap || !birthJob) return;
@@ -440,6 +447,7 @@ async function loadModes({ preserveSelection = true } = {}) {
     }
     if (res.status === 200 && Array.isArray(res.body.modes) && res.body.modes.length) {
       loaded = res.body.modes;
+      byondClient = res.body.byond_client ?? null;
     } else {
       const legacy = await ask('/api/games');
       if (legacy.status === 401 || legacy.status === 403) {
@@ -591,6 +599,30 @@ async function copyAddress(value, statusEl, buttonEl) {
   }
 }
 
+function renderByondDownload() {
+  if (!hubByondDownload) return;
+  const url = byondClient?.url;
+  if (typeof url !== 'string' || !/^https:\/\//i.test(url)) {
+    hubByondDownload.hidden = true;
+    hubByondDownload.removeAttribute('href');
+    return;
+  }
+  const version = typeof byondClient?.version === 'string' && byondClient.version ? ` ${byondClient.version}` : '';
+  hubByondDownload.href = url;
+  hubByondDownload.textContent = `Download BYOND${version}`;
+  hubByondDownload.title = `Download the pinned BYOND${version} client from byond.com`;
+  hubByondDownload.hidden = false;
+}
+
+function buildByondButton(mode, { primary = false } = {}) {
+  return el('a', {
+    className: primary ? 'btn-link' : 'btn-link plain',
+    href: mode.join_url,
+    textContent: 'Play (BYOND)',
+    title: `Launch ${mode.name} in BYOND DreamSeeker`,
+  });
+}
+
 function buildModeCard(mode) {
   const tags = [];
   if (mode.kind === 'live' || mode.kind === 'page') tags.push('Browser & Discord');
@@ -603,23 +635,31 @@ function buildModeCard(mode) {
   if (mode.kind === 'live') {
     const label = activeGame?.id === mode.id && isPlaying() ? 'Return' : 'Play';
     actions.push(el('button', { type: 'button', textContent: label, onClick: () => enterMode(mode.id) }));
+    if (mode.join_url) {
+      actions.push(buildByondButton(mode));
+    }
     if (mode.slots?.length > 0 || mode.primary) {
       actions.push(el('button', { type: 'button', className: 'plain', textContent: 'New character', onClick: () => enterMode(mode.id, { fresh: true }) }));
     }
     if (mode.planners) {
       actions.push(el('button', { type: 'button', className: 'plain', textContent: 'Planners', onClick: () => enterMode(mode.id, { tab: 'plan' }) }));
     }
-    if (mode.join_url) {
-      actions.push(el('a', { className: 'btn-link plain', href: mode.join_url, textContent: 'BYOND' }));
-    }
   } else if (mode.kind === 'page') {
-    actions.push(el('a', { className: 'btn-link', href: withQuery(mode.href, { view: null, mode: null, game: null }), textContent: `Open ${mode.name}` }));
+    actions.push(el('a', {
+      className: 'btn-link',
+      href: withQuery(mode.href, { view: null, mode: null, game: null }),
+      textContent: 'Play',
+      'aria-label': `Play ${mode.name}`,
+    }));
+    if (mode.join_url) {
+      actions.push(buildByondButton(mode));
+    }
   } else {
     if (mode.join_url) {
       const status = el('span', { className: 'mode-copy-status', role: 'status', 'aria-live': 'polite' });
       const copyBtn = el('button', { type: 'button', className: 'plain', textContent: 'Copy address' });
       copyBtn.addEventListener('click', () => copyAddress(mode.join_url, status, copyBtn));
-      actions.push(el('a', { className: 'btn-link', href: mode.join_url, textContent: 'Join in BYOND' }));
+      actions.push(buildByondButton(mode, { primary: true }));
       actions.push(copyBtn);
       actions.push(status);
     }
@@ -640,6 +680,7 @@ function buildModeCard(mode) {
 
 function renderHub() {
   if (!hubGrid) return;
+  renderByondDownload();
   renderHubNotice();
   renderHubFilters();
   const visible = sortModes(modes.filter(modeMatchesFilter));
