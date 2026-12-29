@@ -198,7 +198,7 @@ var/global/list/fog_view_cutout_cache = null
 	alpha = 0
 	appearance_flags = KEEP_TOGETHER | PIXEL_SCALE
 	var/on_screen = FALSE
-	var/obj/screen/fog_view_wisp_scroll/scroller = null
+	var/obj/screen/fog_view_wisp_scroll/scroller = null // owned
 
 /obj/screen/fog_view_wisp_host/New(loc, icon_file, state, layer_num, scale_num, plane_num)
 	..()
@@ -251,11 +251,11 @@ var/global/list/fog_view_cutout_cache = null
 	var/last_density = 0
 	var/last_tint = "#b8bfd4"
 	var/last_cutout_key = null
-	var/obj/screen/fog_view_layer/mist_veil = null
-	var/obj/screen/fog_view_layer/fog_veil = null
-	var/obj/screen/fog_view_wisp_host/wisp_a = null
-	var/obj/screen/fog_view_wisp_host/wisp_b = null
-	var/obj/screen/fog_view_beam/beam_overlay = null
+	var/obj/screen/fog_view_layer/mist_veil = null // owned
+	var/obj/screen/fog_view_layer/fog_veil = null // owned
+	var/obj/screen/fog_view_wisp_host/wisp_a = null // owned
+	var/obj/screen/fog_view_wisp_host/wisp_b = null // owned
+	var/obj/screen/fog_view_beam/beam_overlay = null // owned
 
 /datum/fog_view/New(client/C, icon_rsc, fog_plane = FOG_VIEW_DEFAULT_PLANE)
 	..()
