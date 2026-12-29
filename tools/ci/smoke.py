@@ -458,12 +458,17 @@ def main():
             '#include "core_base.dme"\n#include "core_assets.dme"\n',
             encoding='utf-8',
         )
+        (work / 'smoke_sparse_standalone.dme').write_text(
+            '#include "core_base.dme"\n#include "core\\modules\\persistence\\sparse_saver.dm"\n',
+            encoding='utf-8',
+        )
 
         compiler = args.byond_bin / ('dm.exe' if os.name == 'nt' else 'DreamMaker')
         daemon = args.byond_bin / ('dd.exe' if os.name == 'nt' else 'DreamDaemon')
         run_compile(work, compiler, 'core_base.dme', 'core_base.dme')
         run_compile(work, compiler, 'core_timers.dme', 'core_timers.dme')
         run_compile(work, compiler, 'smoke_assets_standalone.dme', 'core_base.dme + core_assets.dme')
+        run_compile(work, compiler, 'smoke_sparse_standalone.dme', 'core_base.dme + sparse_saver.dm')
         run_build_and_boot(work, compiler, daemon, 'smoke.dme', 'smoke.dmb', 'smoke_result.txt', 'runtime.log', 'Smoke test')
         run_build_and_boot(
             work, compiler, daemon, 'smoke_storey.dme', 'smoke_storey.dmb',

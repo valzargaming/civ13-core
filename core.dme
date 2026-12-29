@@ -75,6 +75,7 @@
 #include "core\modules\free_view\filming.dm"
 #include "core\modules\mfd\mfd.dm"
 #include "core\modules\persistence\save_stream.dm"
+#include "core\modules\persistence\sparse_saver.dm"
 #include "core\modules\persistence\unloaded_store.dm"
 #include "core\modules\host\async_files.dm"
 #include "core\modules\host\host_countdown.dm"
