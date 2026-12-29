@@ -28,7 +28,13 @@
 #book { display: none; }
 .framed.playing #book:not([hidden]) { grid-area: book; display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; color: var(--light); }
 #book button { color: inherit; font-weight: 500; border-radius: 0; }
-#book-orbs { display: flex; flex: none; justify-content: space-around; gap: 4px; padding: 5px; background: var(--stone); border: 2px solid; border-color: var(--edge4); }
+#book-top { display: flex; flex: none; align-items: center; background: var(--stone); border: 2px solid; border-color: var(--edge4); }
+#book-top:not(:has(> :not([hidden]))) { display: none; }
+#book-orbs { display: flex; flex: 1; flex-wrap: wrap; justify-content: space-around; gap: 6px 4px; min-width: 0; padding: 5px; }
+#book-orbs[hidden], #book #book-map[hidden] { display: none; }
+#book #book-map { flex: none; width: 116px; height: 116px; min-height: 0; margin: 4px; padding: 0; overflow: hidden; background: var(--deep); border: 3px solid var(--button); border-radius: 50%; }
+#book-map canvas { display: block; width: 100%; height: 100%; }
+#book-map:not([hidden]) + #book-orbs .orb { flex: 0 0 46px; }
 .orb { display: grid; justify-items: center; gap: 2px; flex: 1; min-width: 0; font-size: 12px; line-height: 1.1; }
 .orb i { display: grid; place-items: center; width: 36px; height: 32px; font: 700 14px/1 var(--font-sans); color: #fff; text-shadow: 0 1px 2px #000, 0 0 2px #000; border: 2px solid var(--lo); border-radius: 50%; }
 .orb.bad i { border-color: #ff8a7a; }
@@ -102,6 +108,18 @@
 #book-panel .show h3 { margin: 0 0 6px; font-size: 17px; }
 #book-panel .show .note { margin: 4px 0 0; }
 #book-panel .show button:not(.go) { min-height: 34px; padding: 2px 8px; background: none; border: 0; text-decoration: underline; }
+#book-panel .map { display: block; width: 100%; aspect-ratio: 1; max-height: 36vh; background: var(--deep); border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); cursor: crosshair; touch-action: none; }
+#book-panel .mapped { position: relative; }
+#book-panel .mapped .set { position: absolute; right: 6px; bottom: 6px; margin: 0; }
+#book-panel .mark { display: flex; gap: 5px; margin: 8px 0; }
+#book-panel .mark input { flex: 1; min-width: 0; }
+#book-panel .mark button { padding: 3px 12px; color: var(--light); background: var(--button); border: 2px solid; border-color: var(--edge4); }
+#book-panel .known { margin: 0 0 8px; padding: 0; list-style: none; }
+#book-panel .known li { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--rule); }
+#book-panel .known .link { flex: 1; min-width: 0; min-height: 36px; padding: 2px 0; text-align: left; overflow-wrap: anywhere; color: var(--drawn); background: none; border: 0; }
+#book-panel .known .link:hover { color: var(--gold); }
+#book-panel .known small { color: var(--soft); }
+#book-panel .known .drop { min-width: 34px; min-height: 34px; padding: 0; font-size: 18px; background: none; border: 0; }
 #book-panel .kinds { padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
 #book-panel [data-shown] { border-color: var(--gold) !important; }
 #book-panel select { width: 100%; margin-bottom: 8px; }
@@ -132,7 +150,11 @@
   .framed.playing #live { grid-template: "orbs" auto "view" min(calc(100vw * 15 / var(--shape, 15)), 52vh) "turn" minmax(0, 1fr) "tabs" auto "tabs2" auto / minmax(0, 1fr); gap: 3px; padding: 3px; }
   .framed.playing #split-side, .framed.playing #split-story { display: none; }
   .framed.playing #book:not([hidden]) { display: contents; }
-  .framed #book-orbs { grid-area: orbs; padding: 3px 44px 3px 4px; }
+  #book-top { display: contents; }
+  #book #book-map { display: none; }
+  #book-panel .map { max-height: 24vh; }
+  .framed #book-orbs { grid-area: orbs; flex-wrap: nowrap; padding: 3px 44px 3px 4px; background: var(--stone); }
+  #book-map:not([hidden]) + #book-orbs .orb { flex: 1; }
   .framed #book-tabs { grid-area: tabs; }
   .framed #book-tabs-2 { grid-area: tabs2; }
   .framed #book-panel { grid-area: turn; }

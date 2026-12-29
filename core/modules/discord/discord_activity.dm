@@ -24,6 +24,8 @@
 #define DISCORD_ACTIVITY_WIDE 10
 #define DISCORD_ACTIVITY_PANEL 5 // ds between two looks at the open side tab
 #define DISCORD_ACTIVITY_PLACE 30 // ds between two looks at the place of a character who stands still
+#define DISCORD_ACTIVITY_GROUND 8000 // tiles of the page's map that are remembered as told
+#define DISCORD_ACTIVITY_GROUND_AGAIN 100 // ds between two looks at ground that the page has already
 #define DISCORD_ACTIVITY_PART 24000
 #define DISCORD_ACTIVITY_MAX_BYTES 4000000
 #define DISCORD_ACTIVITY_MAX_PARTS 200
@@ -490,6 +492,11 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	/// Where the character stood when the place was last looked at, and when it is looked at again.
 	var/turf/place_seen_from = null
 	var/place_due = 0
+	/// The ground the page was told of for its map, tile -> what it is, all of one land and storey; and when all in sight is looked at again.
+	var/tmp/list/ground_told = null
+	var/ground_land = null
+	var/turf/ground_seen_from = null
+	var/ground_due = 0
 
 	// Held-walk stepper & cooldowns
 	var/walk_dir = 0
@@ -563,6 +570,9 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	place_told = null
 	beings_told = null
 	place_due = 0
+	ground_told = null
+	ground_land = null
+	ground_due = 0
 
 	flicks = list()
 	giving_off_told = null
@@ -1697,6 +1707,26 @@ var/global/datum/discord_activity/discord_activity_instance = null
 /datum/discord_activity/proc/page_detail(datum/discord_watch/W, mob/M, name)
 	return FALSE
 
+/// The land M is in, for the page's map of the ground M has seen: list("id" = what tells it from every other land and from this one in another round, "storey" = 0,
+/// "name" = "Gaia", "who" = what tells M from the player's other characters). The page keeps that map on the player's own device, so "who" must not
+/// say who they are to others. Null where there is nothing to keep a map of, such as aboard something that moves.
+/datum/discord_activity/proc/page_land(datum/discord_watch/W, mob/M)
+	return null
+
+/// The tiles M makes out now, without those too dark to see. known: tile -> what page_ground() said, for those the page has already.
+/datum/discord_activity/proc/page_sight(datum/discord_watch/W, mob/M, list/known)
+	. = list()
+	for (var/turf/T in view(view_span(W), M))
+		. += T
+
+/// What tile T is for somebody who walks on M's storey: "." ground, "#" something in the way, "+" a door, "<" a way to another storey, or null to leave it off the map.
+/datum/discord_activity/proc/page_ground(datum/discord_watch/W, mob/M, turf/T)
+	return T.density ? "#" : "."
+
+/// Starts M's walk to tile T on storey, on the way to a place far off. Returns TRUE when it began.
+/datum/discord_activity/proc/walk_to_ground(datum/discord_watch/W, mob/M, turf/T, storey)
+	return start_walk_to(W, M, T)
+
 /// Takes what the page's own controls send: the open tab, the width of the view and choices on a tab. Returns null for any other input.
 /datum/discord_activity/proc/page_input(datum/discord_watch/W, mob/M, list/row)
 	switch (row["do"])
@@ -1738,6 +1768,9 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	place_told = null
 	beings_told = null
 	place_due = 0
+	ground_told = null
+	ground_land = null
+	ground_due = 0
 
 /// Goes over to the wide view or back.
 /datum/discord_watch/proc/widen(on)
@@ -1768,6 +1801,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		state["frame"] = frame
 		. = TRUE
 	if (add_place_news(W, M, state))
+		. = TRUE
+	if (add_ground_news(W, M, state))
 		. = TRUE
 	if (!length(W.panel))
 		return
@@ -1801,6 +1836,41 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	if (told != W.beings_told)
 		W.beings_told = told
 		state["beings"] = beings
+		. = TRUE
+
+/// Adds the ground M sees that the page's map doesn't have yet to state. Returns TRUE when there was some.
+/datum/discord_activity/proc/add_ground_news(datum/discord_watch/W, mob/M, list/state)
+	var/turf/here = get_step(M, 0)
+	var/again = world.time >= W.ground_due
+	var/list/land = here ? page_land(W, M) : null
+	var/land_now = land ? json_encode(land) : null
+	if (here == W.ground_seen_from && land_now == W.ground_land && !again)
+		return FALSE
+	W.ground_seen_from = here
+	if (land_now != W.ground_land || length(W.ground_told) > DISCORD_ACTIVITY_GROUND)
+		if (land_now != W.ground_land)
+			state["ground"] = land || list()
+			. = TRUE
+		W.ground_land = land_now
+		W.ground_told = null
+	if (!land)
+		return
+	if (again)
+		W.ground_due = world.time + DISCORD_ACTIVITY_GROUND_AGAIN
+	LAZYINITLIST(W.ground_told)
+	var/list/told = W.ground_told
+	var/list/new_ground = list()
+	for (var/turf/T as anything in page_sight(W, M, told))
+		if (told[T] && !again)
+			continue
+		var/kind = page_ground(W, M, T)
+		if (!kind || told[T] == kind)
+			continue
+		told[T] = kind
+		new_ground += "[T.x],[T.y][kind]"
+	if (new_ground.len)
+		land["seen"] = jointext(new_ground, "")
+		state["ground"] = land
 		. = TRUE
 
 // --- Frame & News Builders -------------------------------------------------
@@ -2242,6 +2312,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 			if (!can_act(W, M))
 				return FALSE
 			var/atom/goal = resolve_input_target(W, M, row["id"], row["x"], row["y"])
+			if (isturf(goal) && isnum(row["storey"]))
+				return walk_to_ground(W, M, goal, round(row["storey"]))
 			return goal ? start_walk_to(W, M, goal) : FALSE
 		if ("drag")
 			if (!can_act(W, M))

@@ -143,6 +143,7 @@ var/global/smoke_ext_failed = FALSE
 	ext_test_side_tabs()
 	ext_test_typed_walk()
 	ext_test_places()
+	ext_test_ground()
 
 /proc/ext_test_body_motion()
 	ext_check(body_motion_matrix_same(matrix(), matrix()), "body_motion_matrix_same identity")
@@ -358,6 +359,47 @@ var/global/smoke_ext_failed = FALSE
 /datum/discord_activity/ext_probe/page_way(datum/discord_watch/W, mob/M, key)
 	chosen = "way [key]"
 	return TRUE
+
+/datum/discord_activity/ext_probe/var/list/land = null
+
+/datum/discord_activity/ext_probe/page_land(datum/discord_watch/W, mob/M)
+	return land?.Copy()
+
+/datum/discord_activity/ext_probe/walk_to_ground(datum/discord_watch/W, mob/M, turf/T, storey)
+	chosen = "ground [T.x],[T.y],[storey]"
+	return TRUE
+
+/datum/discord_activity/ext_probe/can_act(datum/discord_watch/W, mob/M)
+	return TRUE
+
+/proc/ext_test_ground()
+	var/datum/discord_activity/ext_probe/A = new
+	var/datum/discord_watch/W = new
+	var/mob/ext_mob/M = new(locate(3, 3, 1))
+	var/list/state = list()
+	W.open_side_tab("")
+	A.add_ground_news(W, M, state)
+	ext_check(!state.len, "no land, no map")
+	A.land = list("id" = "here", "storey" = 0)
+	W.ground_due = 0
+	A.add_ground_news(W, M, state)
+	var/list/ground = state["ground"]
+	ext_check(ground?["id"] == "here" && findtext(ground["seen"], "3,3."), "the ground in sight is told: [json_encode(state)]")
+	state = list()
+	W.ground_due = 0
+	ext_check(!A.add_ground_news(W, M, state) && !state.len, "ground is told once")
+	A.land = list("id" = "here", "storey" = 1)
+	M.loc = locate(4, 3, 1)
+	A.add_ground_news(W, M, state)
+	ext_check(state["ground"]?["storey"] == 1 && length(state["ground"]["seen"]), "another storey is told anew")
+	A.land = null
+	M.loc = locate(5, 3, 1)
+	state = list()
+	A.add_ground_news(W, M, state)
+	ext_check(json_encode(state["ground"]) == "\[]", "leaving the land is told: [json_encode(state)]")
+	ext_check(A.apply_play_input(W, M, list("do" = "walkto", "x" = 4, "y" = 3, "storey" = 1)) && A.chosen == "ground 4,3,1", "a leg of a far walk goes to its storey")
+	qdel(W)
+	qdel(M)
 
 /proc/ext_test_places()
 	var/datum/discord_activity/ext_probe/A = new

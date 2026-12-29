@@ -8,6 +8,7 @@ import { topics } from './commands.js';
 import { SOUTH } from './limbs.js';
 import { ORDER, paintDance, poseAt } from './moves.js';
 import { createPlace } from './place.js';
+import { createMap } from './map.js';
 
 const KEPT = 'civ13-page'; // {on, view, cols, book, story} on this device
 const small = matchMedia('(max-width: 760px), (max-height: 520px)'); // the tabs and the story take turns
@@ -35,11 +36,11 @@ const ICONS = {
   body: 'M12 21C5 15.5 2 12 2 8.5A5 5 0 0 1 12 6a5 5 0 0 1 10 2.5C22 12 19 15.5 12 21zM11 9v2H9v2h2v2h2v-2h2v-2h-2V9z', moves: 'M14 2a2.2 2.2 0 1 1 0 4.4A2.2 2.2 0 0 1 14 2zM4 5l2-1 3.5 4H14l5-3 1 1.7L15 11v3l3 3-1 5h-2l.7-4L11 15l-2 3H4v-2h4l2-4v-2H8z',
   work: 'M13 2l8 8-3 3-2.5-2.5L7 19a2 2 0 0 1-3-3l8.5-8.5L10 5z', fortress: 'M3 4h4v3h3V4h4v3h3V4h4v17h-6v-5a3 3 0 0 0-6 0v5H3z', people: 'M8 4a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM16.5 5a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM1 20c0-4 3-7 7-7s7 3 7 7zM16.5 20c0-2.6-.8-4.8-2.3-6.4 4-1.6 8.8.7 8.8 6.4z',
   you: 'M12 3a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM4 21c0-5 3-8 8-8s8 3 8 8z', near: 'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm0 4a3 3 0 1 1 0 6 3 3 0 0 1 0-6z',
-  all: 'M3 5h18v3H3zm0 5.5h18v3H3zM3 16h18v3H3z', settings: 'M4 6h9v2H4zm13 0h3v2h-3zM14 4h2v6h-2zM4 11h3v2H4zm7 0h9v2h-9zM8 9h2v6H8zm-4 7h9v2H4zm13 0h3v2h-3zm-3-2h2v6h-2z',
+  map: 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zm6 .5v11l6 2v-11z', all: 'M3 5h18v3H3zm0 5.5h18v3H3zM3 16h18v3H3z', settings: 'M4 6h9v2H4zm13 0h3v2h-3zM14 4h2v6h-2zM4 11h3v2H4zm7 0h9v2h-9zM8 9h2v6H8zm-4 7h9v2H4zm13 0h3v2h-3zm-3-2h2v6h-2z',
 };
 /** What of the page is seen: the picture with the story under it, or one of the two. */
 const VIEWS = [['both', 'Both', 'The picture and the story'], ['picture', 'Picture', 'The picture alone, with the line to type in'], ['story', 'Story', 'The story alone, for a slow device or a screen reader']];
-const OWN_TABS = [{ id: 'near', name: 'Nearby' }, { id: 'all', name: 'Commands' }, { id: 'settings', name: 'Settings' }];
+const OWN_TABS = [{ id: 'map', name: 'Map' }, { id: 'near', name: 'Nearby' }, { id: 'all', name: 'Commands' }, { id: 'settings', name: 'Settings' }];
 const GAUGES = { health: '#a3322b', hunger: '#a8762a', thirst: '#2f6f9c', blood: '#7c2036', stamina: '#5a7d3a' };
 
 /** What a player typed that the page does by itself: {dance} or {tab}, else null. */
@@ -74,6 +75,12 @@ export function createFrame(kit) {
   const place = createPlace({
     act: set, row: kit.row, around: kit.around, me: kit.me,
     menu(thing, from) { const box = from.getBoundingClientRect(); kit.openMenu({ hit: { id: thing.id, x: thing.x, y: thing.y }, at: [box.left, box.bottom] }); },
+  });
+  const map = createMap({
+    scene: kit.scene, around: kit.around, me: kit.me, go: kit.go, tell: kit.tell,
+    /** Asks for all the ground in sight once more. */
+    again: () => sync(true),
+    changed() { if (kept.on && tab === 'map' && !sub) render(); },
   });
   const view = () => VIEWS.some(([id]) => id === kept.view) ? kept.view : 'both';
 
@@ -365,6 +372,7 @@ export function createFrame(kit) {
   function content() {
     if (sub === 'dances' && dances.all) return danceMenu();
     if (tab === 'near') return [el('div', { className: 'set' }, button('inspect', 'Inspect', () => kit.inspect(), { title: 'What lies on your own tile' })), borrowed('inspector-tile')];
+    if (tab === 'map') return map.content(button);
     if (tab === 'all') return allCommands();
     if (tab === 'settings') return settings();
     if (tab === 'you') return [statusBlock(), BLOCKS.presses({ title: 'Hands', groups: ['Hands', 'Bags'] }), BLOCKS.presses({ title: 'Moving', groups: ['Moving'] }), BLOCKS.presses({ title: 'Fighting', groups: ['Fighting'] })];
@@ -447,6 +455,7 @@ export function createFrame(kit) {
     main.style.setProperty('--book', `${Math.max(270, Math.min(kept.book || 320, innerWidth - 340))}px`);
     main.style.setProperty('--story', `${Math.max(120, Math.min(kept.story || Math.max(170, innerHeight * 0.27), innerHeight - 260))}px`);
     kit.refit();
+    map.paint();
   }
   function bar(id, name, measure) {
     const e = $(id);
@@ -525,9 +534,11 @@ export function createFrame(kit) {
         if (told.id === tab && !sub) render();
       }
       if (kept.on && news?.on) { const lit = kit.lit(); for (const b of panel.querySelectorAll('[data-lit]')) if (b.ariaPressed !== null || lit.has(b.dataset.lit)) b.ariaPressed = String(lit.has(b.dataset.lit)); }
-      if (kept.on) place.hear(news, view() === 'story');
+      if (kept.on) { place.hear(news, view() === 'story'); map.hear(news); }
       sync(Boolean(frame.reset));
     },
+    /** The ground the character has seen, for typed commands. */
+    get map() { return kept.on ? map : null; },
     /** The place in words, and what typed commands may name of it. */
     look: () => place.look(),
     get ways() { return kept.on ? place.ways : []; },
@@ -546,7 +557,7 @@ export function createFrame(kit) {
     /** Opens the tab of what lies on a tile. */
     nearby() { if (kept.on && !(tab === 'near' && open)) show('near'); },
     /** Puts away what belonged to a character. */
-    quiet() { place.quiet(); verbs = null; told = null; status = null; sub = null; asked = ''; dances.all = null; dances.steps.clear(); dances.pieces.clear(); pictures.clear(); game = { tabs: [] }; if (kept.on) { tab = tabs()[0].id; renderOrbs(); renderTabs(); render(); } },
+    quiet() { place.quiet(); map.quiet(); verbs = null; told = null; status = null; sub = null; asked = ''; dances.all = null; dances.steps.clear(); dances.pieces.clear(); pictures.clear(); game = { tabs: [] }; if (kept.on) { tab = tabs()[0].id; renderOrbs(); renderTabs(); render(); } },
     /** The commands may be others now. */
     forget() { verbs = null; },
   };

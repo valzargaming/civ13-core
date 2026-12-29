@@ -70,6 +70,15 @@ Discord client -> Discord's proxy -> HTTPS tunnel -> server.mjs (127.0.0.1) -> e
   - `page_place(W, M)`: `id`, `name`, `text`, and if it has them `note`, `details` and `ways` as `[key, name]`; `unseen`
     for somebody who can't see. Null for no place, FALSE to stay with the last one, as in a doorway.
   - `page_way(W, M, key)`: starts the walk to a way on. `page_detail(W, M, name)`: tells a detail of the place.
+- **The map** (`map.js`) is what the character has seen, drawn from the picture's own colours: a round one beside the
+  gauges, and the **Map** tab with places to go back to. It stays on the player's device (IndexedDB), one map for each
+  character and land, so saves don't grow. `go to` a known place, or a click on the map, looks for a way over ground that
+  was seen and walks it a stretch at a time; `remember camp` and `forget camp` name places. A game overrides:
+  - `page_land(W, M)`: the land, as `id`, `storey`, `name` and `who`. The id has to change with every new round. Null for
+    no map, as aboard a ship.
+  - `page_sight(W, M, known)`: the tiles the character makes out now, without the dark ones.
+  - `page_ground(W, M, T)`: `.` ground, `#` something in the way, `+` a door, `<` stairs, or null for none of it.
+  - `walk_to_ground(W, M, T, storey)`: starts one stretch of the walk. `known` in `page_place()` keeps that place's name.
 - **Moving limbs** (`limbs.js`) and **Tilted view** (`tilt.js`) render animated limbs and
   angled walls/objects when the world supplies `limbs`/`walls` frame metadata.
   Until the player presses the button, `discord_watch` has no `tilt`, and the game shows what suits the

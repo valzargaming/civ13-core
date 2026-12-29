@@ -2,6 +2,8 @@
 // The page finds the thing among what the character sees or carries, walks up to it and does what a click or the
 // menu would do, so a typed command can do nothing that a click can't.
 
+import { leg } from './map.js';
+
 /** Lower case without accents, so that "tosid" finds Tosîd. */
 const plain = text => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[-\s]+/g, ' ').trim();
 export const MOST = 5; // commands in one line
@@ -33,6 +35,8 @@ const LONGEST = [...VERBS.keys()].sort((a, b) => b.length - a.length);
 const JOINED = { throw: / (?:at|to|into|on) /, give: / to /, use: / (?:on|in|into|onto) /, put: / (?:in|into|on|onto) / };
 /** What is done with an empty hand: a click with a shovel in hand hits a crate and doesn't open it. */
 const BARE = new Set(['open', 'close', 'pick', 'gather', 'sit on', 'climb', 'touch', 'tap', 'knock on', 'talk to', 'talk']);
+/** Places the player names: "remember camp" and "forget camp". */
+const KEEPS = /^(remember|forget) (?:this (?:place|spot) as |here as )?(.+)$/;
 /** Typed on their own: the place once more, and the ways between storeys. */
 const LOOKS = new Set(['look', 'l', 'where am i']), CLIMBS = { up: 'up', u: 'up', down: 'down', d: 'down' };
 /** What some words do with nothing named. */
@@ -46,6 +50,8 @@ export function parse(text) {
   if (!line) return null;
   if (line === 'stop') return { way: 'stop' };
   if (LOOKS.has(line)) return { way: 'place' };
+  const kept = KEEPS.exec(line);
+  if (kept) return { way: kept[1], name: String(text).trim().slice(-kept[2].length) };
   const climb = line.replace(/^(?:go|walk|climb) /, '');
   if (Object.hasOwn(CLIMBS, climb)) return { way: 'go', where: 'near', verb: 'go', noun: CLIMBS[climb], climb: true };
   if (Object.hasOwn(ALONE, line)) return { way: 'press', key: ALONE[line] };
@@ -114,13 +120,13 @@ export function nearest(word, known = [...VERBS.keys(), ...Object.keys(WAYS)]) {
 }
 
 /** What could end the command being typed: [{text, name, tab}] with the whole command, and where the thing is. */
-export function endings(text, { around, carried, me, ways = [] }, most = 7) {
+export function endings(text, { around, carried, me, ways = [], places = [] }, most = 7) {
   const order = /\s/.test(text.trimStart()) ? parse(/\s$/.test(text) ? `${text}*` : text) : null;
   if (!order || order.noun === undefined) return [];
   const last = noun(order.tool ?? order.on ?? order.noun).replace(/\*$/, ''), mine = order.tool || (order.on === undefined ? order.where !== 'near' || order.way === 'take' : last && (order.way === 'put' || order.way === 'use')) ? carried : [];
-  const near = order.tool || order.on === undefined && order.where === 'mine' ? [] : order.way === 'go' ? [...ways, ...around] : around, counts = new Map(), told = new Set(), out = [];
+  const near = order.tool || order.on === undefined && order.where === 'mine' ? [] : order.way === 'go' ? [...ways, ...around, ...places] : around, counts = new Map(), told = new Set(), out = [];
   const head = order.tool ? `${text.trimStart().replace(/ with (?!.* with ).*$/i, '')} with ` : order.on === undefined ? `${order.verb} ` : text.slice(0, text.length - text.toLowerCase().split(JOINED[order.way]).at(-1).length).trimStart();
-  const tiles = near.filter(thing => last || thing.id || thing.way);
+  const tiles = near.filter(thing => last || thing.id || thing.way || thing.place);
   const [held, seen] = [mine, tiles].map(things => matching(things, last.replace(/^\d+\./, '')).all), work = order.way === 'use' && !order.tool && order.on === undefined;
   for (const thing of work ? [...seen, ...held] : [...held, ...seen]) { // to open or chop is mostly for what stands about
     const name = noun(thing.name), own = thing.at !== undefined, key = `${own}${name}`, n = (counts.get(key) ?? 0) + 1;
@@ -129,7 +135,7 @@ export function endings(text, { around, carried, me, ways = [] }, most = 7) {
     if (told.has(spot)) continue; // a heap of the same is said once
     told.add(spot);
     if (n > 9) continue; // nine of a kind are enough to choose from
-    out.push({ text: `${head}${n > 1 ? `${n}.` : ''}${name}`, tab: own ? { hand: 'In your hand', worn: 'Worn', bag: 'Carried' }[thing.at] : thing.way ? 'Way on' : side(me, thing) });
+    out.push({ text: `${head}${n > 1 ? `${n}.` : ''}${name}`, tab: own ? { hand: 'In your hand', worn: 'Worn', bag: 'Carried' }[thing.at] : thing.way ? 'Way on' : `${thing.place ? 'Known, ' : ''}${side(me, thing)}` });
     if (out.length === most) break;
   }
   return out;
@@ -139,7 +145,9 @@ export function endings(text, { around, carried, me, ways = [] }, most = 7) {
  * Carries typed commands out, one after the other.
  * kit: around() -> [{id, name, x, y}] the nearest first, me() -> {x, y, id}, carried() -> {hands, things}, menu(thing) -> {id: name},
  * act(...inputs) -> true once all of it is done, lit() -> presses that are on, own(text) runs a command of the character's own or answers false,
- * tell(text), echo(text), look() tells the place, ways() -> [{way, name}] and details() -> [name] of it.
+ * tell(text), echo(text), look() tells the place, ways() -> [{way, name}] and details() -> [name] of it,
+ * here() -> {x, y, storey}, places() -> [{name, x, y, storey, id, place: true}] the character knows, route(goal, avoid) -> tiles to walk or null,
+ * remember(name) and forget(place).
  */
 export function createOrders(kit) {
   let turn = 0;
@@ -159,6 +167,24 @@ export function createOrders(kit) {
     }
     const now = kit.around().find(t => t.id && t.id === thing.id) ?? thing;
     return apart(kit.me(), now) <= 1 || no(`You can't get to ${shown(thing)}.`);
+  }
+  /** Walks to a place that is known but may be far off, a stretch at a time over ground the character has seen. */
+  async function travel(goal, mine) {
+    const avoid = new Set();
+    for (let misses = 0; ;) {
+      const from = kit.here?.(), way = from && kit.route(goal, avoid);
+      if (!way) return no(misses ? `You can't get to ${goal.name} the way you know.` : `You don't know a way to ${goal.name} from here.`);
+      const to = leg(from, way);
+      if (!to) return true;
+      if (!await kit.act({ do: 'walkto', x: to.x, y: to.y, storey: to.storey }) || mine !== turn) return false;
+      for (let i = 0; i < 4 && to.storey !== from.storey && kit.here().storey === from.storey; i++) await new Promise(go => setTimeout(go, 400)); // the map hears of a new storey a moment later
+      if (mine !== turn) return false;
+      const now = kit.here();
+      if (apart(now, to) === 0 && now.storey === to.storey) { if (to === way.at(-1)) return true; continue; }
+      if (apart(now, from) || now.storey !== from.storey) return to === way.at(-1) && apart(now, to) === 1 && now.storey === to.storey; // the game says why somebody stops
+      if (++misses > 2) return false;
+      avoid.add(`${to.x},${to.y},${to.storey}`);
+    }
   }
   /** Makes the active hand empty, if one is. */
   async function free() {
@@ -194,8 +220,11 @@ export function createOrders(kit) {
     if (way === 'stop') return kit.act({ do: 'walk', dir: 0 });
     if (way === 'press') return kit.act(press(order.key));
     if (way === 'place') { kit.look(); return true; }
+    if (way === 'remember') return kit.remember(order.name);
+    if (way === 'forget') { const known = pick(kit.places(), order.name); return known ? kit.forget(known) : no(`You know no place called "${order.name}".`); }
     if (way === 'go') {
-      const on = pick([...ways(), ...order.climb ? [] : kit.around()], order.noun);
+      const on = pick([...ways(), ...order.climb ? [] : [...kit.around(), ...kit.places?.() ?? []]], order.noun);
+      if (on?.place) return travel(on, my);
       if (on?.way) return kit.act({ do: 'set', part: 'way', value: on.way });
       if (order.climb) return no(`You see no way ${order.noun} here.`);
     }
@@ -277,6 +306,8 @@ export function createOrders(kit) {
   return {
     /** Ends what still waits: the player did something else. */
     cancel() { turn++; },
+    /** Walks to a place or to a tile of the map. */
+    go(goal) { return travel(goal, ++turn); },
     /** Runs a typed line. */
     async run(text) {
       const my = ++turn, all = parts(text);

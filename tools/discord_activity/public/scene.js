@@ -43,6 +43,7 @@ export class Scene {
     this.cols = TILES; // how many tiles wide the view is; it is always TILES high
     this.sprites = new Map(); // "icon\nstate" -> sprite
     this.appearances = [];
+    this.tones = new Map(); // appearance number -> its middle colour and how much of a tile it covers
     this.trees = []; // appearance number -> its flat list of pictures
     this.cells = new Map(); // "x,y" -> the tile's row, with `left` once it scrolled out
     this.places = new Map(); // thing number -> Place
@@ -267,6 +268,26 @@ export class Scene {
     const rgba = flat(this.tree(app).filter(d => d.plane === own.plane), (sprite, dir) => sprite.pixels?.[pictureAt(sprite, dir, sprite.since)], size), sum = [0, 0, 0, 0];
     for (let i = 0; i < rgba.length; i += 4) if (rgba[i + 3] > 127) { for (let k = 0; k < 3; k++) sum[k] += rgba[i + k]; sum[3]++; }
     return { rgba, tone: sum[3] ? `rgb(${sum.slice(0, 3).map(v => Math.round(v / sum[3])).join()})` : '' };
+  }
+
+  /** The middle colour of a tile with what stands on it, as 16 bits: what covers more of the tile counts for more. skip: the numbers of those that walk about. */
+  tone(x, y, skip = []) {
+    const row = this.cells.get(`${x},${y}`)?.row, sum = [0, 0, 0];
+    if (!row) return 0;
+    const over = app => {
+      const a = this.appearances[app - 1];
+      if (!a || (a.invisibility ?? 0) > this.see) return;
+      if (!this.tones.has(app)) {
+        const { rgba } = this.picture(app), all = [0, 0, 0, 0];
+        for (let i = 0; i < rgba.length; i += 4) { for (let k = 0; k < 3; k++) all[k] += rgba[i + k] * rgba[i + 3]; all[3] += rgba[i + 3]; }
+        this.tones.set(app, all[3] ? [all[0] / all[3], all[1] / all[3], all[2] / all[3], all[3] / 255 / (rgba.length / 4)] : null);
+      }
+      const tone = this.tones.get(app);
+      if (tone) for (let k = 0; k < 3; k++) sum[k] += (tone[k] - sum[k]) * tone[3];
+    };
+    over(row[3]);
+    for (let i = 4; i < row.length; i += 5) if (row[i + 3] && row[i + 3] !== this.me && !skip.includes(row[i + 3]) && this.appearances[row[i] - 1]?.mouse_opacity !== 0) over(row[i]);
+    return (sum[0] >> 3) << 11 | (sum[1] >> 2) << 5 | sum[2] >> 3;
   }
 
   /** Leaves out of the HUD what the page has buttons for now. */
