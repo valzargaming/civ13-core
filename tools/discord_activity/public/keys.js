@@ -76,7 +76,7 @@ export const PTT_KEY = 'v';
 
 /** Shown with the others, but worked out elsewhere. */
 export const ALSO = [
-  ['W A S D', 'Walk', 'Moving'], ['1 to 9', 'Choose from a menu', 'This page'], ['Right click', 'What you can do with it', 'Hands'], ['Number pad', 'Aim at a part of the body', 'Fighting'], ['V', 'Push-to-talk (when voice is active)', 'Talking'],
+  ['W A S D', 'Walk', 'Moving'], ['Click the ground', 'Walk there', 'Moving'], ['1 to 9', 'Choose from a menu', 'This page'], ['Right click', 'What you can do with it', 'Hands'], ['Number pad', 'Aim at a part of the body', 'Fighting'], ['V', 'Push-to-talk (when voice is active)', 'Talking'],
 ].map(([shown, does, group]) => ({ shown, does, group }));
 
 const WALK = { w: 1, arrowup: 1, s: 2, arrowdown: 2, d: 4, arrowright: 4, a: 8, arrowleft: 8 };

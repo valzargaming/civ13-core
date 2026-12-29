@@ -341,8 +341,19 @@ function aim(event) {
   return { sx, sy, hit, at: [event.clientX, event.clientY] };
 }
 const named = ({ id, x, y }) => id ? { id } : { x, y };
+// Walking to a clicked place is on until somebody turns it off on this device. "Walk here" in the menu always walks.
+const CLICK_WALK = 'civ13-click-walk';
+let clickWalk = true;
+try { clickWalk = localStorage.getItem(CLICK_WALK) !== '0'; } catch { /* storage is off */ }
+$('click-walk').setAttribute('aria-pressed', clickWalk);
+$('click-walk').onclick = () => {
+  clickWalk = !clickWalk;
+  $('click-walk').setAttribute('aria-pressed', clickWalk);
+  try { localStorage.setItem(CLICK_WALK, clickWalk ? '1' : '0'); } catch { /* only for this visit then */ }
+  canvas.focus({ preventScroll: true });
+};
 const click = (what, { hit, sx, sy }, mods, button) => {
-  if (hit) send({ do: what, ...named(hit), button, ix: hit.ix, iy: hit.iy, sx, sy, ...(mods.shiftKey && { shift: 1 }), ...(mods.ctrlKey && { ctrl: 1 }), ...(mods.altKey && { alt: 1 }) });
+  if (hit) send({ do: what, ...named(hit), button, ix: hit.ix, iy: hit.iy, sx, sy, ...(mods.shiftKey && { shift: 1 }), ...(mods.ctrlKey && { ctrl: 1 }), ...(mods.altKey && { alt: 1 }), ...(!clickWalk && { stay: 1 }) });
 };
 
 /** A HUD button's name with the key that does the same. */
@@ -641,7 +652,7 @@ async function openMenu(aimed) {
   if (mine !== menus) return;
   if (answer.error) return tell(answer.message);
   // The HUD's own buttons have no menu: for them this is a right click.
-  if (!answer.things.length) return click('click', aimed, {}, 'right');
+  if (!answer.things.length && !answer.walk) return click('click', aimed, {}, 'right');
   const things = [], alike = new Map();
   // What was pointed at comes first, and things that are alike share a group.
   for (const thing of answer.things.sort((a, b) => (b.here ?? 0) - (a.here ?? 0))) {
@@ -650,6 +661,9 @@ async function openMenu(aimed) {
   }
   const clickedSelf = Boolean(things[0]?.me);
   const groups = [];
+  if (answer.walk) {
+    groups.push({ label: 'Walk', defaultOpen: true, items: [{ id: '__walk__', text: 'Walk here', custom: () => send({ do: 'walkto', ...named(hit) }) }] });
+  }
   if (clickedSelf && recentCommands.length) {
     groups.push({
       label: 'Recent',

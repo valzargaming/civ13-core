@@ -529,7 +529,8 @@ export const publicKey = hex => createPublicKey({ key: Buffer.concat([Buffer.fro
 
 const INPUTS = {
   walk: ['dir'], say: ['text'], emote: ['text'], press: ['key'], answer: ['ask', 'value'], close: ['window'], link: ['window', 'href'],
-  click: ['id', 'x', 'y', 'button', 'shift', 'ctrl', 'alt', 'ix', 'iy', 'sx', 'sy'], double: ['id', 'x', 'y', 'button', 'ix', 'iy', 'sx', 'sy'],
+  click: ['id', 'x', 'y', 'button', 'shift', 'ctrl', 'alt', 'stay', 'ix', 'iy', 'sx', 'sy'], double: ['id', 'x', 'y', 'button', 'ix', 'iy', 'sx', 'sy'],
+  walkto: ['id', 'x', 'y'],
   drag: ['id', 'x', 'y', 'to', 'tx', 'ty'], verb: ['verb', 'id', 'x', 'y', 'own', 'onto'],
   voice_talk: ['held'], voice_team: ['held'], voice_radio: ['held'],
 };
