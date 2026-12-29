@@ -369,6 +369,14 @@ var/global/smoke_ext_failed = FALSE
 	chosen = "ground [T.x],[T.y],[storey]"
 	return TRUE
 
+/datum/discord_activity/ext_probe/var/risk = null
+
+/datum/discord_activity/ext_probe/page_risk(datum/discord_watch/W, mob/M)
+	return risk
+
+/datum/discord_activity/ext_probe/page_recap(datum/discord_watch/W, mob/M)
+	return risk ? list("You slept <well>.") : null
+
 /datum/discord_activity/ext_probe/can_act(datum/discord_watch/W, mob/M)
 	return TRUE
 
@@ -453,6 +461,22 @@ var/global/smoke_ext_failed = FALSE
 	state = list()
 	ext_check(!A.add_page_news(W, M, state) && !state.len, "and told once")
 	ext_check(A.page_input(W, M, list("do" = "set", "part" = "aim", "value" = "head")) && A.chosen == "aim=head by 1", "a choice reaches the game")
+	A.tell_recap(W, M)
+	ext_check(!length(W.lines) && isnull(W.recap), "nothing happened while they were away")
+	A.risk = "It burns."
+	A.tell_recap(W, M)
+	ext_check(length(W.lines) == 1 && findtext(W.lines[1][2], "&lt;well&gt;") && W.recap[1] == "You slept <well>.", "the story tells what did")
+	W.panel_due = 0
+	W.risk_due = 0
+	state = list()
+	A.add_page_news(W, M, state)
+	ext_check(state["risk"] == "It burns.", "a bad place to leave is told")
+	A.risk = null
+	W.panel_due = 0
+	W.risk_due = 0
+	state = list()
+	A.add_page_news(W, M, state)
+	ext_check(state["risk"] == "", "and when it is over")
 	A.chosen = null
 	ext_check(!A.page_input(W, M, list("do" = "set", "part" = "aim", "value" = list("head"))) && isnull(A.chosen), "a list is no choice")
 	A.page_input(W, M, list("do" = "panel", "panel" = null))

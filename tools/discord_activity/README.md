@@ -79,6 +79,11 @@ Discord client -> Discord's proxy -> HTTPS tunnel -> server.mjs (127.0.0.1) -> e
   - `page_sight(W, M, known)`: the tiles the character makes out now, without the dark ones.
   - `page_ground(W, M, T)`: `.` ground, `#` something in the way, `+` a door, `<` stairs, or null for none of it.
   - `walk_to_ground(W, M, T, storey)`: starts one stretch of the walk. `known` in `page_place()` keeps that place's name.
+- **Leaving and coming back**: the story opens with what happened to the character since the player left. A tab with the id
+  `rest` is the one about leaving: a typed `leave` opens it, and the blocks `leave` and `go` are made for it. **Stop
+  playing** asks once more only when the character is in danger. A game overrides:
+  - `page_recap(W, M)`: plain sentences about the time away, from what the character can tell. `W.recap` keeps them.
+  - `page_risk(W, M)`: why this is a bad place to leave the character, or null.
 - **Moving limbs** (`limbs.js`) and **Tilted view** (`tilt.js`) render animated limbs and
   angled walls/objects when the world supplies `limbs`/`walls` frame metadata.
   Until the player presses the button, `discord_watch` has no `tilt`, and the game shows what suits the

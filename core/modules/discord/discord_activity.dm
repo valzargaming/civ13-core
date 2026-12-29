@@ -492,6 +492,11 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	/// Where the character stood when the place was last looked at, and when it is looked at again.
 	var/turf/place_seen_from = null
 	var/place_due = 0
+	/// Why the character shouldn't be left here, as the page was told, and when to look again.
+	var/risk_told = null
+	var/risk_due = 0
+	/// What page_recap() told when play began, for the tab about leaving.
+	var/list/recap = null
 	/// The ground the page was told of for its map, tile -> what it is, all of one land and storey; and when all in sight is looked at again.
 	var/tmp/list/ground_told = null
 	var/ground_land = null
@@ -1727,6 +1732,25 @@ var/global/datum/discord_activity/discord_activity_instance = null
 /datum/discord_activity/proc/walk_to_ground(datum/discord_watch/W, mob/M, turf/T, storey)
 	return start_walk_to(W, M, T)
 
+/// What happened to M since the player left, from what M can tell by looking at themselves and around: a list of plain sentences, or null when there is
+/// nothing to say. Asked for once each time play begins, after on_play_start(). The story opens with them, and W.recap keeps them for a tab.
+/datum/discord_activity/proc/page_recap(datum/discord_watch/W, mob/M)
+	return null
+
+/// Why M would come to harm if the player left now, as a plain sentence, or null where leaving is as safe as it usually is.
+/// The page asks once more before it lets go of a character in danger, and doesn't ask at any other time.
+/datum/discord_activity/proc/page_risk(datum/discord_watch/W, mob/M)
+	return null
+
+/// Tells W what happened to M while nobody played them.
+/datum/discord_activity/proc/tell_recap(datum/discord_watch/W, mob/M)
+	var/list/since = page_recap(W, M)
+	if (!length(since))
+		return
+	W.recap = since
+	for (var/line in since)
+		W.push_line("<span class='notice'>[html_encode(line)]</span>")
+
 /// Takes what the page's own controls send: the open tab, the width of the view and choices on a tab. Returns null for any other input.
 /datum/discord_activity/proc/page_input(datum/discord_watch/W, mob/M, list/row)
 	switch (row["do"])
@@ -1771,6 +1795,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	ground_told = null
 	ground_land = null
 	ground_due = 0
+	risk_told = null
+	risk_due = 0
 
 /// Goes over to the wide view or back.
 /datum/discord_watch/proc/widen(on)
@@ -1804,6 +1830,13 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		. = TRUE
 	if (add_ground_news(W, M, state))
 		. = TRUE
+	if (world.time >= W.risk_due)
+		W.risk_due = world.time + DISCORD_ACTIVITY_PLACE
+		var/risk = page_risk(W, M) || ""
+		if (risk != (W.risk_told || ""))
+			W.risk_told = risk
+			state["risk"] = risk
+			. = TRUE
 	if (!length(W.panel))
 		return
 	var/list/blocks = page_panel(W, M, W.panel)
@@ -2437,6 +2470,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 			W.busy = TRUE
 			W.last_screen = null
 			on_play_start(A, W, M, req)
+			tell_recap(W, W.target_mob() || M)
 			return list("ok" = TRUE, "playing" = 1)
 		if ("stop")
 			W.playing = FALSE
