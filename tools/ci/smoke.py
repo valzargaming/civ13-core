@@ -139,6 +139,7 @@ var/global/smoke_ext_failed = FALSE
 	ext_test_swing_helpers()
 	ext_test_shadows()
 	ext_test_visibility()
+	ext_test_fog_view()
 
 /proc/ext_test_body_motion()
 	ext_check(body_motion_matrix_same(matrix(), matrix()), "body_motion_matrix_same identity")
@@ -304,6 +305,34 @@ var/global/smoke_ext_failed = FALSE
 	ext_check((g1 in cellar_hid) && !(g2 in cellar_hid), "storey_sight_filter_atoms cellar through")
 	var/image/bl = storey_sight_blank(g1)
 	ext_check(bl && bl.override && bl.mouse_opacity == 0, "storey_sight_blank")
+
+/proc/ext_test_fog_view()
+	ext_check(env_fog_density(10, 9.8, 0.1, 0.5, 0, 0, 1, FALSE) > 0.8, "env_fog_density radiation fog at calm dawn")
+	ext_check(env_fog_density(10, 9.8, 0.1, 8, 0, 0, 1, FALSE) == 0, "env_fog_density clears in strong wind")
+	ext_check(env_fog_density(10, 9.8, 0.9, 0.5, 0, 0, 1, FALSE) == 0, "env_fog_density clears in heavy cloud/rain")
+	ext_check(env_fog_density(14, 13.8, 0.1, 2, 0.8, 0, 0, TRUE) > 0.25, "env_fog_density sea fog by day")
+	ext_check(fog_view_dir_angle(NORTH) == 0 && fog_view_dir_angle(EAST) == 90 && fog_view_dir_angle(SOUTH) == 180 && fog_view_dir_angle(WEST) == 270, "fog_view_dir_angle cardinals")
+	var/list/a0 = fog_view_layer_alphas(0)
+	var/list/a1 = fog_view_layer_alphas(0.9)
+	ext_check(!a0["mist"] && !a0["fog"] && !a0["wisp_a"] && !a0["wisp_b"], "fog_view_layer_alphas clear")
+	ext_check(a1["mist"] > 0 && a1["fog"] > 0 && a1["wisp_a"] > 0 && a1["wisp_b"] > 0, "fog_view_layer_alphas dense")
+	var/list/dr_calm = fog_view_drift_params(0, 0, FOG_VIEW_WISP_A_SCALE)
+	var/list/dr_wind = fog_view_drift_params(5, 0, FOG_VIEW_WISP_A_SCALE)
+	ext_check(dr_calm["dx"] != 0 && dr_wind["dx"] > 0 && dr_wind["time"] < dr_calm["time"], "fog_view_drift_params wind speeds drift")
+	var/datum/env_field_grid/EG = new(1, 32, 32, 16, FALSE)
+	EG.survey_done = TRUE
+	for (var/k in 1 to EG.temp_c.len)
+		EG.temp_c[k] = 8
+		EG.dew_c[k] = 7.9
+		EG.cloud[k] = 0.05
+		EG.wind_x[k] = 0.2
+		EG.wind_y[k] = 0
+	ext_check(EG.fog_at(8, 8, 1, FALSE) > 0.8, "env_field_grid.fog_at samples dense radiation fog")
+	qdel(EG)
+	var/datum/fog_view/FV = new(null, 'tests/smoke/smoke_tile.dmi', FOG_VIEW_DEFAULT_PLANE)
+	FV.update(0.8, "#b8bfd4", list(2, 0), list("dir" = EAST, "power" = 1, "range" = 7, "color" = "#dff6f0", "directional" = TRUE))
+	ext_check(FV.last_density == 0, "fog_view safely no-ops without client")
+	qdel(FV)
 """
 
 
