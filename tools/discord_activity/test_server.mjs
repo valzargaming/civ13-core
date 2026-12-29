@@ -2190,6 +2190,10 @@ test('the map: what was seen is remembered, a way is found over it, and a far wa
   assert.equal(ground.route(at(1, 2), at(5, 2), new Set(['4,1,0', '1,4,0', '2,4,0'])), null, 'no way where neither side can be passed');
   assert.equal(ground.route(at(1, 1), at(9, 9)), null, 'never to ground that was not seen');
 
+  const early = new Ground();
+  early.learn('3,3.4,3.', 0, x => x === 3 ? 7 : 0);
+  assert.ok(!early.colour(() => 0) && early.colour(() => 9) && !early.pale.size, 'ground told before the picture showed it gets its colour later');
+
   const upstairs = new Ground();
   learn(upstairs, ['...']);
   learn(upstairs, ['...'], 1);

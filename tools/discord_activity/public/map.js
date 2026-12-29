@@ -12,7 +12,7 @@ const plain = text => String(text ?? '').toLowerCase().replace(/^(?:the|a|an) /,
 
 /** The ground of one land as one character remembers it, storey by storey, with the places they know there. */
 export class Ground {
-  constructor() { this.pieces = new Map(); this.places = []; this.links = []; this.dirty = new Set(); this.changed = false; }
+  constructor() { this.pieces = new Map(); this.places = []; this.links = []; this.dirty = new Set(); this.pale = new Map(); this.changed = false; }
 
   #piece(x, y, storey, make) {
     const key = `${storey}|${Math.floor(x / SIZE)},${Math.floor(y / SIZE)}`;
@@ -33,9 +33,24 @@ export class Ground {
       const [piece, i, key] = this.#piece(x, y, storey, true);
       piece.kinds[i] = piece.kinds[i] & WALKED | n;
       piece.tones[i] = tone(x, y);
+      if (!piece.tones[i]) this.pale.set(`${x},${y},${storey}`, 20);
       piece.image = null;
       this.dirty.add(key);
     }
+  }
+  /** Colours ground that was told a moment before the picture showed it. Returns whether some was. */
+  colour(tone) {
+    let any = false;
+    for (const [at, tries] of this.pale) {
+      const [x, y, storey] = at.split(',').map(Number), [piece, i, key] = this.#piece(x, y, storey), now = tone(x, y, storey);
+      if (!now) { if (tries > 1) this.pale.set(at, tries - 1); else this.pale.delete(at); continue; }
+      this.pale.delete(at);
+      piece.tones[i] = now;
+      piece.image = null;
+      this.dirty.add(key);
+      any = true;
+    }
+    return any;
   }
   /** Looks once more at the colours close by: from afar a tile may be seen half in the dark. */
   retone(me, tone) {
@@ -345,7 +360,8 @@ export function createMap(kit) {
       const place = news?.place;
       if (place?.known) later(() => { const n = ground.places.length; ground.remember({ id: place.id, name: place.name, ...now, }); if (ground.places.length !== n) kit.changed(); });
       if (ground && (ground.dirty.size || ground.changed)) save();
-      if (moved || told || news?.beings) paint();
+      const filled = ground?.pale.size && !told?.seen && ground.colour((x, y, storey) => storey === now.storey ? kit.scene()?.tone(x, y, beings) : 0);
+      if (moved || told || filled || news?.beings) paint();
     },
     /** What stands in the Map tab. button: makes one of the page's buttons. */
     content(button) {
