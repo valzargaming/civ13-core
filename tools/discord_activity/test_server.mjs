@@ -791,14 +791,25 @@ test('exposes /api/modes with summaries, modes_file precedence, join job validat
       const html = await (await fetch(`${base}/`)).text();
       assert.match(html, /id="hub"/);
       assert.match(html, /id="tab-hub"/);
+      assert.match(html, /id="hub-byond-download"/);
       assert.match(html, /id="birth-job"/);
       assert.doesNotMatch(html, /<a href="hotel\/">/);
+
+      const appJs = await (await fetch(`${base}/app.js`)).text();
+      assert.match(appJs, /textContent: 'Play \(BYOND\)'/);
+      assert.match(appJs, /Download BYOND/);
+      assert.doesNotMatch(appJs, /textContent: `Open \$\{mode\.name\}`/);
+      assert.doesNotMatch(appJs, /textContent: 'Join in BYOND'/);
 
       const unauth = await fetch(`${base}/api/modes`);
       assert.equal(unauth.status, 401);
 
       const modesBody = await (await fetch(`${base}/api/modes`, { headers: signedHeaders() })).json();
       assert.equal(modesBody.default_mode, 'alpha');
+      assert.ok(modesBody.byond_client && typeof modesBody.byond_client === 'object');
+      assert.match(modesBody.byond_client.version, /^\d+\.\d+$/);
+      assert.match(modesBody.byond_client.url, /^https:\/\/www\.byond\.com\/download\/build\//);
+      assert.equal(modesBody.byond_client.download_page, 'https://www.byond.com/download/');
       const byId = Object.fromEntries(modesBody.modes.map(m => [m.id, m]));
       assert.equal(byId.alpha.name, 'Alpha World');
       assert.equal(byId.alpha.primary, true);
@@ -1947,5 +1958,86 @@ test('browser voice WebSocket endpoint enforces auth/CSWSH and bridges IMA-ADPCM
     await new Promise(r => mockRouter.close(r));
     tokenServer.closeAllConnections?.();
     await new Promise(r => tokenServer.close(r));
+  }
+});
+
+test('loads pinned BYOND client metadata with override and validation', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'civ13-byond-pin-'));
+  try {
+    const customPin = path.join(root, 'version.json');
+    await writeFile(customPin, JSON.stringify({
+      version: '516.9999',
+      url: 'https://www.byond.com/download/build/516/516.9999_byond.exe',
+      downloadPage: 'https://www.byond.com/download/',
+    }));
+    const appFromPin = await createApp(
+      {
+        port: 0,
+        application_id: APP,
+        public_key: PUBLIC,
+        group_root: root,
+        everyone: true,
+        byond_pin_file: customPin,
+      },
+      { decodeDmi: mockDecodeDmi, ingameRender: 'export {};', profileOrigin: null },
+    );
+    const pinBase = await listenApp(appFromPin);
+    try {
+      const body = await (await fetch(`${pinBase}/api/modes`, { headers: signedHeaders() })).json();
+      assert.deepEqual(body.byond_client, {
+        version: '516.9999',
+        url: 'https://www.byond.com/download/build/516/516.9999_byond.exe',
+        download_page: 'https://www.byond.com/download/',
+      });
+    } finally {
+      await closeApp(appFromPin);
+    }
+
+    const appOverride = await createApp(
+      {
+        port: 0,
+        application_id: APP,
+        public_key: PUBLIC,
+        group_root: root,
+        everyone: true,
+        byond_download_url: 'https://www.byond.com/download/build/516/516.1700_byond.exe',
+        byond_version: '516.1700',
+      },
+      { decodeDmi: mockDecodeDmi, ingameRender: 'export {};', profileOrigin: null },
+    );
+    const overrideBase = await listenApp(appOverride);
+    try {
+      const body = await (await fetch(`${overrideBase}/api/modes`, { headers: signedHeaders() })).json();
+      assert.deepEqual(body.byond_client, {
+        version: '516.1700',
+        url: 'https://www.byond.com/download/build/516/516.1700_byond.exe',
+        download_page: 'https://www.byond.com/download/',
+      });
+    } finally {
+      await closeApp(appOverride);
+    }
+
+    assert.throws(
+      () => checkConfig({
+        application_id: APP,
+        public_key: PUBLIC,
+        devtools: 'devtools',
+        group_root: root,
+        byond_download_url: 'http://example.test/byond.exe',
+      }),
+      /byond_download_url must be an https:\/\/ address/,
+    );
+    assert.throws(
+      () => checkConfig({
+        application_id: APP,
+        public_key: PUBLIC,
+        devtools: 'devtools',
+        group_root: root,
+        byond_download_url: 'javascript:alert(1)',
+      }),
+      /byond_download_url must be an https:\/\/ address/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

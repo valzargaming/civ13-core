@@ -168,6 +168,48 @@ function checkJoinUrl(value, label) {
   return value;
 }
 
+function checkHttpsUrl(value, label) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || value.length > 300 || !/^https:\/\/\S+$/i.test(value)) {
+    throw new Error(`${label} must be an https:// address`);
+  }
+  let parsed;
+  try { parsed = new URL(value); } catch { throw new Error(`${label} must be an https:// address`); }
+  if (parsed.protocol !== 'https:') throw new Error(`${label} must be an https:// address`);
+  return parsed.href;
+}
+
+async function loadByondClient(config, repoRoot) {
+  if (config.byond_download_url) {
+    return {
+      version: config.byond_version || null,
+      url: config.byond_download_url,
+      download_page: 'https://www.byond.com/download/',
+    };
+  }
+  const candidates = [
+    config.byond_pin_file ? path.resolve(config.byond_pin_file) : null,
+    path.join(path.resolve(config.repo_root ?? repoRoot), 'tools', 'byond', 'version.json'),
+    path.join(HERE, '..', 'byond', 'version.json'),
+  ].filter(Boolean);
+  const seen = new Set();
+  for (const filePath of candidates) {
+    if (seen.has(filePath)) continue;
+    seen.add(filePath);
+    try {
+      const raw = JSON.parse((await readFile(filePath, 'utf8')).replace(/^\ufeff/, ''));
+      const url = checkHttpsUrl(raw?.url, 'byond.url');
+      if (!url) continue;
+      const version = typeof raw?.version === 'string' && raw.version.trim() && raw.version.length <= 32 ? raw.version.trim() : null;
+      const downloadPage = checkHttpsUrl(raw?.downloadPage ?? raw?.download_page, 'byond.downloadPage') ?? 'https://www.byond.com/download/';
+      return { version, url, download_page: downloadPage };
+    } catch {
+      // Try the next pin candidate.
+    }
+  }
+  return null;
+}
+
 function checkGameEntry(id, entry, { defaultTguiDir = DEFAULT_TGUI_DIR, defaultTguiRegex = DEFAULT_TGUI_REGEX } = {}) {
   if (!GAME_ID.test(id)) throw new Error(`game id "${id}" must match ${GAME_ID}`);
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error(`games.${id} must be an object`);
@@ -392,6 +434,12 @@ export function checkConfig(raw, defaults = {}) {
     throw new Error('public_dirs must be a list of folders');
   }
   c.public_dirs = [...publicDirs];
+  c.byond_pin_file = c.byond_pin_file ?? defaults.byondPinFile ?? null;
+  if (c.byond_pin_file !== null && (typeof c.byond_pin_file !== 'string' || !c.byond_pin_file || c.byond_pin_file.includes('\0'))) {
+    throw new Error('byond_pin_file must be a file path');
+  }
+  c.byond_download_url = checkHttpsUrl(c.byond_download_url ?? defaults.byondDownloadUrl ?? null, 'byond_download_url');
+  c.byond_version = checkMetaText(c.byond_version ?? defaults.byondVersion ?? null, 32, 'byond_version') || null;
   c.voice_gateway = checkVoiceGatewayConfig(c.voice_gateway ?? defaults.voiceGateway ?? null);
   return c;
 }
@@ -918,6 +966,7 @@ export async function createApp(raw, options = {}) {
   }
   const defaultGameId = Object.keys(config.games)[0];
   const defaultEntry = games.get(defaultGameId);
+  const byondClient = await loadByondClient(config, repoRoot);
   const appTitle = config.app_name ?? defaultEntry.config.name ?? DEFAULT_GAME_NAME;
   const app = { config, games, modes, defaultGameId, repoRoot, game: defaultEntry.game, files: new IconFiles(decodeDmi),
     viewers: new Map(), // `${user}:${gameId}` -> their one view for that game
@@ -1427,7 +1476,7 @@ export async function createApp(raw, options = {}) {
           primary: id === defaultGameId,
         };
       }));
-      return send(req, res, 200, { app_name: appTitle, default_mode: defaultGameId, voice_enabled: Boolean(voiceGateway), modes: list });
+      return send(req, res, 200, { app_name: appTitle, default_mode: defaultGameId, voice_enabled: Boolean(voiceGateway), byond_client: byondClient, modes: list });
     }
     if (hotel && url.pathname.startsWith('/api/hotel/')) {
       return send(req, res, ...await hotel.answer(user, req.method, url, max => readBody(req, max), res));
