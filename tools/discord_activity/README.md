@@ -84,6 +84,10 @@ Discord client -> Discord's proxy -> HTTPS tunnel -> server.mjs (127.0.0.1) -> e
   playing** asks once more only when the character is in danger. A game overrides:
   - `page_recap(W, M)`: plain sentences about the time away, from what the character can tell. `W.recap` keeps them.
   - `page_risk(W, M)`: why this is a bad place to leave the character, or null.
+- **Trade** (`trade.js`): while the character trades with somebody, a **Trade** tab shows what each side gives. Typed `offer`,
+  `take back`, `agree` and `end trade` do the same. `core/modules/trade/trade_table.dm` keeps the trade, also for those who
+  play without the page: a game calls `trade_desk().ask(M, other)` and answers the `trade_` hooks in `core/datums/hooks.dm`.
+  `page_item(W, thing)` is how a thing looks in its boxes.
 - **Moving limbs** (`limbs.js`) and **Tilted view** (`tilt.js`) render animated limbs and
   angled walls/objects when the world supplies `limbs`/`walls` frame metadata.
   Until the player presses the button, `discord_watch` has no `tilt`, and the game shows what suits the

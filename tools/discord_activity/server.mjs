@@ -531,6 +531,7 @@ const INPUTS = {
   walk: ['dir', 'steps'], say: ['text'], emote: ['text'], press: ['key'], answer: ['ask', 'value'], close: ['window'], link: ['window', 'href'],
   click: ['id', 'x', 'y', 'button', 'shift', 'ctrl', 'alt', 'stay', 'ix', 'iy', 'sx', 'sy'], double: ['id', 'x', 'y', 'button', 'ix', 'iy', 'sx', 'sy'],
   walkto: ['id', 'x', 'y', 'storey'],
+  trade: ['act', 'id', 'rev'],
   drag: ['id', 'x', 'y', 'to', 'tx', 'ty'], verb: ['verb', 'id', 'x', 'y', 'own', 'onto'],
   panel: ['panel'], set: ['part', 'value'], wide: ['on'],
   voice_talk: ['held'], voice_team: ['held'], voice_radio: ['held'],

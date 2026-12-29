@@ -495,6 +495,9 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	/// Why the character shouldn't be left here, as the page was told, and when to look again.
 	var/risk_told = null
 	var/risk_due = 0
+	/// What the character shares with somebody, such as a trade, and what the page was told of it, as JSON.
+	var/tmp/datum/page_table/table = null // holder
+	var/table_told = null
 	/// What page_recap() told when play began, for the tab about leaving.
 	var/list/recap = null
 	/// The ground the page was told of for its map, tile -> what it is, all of one land and storey; and when all in sight is looked at again.
@@ -1751,12 +1754,33 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	for (var/line in since)
 		W.push_line("<span class='notice'>[html_encode(line)]</span>")
 
+/// Something two people do together, that the page shows beside the tabs while it goes on (core/modules/trade/trade_table.dm).
+/datum/page_table
+
+/// What M sees of it, or null when it is over for them. The page draws it with public/trade.js.
+/datum/page_table/proc/page_view(datum/discord_activity/page, datum/discord_watch/W, mob/M)
+	return null
+
+/// Takes what M did there. Returns TRUE when it was done.
+/datum/page_table/proc/page_input(datum/discord_watch/W, mob/M, list/row)
+	return FALSE
+
+/// A thing as the page's boxes take it: list(number, appearance, name, how many, held).
+/datum/discord_activity/proc/page_item(datum/discord_watch/W, atom/movable/thing)
+	return list(W.menu_id(thing), W.dump.app_index(thing, thing.appearance), thing.name, 1, 0)
+
 /// Takes what the page's own controls send: the open tab, the width of the view and choices on a tab. Returns null for any other input.
 /datum/discord_activity/proc/page_input(datum/discord_watch/W, mob/M, list/row)
 	switch (row["do"])
 		if ("panel")
 			W.open_side_tab(row["panel"])
 			return TRUE
+		if ("trade")
+			if (!W.table || QDELETED(W.table))
+				return FALSE
+			W.panel_due = 0
+			W.busy = TRUE
+			return W.table.page_input(W, M, row) ? TRUE : FALSE
 		if ("wide")
 			W.widen(text2num("[row["on"]]") ? TRUE : FALSE)
 			return TRUE
@@ -1797,6 +1821,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	ground_due = 0
 	risk_told = null
 	risk_due = 0
+	table_told = null
 
 /// Goes over to the wide view or back.
 /datum/discord_watch/proc/widen(on)
@@ -1836,6 +1861,15 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		if (risk != (W.risk_told || ""))
 			W.risk_told = risk
 			state["risk"] = risk
+			. = TRUE
+	if (W.table || W.table_told)
+		var/list/view = W.table && !QDELETED(W.table) ? W.table.page_view(src, W, M) : null
+		if (!view)
+			W.table = null
+		var/seen = view ? json_encode(view) : null
+		if (seen != W.table_told)
+			W.table_told = seen
+			state["trade"] = view || list()
 			. = TRUE
 	if (!length(W.panel))
 		return

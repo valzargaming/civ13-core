@@ -527,3 +527,47 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /// Called right after the Sparse Bubble Atlas grows or shrinks world.maxx / world.maxy for z.
 /datum/core_hooks/proc/sparse_atlas_on_grid_resized(z, old_maxx, old_maxy, new_maxx, new_maxy)
 	return
+
+// --- Trade between two people (core/modules/trade/trade_table.dm) ---
+
+/// Why M and other can't trade with each other now, as a sentence for M, or null. Asked again twice a second while they do.
+/datum/core_hooks/proc/trade_refusal(mob/M, mob/other)
+	return get_dist(M, other) > 1 ? "You are too far away." : null
+
+/// All that M can lay out: what they carry and could let go of.
+/datum/core_hooks/proc/trade_goods(mob/M)
+	. = list()
+	for (var/obj/thing in M)
+		. += thing
+
+/// A thing's name in the trade, with how many there are and, for a bag, what is in it.
+/datum/core_hooks/proc/trade_name(atom/movable/thing)
+	return thing.name
+
+/// What an offer is, in words.
+/datum/core_hooks/proc/trade_words(list/offer)
+	var/list/names = list()
+	for (var/thing in offer)
+		names += trade_name(thing)
+	return length(names) ? jointext(names, ", ") : "nothing"
+
+/// Takes thing off M without putting it anywhere it can be reached. Returns TRUE when it is off them. Nothing here may sleep.
+/datum/core_hooks/proc/trade_take(mob/M, atom/movable/thing)
+	thing.loc = null
+	return TRUE
+
+/// Puts thing into M's hands or bags, or at their feet.
+/datum/core_hooks/proc/trade_give(mob/M, atom/movable/thing)
+	thing.loc = M
+
+/// Both agreed, and nothing has moved yet: the moment to show it.
+/datum/core_hooks/proc/trade_shown(mob/A, mob/B, list/from_a, list/from_b)
+	return
+
+/// A gave B what words_a says and got what words_b says. For the logs.
+/datum/core_hooks/proc/trade_done(mob/A, mob/B, words_a, words_b)
+	return
+
+/// Opens or renews M's trade window with html, or closes it when html is null.
+/datum/core_hooks/proc/trade_window(mob/M, html)
+	M << browse(html, html ? "window=trade;size=440x480" : "window=trade")
