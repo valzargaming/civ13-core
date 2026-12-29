@@ -380,7 +380,7 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/recording_viewer_url(clip_id)
 	return null
 
-/// Called after victim_ckey saves a deathcam clip. result["delivery"] is "discord_mail" for
+/// Called after victim_ckey saves a deathcam clip. `result["delivery"]` is "discord_mail" for
 /// Discord-linked players or "ingame_only" for unlinked players (to open in-game web/DreamSeeker UI).
 /datum/core_hooks/proc/recording_on_deathcam_saved(victim_ckey, list/result)
 	return

@@ -56,7 +56,7 @@ var/global/datum/evidence_uploader/evidence_uploader_instance = null
 #endif
 	return md5(text)
 
-/// Sanitizes an identifier to plain [A-Za-z0-9_-] characters up to max_len.
+/// Sanitizes an identifier to plain `[A-Za-z0-9_-]` characters up to max_len.
 /proc/recording_clean_id(value, max_len = 64)
 	if (!istext(value))
 		value = "[value]"
@@ -327,7 +327,7 @@ var/global/datum/evidence_uploader/evidence_uploader_instance = null
 
 /// Uploads a base64-encoded file to GitHub's Contents API via core_http_client().
 /// Never stores or logs tokens. Returns a validated HTTPS download URL on success, or null
-/// with a diagnostic reason in error_out[1] (and logged to core_hooks().log_core()).
+/// with a diagnostic reason in `error_out[1]` (and logged to core_hooks().log_core()).
 /datum/evidence_uploader/proc/upload_github_file(repo, token, repo_path, base64_content, commit_message, list/error_out = null, fallback_token = null, branch = null)
 	if (!recording_valid_github_repo(repo))
 		return _fail_upload("invalid GitHub repository", error_out)
