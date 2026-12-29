@@ -464,6 +464,22 @@ export class Scene {
     return null;
   }
 
+  /** What the character sees around them by name, the nearest first, and after it one tile of each kind of ground: [{id, name, x, y}]. */
+  around() {
+    const [cx, cy] = this.center ?? [0, 0], far = row => Math.max(Math.abs(row.x - cx), Math.abs(row.y - cy)), things = [], ground = new Map();
+    for (const [key, { row, left }] of this.cells) {
+      if (left !== undefined) continue;
+      const [x, y] = row, floor = this.turfNames.get(key);
+      for (let i = 4; i < row.length; i += 5) {
+        const id = row[i + 3], name = this.names.get(id);
+        if (id && id !== this.me && name?.trim() && this.appearances[row[i] - 1]?.mouse_opacity !== 0) things.push({ id, name, x, y });
+      }
+      if (floor && (!ground.has(floor) || far({ x, y }) < far(ground.get(floor)))) ground.set(floor, { id: 0, name: floor, x, y });
+    }
+    const nearest = (a, b) => far(a) - far(b);
+    return [...things.sort(nearest), ...[...ground.values()].sort(nearest)];
+  }
+
   /** The tile under a point of the view. */
   tileAt(px, py, now) {
     const [x, y] = this.corner(now);

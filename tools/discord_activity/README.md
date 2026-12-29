@@ -54,6 +54,14 @@ Discord client -> Discord's proxy -> HTTPS tunnel -> server.mjs (127.0.0.1) -> e
     for aiming, worn things and wounds are drawn from the character's own limb masks.
   - `page_act(W, M, part, value)`: what a press does. The game checks it again; the page is never trusted.
   - `page_dances(W, M, name)`: the dances by kind, and the poses of one for its preview (`moves.js`).
+- **Typed commands** (`orders.js`) name a thing: `take axe`, `chop 2.oak` (the second nearest), `give bread to man`,
+  `north 3`, `take stick; take flint` (five at most). The page finds the thing among what the character sees or carries,
+  walks there and sends what a click or the thing's own menu would, so a typed command can do nothing a click can't. A
+  command of the character's own with exactly that name comes first. Any click, walking key or press ends what is left.
+  A game may override, on `/datum/discord_activity`:
+  - `page_carried(W, M)`: what is in the hands, worn and in bags, as `[id, name, "hand" | "worn" | "bag"]`.
+  - `is_working(W, M)`: whether the character is in the middle of timed work; the next command waits for its end.
+  - `stride_begins(W, M)` and `stride_danger(W, M)`: why a typed walk must stop now, as a line of chat, or null.
 - **Moving limbs** (`limbs.js`) and **Tilted view** (`tilt.js`) render animated limbs and
   angled walls/objects when the world supplies `limbs`/`walls` frame metadata.
   Until the player presses the button, `discord_watch` has no `tilt`, and the game shows what suits the

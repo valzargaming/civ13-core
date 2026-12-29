@@ -67,7 +67,7 @@ export const saying = (name, picture) => name.startsWith('combat stance: ') ? `S
 
 /** Keys of the page itself: they open something here and send nothing. */
 export const PAGE = [
-  ['say', 't', 'Say', 'Talking'], ['emote', 'f3', 'Emote', 'Talking'], ['command', '/', 'Type a command', 'Talking'], ['chat', 'enter', 'Write in the chat', 'Talking'],
+  ['say', 't', 'Say', 'Talking'], ['emote', 'f3', 'Emote', 'Talking'], ['command', '/', 'Type a command, like "take axe"', 'Talking'], ['chat', 'enter', 'Write in the chat', 'Talking'],
   ['commands', 'tab', 'All commands', 'This page'], ['keys', '?', 'These keys', 'This page'], ['back', 'escape', 'Close what is open, or the menu', 'This page'],
 ].map(([id, key, does, group]) => ({ id, key, does, group }));
 

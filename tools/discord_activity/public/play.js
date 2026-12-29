@@ -5,6 +5,7 @@ import { choices, chooseByKey, number, tabs } from './choices.js';
 import { fitting, spoken, topics } from './commands.js';
 import { ACTIONS, ALSO, consumeModifiers, covering, createModifierState, cycleModifier, meaning, offers, PAGE, phonePages, PHONE_NAMES, PTT_KEY, resolveBindings, saying, shown } from './keys.js';
 import { createFrame } from './frame.js';
+import { createOrders, endings, parse, parts } from './orders.js';
 import { createFrameDialogHost } from './dialog-bridge.js';
 import { createDrawerState, filterMenuGroups, formatStatusSnapshot, handleMenuNavKey, hoverLabelForHit, openTileInspector, recordRecentCommand, selectDrawerTab, shouldShowMenuFilter, toggleDrawer } from './inspector.js';
 import { Sounds } from './sound.js';
@@ -161,8 +162,10 @@ async function flush() {
   }
   sending = false;
 }
+const ASIDE = new Set(['panel', 'wide', 'say', 'emote', 'answer', 'close', 'link', 'voice_talk', 'voice_team', 'voice_radio']); // these don't break off what was typed
 function send(...inputs) {
   if (!playing) return;
+  if (inputs.some(i => !ASIDE.has(i.do) && !(i.do === 'walk' && !i.dir))) orders.cancel();
   // Keep queued movement starts ahead of stop (dir: 0) so quick taps don't drop a step while a flush is in flight.
   if (inputs[0].do === 'walk') {
     if (inputs[0].dir !== 0) line = line.filter(i => i.do !== 'walk');
@@ -170,6 +173,49 @@ function send(...inputs) {
   }
   line.push(...inputs);
   flush();
+}
+
+// --- Typed commands ----------------------------------------------------------------
+
+let doing = [0, 0], told = []; // the last typed command the land knows of and whether it still goes on; who waits for that
+/** Sends inputs of a typed command and waits until the character is done with them. False when they were refused or it took too long. */
+async function act(...inputs) {
+  const answer = await link.post({ op: 'input', inputs, wait: 1 });
+  if (answer.error) { tell(answer.message); return false; }
+  if (answer.applied === 0) return false;
+  if (!answer.order) return true; // a land that isn't updated yet
+  const done = () => doing[0] >= answer.order && !doing[1];
+  for (const until = performance.now() + 90000; playing && !done();) {
+    if (performance.now() > until) return false;
+    await new Promise(go => { told.push(go); setTimeout(go, 1000); });
+  }
+  return playing;
+}
+const orders = createOrders({
+  act, tell: text => tell(text),
+  around: () => link.scene?.around() ?? [],
+  me: () => ({ id: link.scene?.me ?? 0, name: 'you', x: link.scene?.center?.[0] ?? 0, y: link.scene?.center?.[1] ?? 0 }),
+  carried: async () => (carriedNow = await askCarried()),
+  async menu(thing) {
+    const answer = await link.post({ op: 'menu', ...(thing.id ? { id: thing.id } : { x: thing.x, y: thing.y }) });
+    return (thing.id ? answer.things?.find(t => t.id === thing.id) : answer.things?.find(t => !t.id))?.commands ?? {};
+  },
+  lit: () => lit,
+  /** Runs a command of the character's own: one of just that name, or else the best that fits. */
+  async own(text, exact) {
+    if (!known) await learn();
+    const fit = fitting(known ?? {}, text, knownItems)[0];
+    if (!fit || (exact && fit.name.toLowerCase() !== text.toLowerCase())) return false;
+    if (!fit.itemId) { ran(fit.id); remember({ id: fit.id, name: fit.name, own: true }); }
+    return act(fit.itemId ? { do: 'verb', verb: fit.id, id: fit.itemId } : { do: 'verb', verb: fit.id, own: 1 });
+  },
+  echo: text => chat(el('span', { className: 'g-typed', textContent: `> ${text}` })),
+});
+let carriedNow = { hands: [0, 0], things: [] };
+async function askCarried() {
+  const answer = await link.post({ op: 'carried' });
+  if (answer.error) return { hands: [0, 0], things: [] };
+  return { hands: answer.hands ?? [0, 0], things: (Array.isArray(answer.things) ? answer.things : []).map(([id, name, at]) => ({ id, name, at })) };
 }
 
 // --- Walking ---------------------------------------------------------------------
@@ -1155,13 +1201,14 @@ $('talk').onsubmit = async event => {
   if (frame.typed(text)) return said();
   const speech = spoken(text);
   if (speech) { send(speech); return said(); }
-  if (!known) await learn();
-  if (fits[chosen]) run(fits[chosen]);
-  else if (known) tell(`Your character has no command called "${text}".`);
+  if (fits[chosen] && !fits[chosen].text) return run(fits[chosen]);
+  const line = fits[chosen]?.text ? finished(fits[chosen]) : text;
+  said();
+  orders.run(line);
 };
 
 // Commands by name: what fits what was typed stands above the line.
-const WAYS = { say: ['Words', 'What your character says'], emote: ['Like: waves', 'What others see your character do'], command: ['Like: Rest', 'A command'] };
+const WAYS = { say: ['Words', 'What your character says'], emote: ['Like: waves', 'What others see your character do'], command: ['Like: take axe', 'A command, and what it is for'] };
 let known = null, knownItems = [], fits = [], chosen = -1; // the character's commands, those that fit, and the one Enter runs
 /** Asks which commands the character has now. */
 async function learn() {
@@ -1171,7 +1218,11 @@ async function learn() {
   knownItems = Array.isArray(answer.items) ? answer.items : [];
   suggest();
 }
-function run({ id, name, itemId }) {
+/** The typed line with its last command written out. */
+const finished = fit => [...parts($('words').value.replace(/[^;]*$/, '')), fit.text].join('; ');
+function run(fit) {
+  const { id, name, itemId, text } = fit;
+  if (text) { const line = finished(fit); said(); orders.run(line); if (!precise.matches) $('words').blur(); return; }
   remember({ id, name, own: !itemId, itemId });
   send(itemId ? { do: 'verb', verb: id, id: itemId } : { do: 'verb', verb: id, own: 1 });
   said();
@@ -1179,8 +1230,9 @@ function run({ id, name, itemId }) {
 }
 function suggest() {
   const typed = $('words').value, on = $('how').value === 'command' && document.activeElement === $('words') && !spoken(typed);
-  fits = known && $('how').value === 'command' ? fitting(known, typed, knownItems) : [];
-  chosen = typed.trim() && fits.length ? 0 : -1;
+  const aimed = on ? endings(typed.split(';').at(-1).trimStart(), { around: link?.scene?.around() ?? [], carried: carriedNow.things, me: { x: link?.scene?.center?.[0] ?? 0, y: link?.scene?.center?.[1] ?? 0 } }).map(row => ({ ...row, name: row.text })) : [];
+  fits = $('how').value !== 'command' ? [] : aimed.length ? aimed : known && !typed.includes(';') ? fitting(known, typed, knownItems) : [];
+  chosen = !aimed.length && fits.length && typed.trim() && !parse(typed) ? 0 : -1;
   $('fits').replaceChildren(...fits.map((fit, i) => el('button', { type: 'button', id: `fit${i}`, role: 'option', tabIndex: -1, className: 'item', onclick: () => run(fit) }, el('span', { textContent: fit.name }), el('small', { textContent: fit.tab }))));
   $('fits').hidden = !on || !fits.length;
   $('fits').scrollTop = 0;
@@ -1200,7 +1252,7 @@ function ways() {
 ways();
 $('how').onchange = () => { ways(); $('words').focus(); suggest(); };
 $('words').oninput = suggest;
-$('words').onfocus = () => { suggest(); if (playing && $('how').value === 'command') learn(); };
+$('words').onfocus = () => { suggest(); if (playing && $('how').value === 'command') { learn(); askCarried().then(now => { carriedNow = now; }); } };
 $('words').onblur = () => { $('fits').hidden = true; };
 $('fits').onmousedown = event => event.preventDefault(); // the line keeps the focus
 $('words').onkeydown = event => {
@@ -1208,7 +1260,7 @@ $('words').onkeydown = event => {
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
   if (step) { event.preventDefault(); chosen = chosen < 0 && step < 0 ? fits.length - 1 : (chosen + step + fits.length) % fits.length; mark(); }
   const fit = fits[Math.max(chosen, 0)];
-  if (event.key === 'Tab' && !event.shiftKey && $('words').value !== fit.name) { event.preventDefault(); $('words').value = fit.name; suggest(); }
+  if (event.key === 'Tab' && !event.shiftKey && $('words').value !== (fit.text ? finished(fit) : fit.name)) { event.preventDefault(); $('words').value = fit.text ? finished(fit) : fit.name; suggest(); }
 };
 
 // --- Questions --------------------------------------------------------------------------------
@@ -1435,6 +1487,7 @@ export function hear(body) {
       renderStatusPanel();
     }
     offer(news.presses);
+    if (news.doing) { doing = news.doing; for (const go of told.splice(0)) go(); }
     if ('keybindings' in news) applyKeybindings(news.keybindings);
     const on = new Set([...news.on ?? [], ...(news.throwing ? ['throw'] : [])]);
     if (on.has('sprint')) on.add('run');
@@ -1460,6 +1513,9 @@ export function hear(body) {
 export function quiet() {
   const wasPlaying = playing;
   playing = false;
+  orders.cancel();
+  doing = [0, 0];
+  for (const go of told.splice(0)) go();
   line = [];
   known = null;
   knownItems = [];

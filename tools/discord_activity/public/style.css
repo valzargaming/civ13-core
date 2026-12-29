@@ -342,6 +342,7 @@ body:not(.playing):not(.lobby) #loud, body:not(.playing):not(.lobby) #music-loud
 /* What the game's own chat gives these (code/stylesheet.dm). */
 .g-prefix, .g-name, .g-ooc, .g-ping { font-weight: bold; }
 .g-notice { color: #89a2d8; }
+.g-typed { color: #a89878; }
 .g-warning { color: #ff3737; font-style: italic; }
 .g-danger, .g-userdanger, .g-hugedanger, .g-bad { color: #ff3737; font-weight: bold; }
 .g-alert, .g-attack, .g-moderate, .g-red { color: #ff3737; }
