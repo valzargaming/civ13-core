@@ -558,6 +558,29 @@ class HelperTest(unittest.TestCase):
         finally:
             r.close()
 
+    def test_ffi_wire_parser_bounds(self):
+        out = self.tmp / "wire_bounds.stream"
+        h = Helper(self.exe, "write", out)
+        try:
+            # 1. Integer overflow in read_len must be rejected cleanly (not wrap to 0)
+            rep = h.request("W", "S2:/aS18446744073709551616:")
+            self.assertTrue(rep.startswith(b"ERR:"), rep)
+            # 2. Huge list count in a tiny wire frame must not OOM-crash the helper
+            rep = h.request("W", "S2:/aL1000000000;")
+            self.assertTrue(rep.startswith(b"ERR:"), rep)
+            # 3. Excessively deep nested wire list (> SAVESTREAM_MAX_VALUE_DEPTH) must fail cleanly
+            deep_wire = "S2:/a" + ("L1;" * 140) + "N" + ("." * 140)
+            rep = h.request("W", deep_wire)
+            self.assertTrue(rep.startswith(b"ERR:"), rep)
+            # 4. Excessively deep nested savefile list inside X must fail cleanly
+            deep_sf = ("list(" * 140) + "1" + (")" * 140)
+            rep = h.request("W", f"S2:/aX{len(deep_sf)}:{deep_sf}")
+            self.assertTrue(rep.startswith(b"ERR:"), rep)
+            # Helper must still be alive and responsive after all rejected frames
+            self.assertEqual(h.request("W", record("/ok", 1)), b"OK")
+        finally:
+            h.close()
+
 
 if __name__ == "__main__":
     unittest.main()
