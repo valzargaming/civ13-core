@@ -102,7 +102,7 @@ into storeys:
 | Text and safe Markdown helpers (basic Markdown to safe HTML, link allow list) | `core/datums/text.dm`, `core/datums/markdown.dm` | In core |
 | Stream saves (out-of-process 64-bit): 32-bit `call_ext` / `byond:` shim, 64-bit helper process, live `.live` checkpoints, and opt-in RAM scratch (see [tools/savestream/README.md](tools/savestream/README.md)) | `core/modules/persistence/save_stream.dm`, `tools/savestream/` | In core |
 | Unloaded store HTTP client and loopback SQLite WAL gateway (`127.0.0.1` only, `X-Storage-Token`, validated keys and payload cap) for unloaded persistent objects | `core/modules/persistence/unloaded_store.dm`, `tools/storage/unloaded_store_gateway.py` | In core |
-| Generic sparse saver (per-level untouched-tile baselines) | New | Being built |
+| Generic sparse saver (per-level untouched-tile baselines: `uniform`, `ground`, `generated`, and `authored` shipped-map prints, plain-cell RLE templates, link closure, and atomic saves; see [docs/sparse-saver.md](docs/sparse-saver.md)) | `core/modules/persistence/sparse_saver.dm`, [docs/sparse-saver.md](docs/sparse-saver.md) | In core |
 
 ### World, storeys and rendering
 

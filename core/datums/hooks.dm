@@ -117,6 +117,60 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/persistence_scratch_dir()
 	return null
 
+// ---------------------------------------------------------------------------
+// Generic sparse saver hooks (core/modules/persistence/sparse_saver.dm)
+
+/// Ordered list of /datum/sparse_baseline subtypes (or instances, or /turf paths) for z-level z.
+/// Return null to use the default (/datum/sparse_baseline/ground), or an empty list() to save level z in full.
+/datum/core_hooks/proc/sparse_baselines(z)
+	return null
+
+/// List of z-levels saved by sparse_saver().save_world() when callers omit an explicit level list.
+/datum/core_hooks/proc/sparse_saved_levels()
+	var/list/levels = list()
+	for (var/z in 1 to world.maxz)
+		levels += z
+	return levels
+
+/// Deterministic generator seed for /datum/sparse_baseline/generated on z-level z, or null.
+/datum/core_hooks/proc/sparse_seed(z)
+	return null
+
+/// TRUE when movable M should be saved and restored with its cell.
+/// By default saves /obj atoms (visible below abstract invisibility 101) and skips transient mobs unless overridden.
+/datum/core_hooks/proc/sparse_should_save(atom/movable/M)
+	return isobj(M) && M.invisibility < 101
+
+/// TRUE when variable name on atom A is runtime-only (for example world.time stamps) and must never be saved.
+/datum/core_hooks/proc/sparse_runtime_var(atom/A, name)
+	return FALSE
+
+/// Replaces turf T with turf_path during a sparse restore. Games with custom ChangeTurf() procs override this.
+/datum/core_hooks/proc/sparse_change_turf(turf/T, turf_path)
+	if (isturf(T) && ispath(turf_path, /turf) && T.type != turf_path)
+		new turf_path(T)
+	return locate(T.x, T.y, T.z)
+
+/// Optional extra game state (such as materials, reagents, or baseturfs) to store with atom A, or null.
+/datum/core_hooks/proc/sparse_atom_extra_save(atom/A)
+	return null
+
+/// Restores extra game state returned by sparse_atom_extra_save() onto atom A.
+/datum/core_hooks/proc/sparse_atom_extra_load(atom/A, list/extra)
+	return
+
+/// Settles map startup queues (for example litter piles or deferred spawners) right before authored map prints are taken.
+/datum/core_hooks/proc/sparse_settle_map()
+	return
+
+/// TRUE while the world is still in pre-round startup and authored map prints may be recorded safely.
+/datum/core_hooks/proc/sparse_can_record_authored()
+	return TRUE
+
+/// Called after z-level z finishes loading so the game can rejoin kept and restored map networks (for example cables or pipes).
+/datum/core_hooks/proc/sparse_level_loaded(z)
+	return
+
 /// Path to the rust_g native library if present on disk, or null when absent (fail closed).
 /datum/core_hooks/proc/rust_g_library()
 	var/arch_suffix = ""
