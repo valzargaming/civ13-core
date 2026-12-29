@@ -380,7 +380,7 @@ static long put_fields_of(const bval *a, u4c id, thing_type_t *t, u4c contents_f
 	bval x;
 	put_entry_path(id, "type", 4);
 	if (!eng.read_var(a, word.type, &x)) return halt(FAILED);
-	int ok = put_plain(walk.b, &x);
+	int ok = put_type(walk.b, &x);
 	drop(&x);
 	if (!ok) return halt(FAILED);
 	field_t *reagents = t->kind & THING_MOVABLE && field_set(a, word.load_datums) ? find_field(table, word.reagents) : NULL;
