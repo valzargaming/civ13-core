@@ -411,29 +411,173 @@
 
 /// Returns bilinearly interpolated surface wind vector at (x, y) as list("x" = wx, "y" = wy).
 /datum/env_field_grid/proc/wind_at(x, y)
+	if (cols <= 0 || rows <= 0 || cell_size <= 0)
+		return list("x" = 0, "y" = 0)
+	var/total = cols * rows
+	var/wx_in = isnum(x) ? x : 1
+	var/wy_in = isnum(y) ? y : 1
+	var/fx = (wx_in - 0.5) / cell_size + 0.5
+	if (wrap_x)
+		var/shifted = fx - 1
+		var/turns = round(shifted / cols)
+		shifted -= turns * cols
+		if (shifted < 0)
+			shifted += cols
+		else if (shifted >= cols)
+			shifted -= cols
+		fx = shifted + 1
+	else
+		fx = clamp(fx, 1, cols)
+	var/fy = clamp((wy_in - 0.5) / cell_size + 0.5, 1, rows)
+	var/cx0 = round(fx)
+	var/cy0 = round(fy)
+	var/ux = clamp(fx - cx0, 0, 1)
+	var/uy = clamp(fy - cy0, 0, 1)
+	var/cx1 = cx0 + 1
+	var/cy1 = min(rows, cy0 + 1)
+	var/i00 = index(cx0, cy0)
+	var/i10 = index(cx1, cy0)
+	var/i01 = index(cx0, cy1)
+	var/i11 = index(cx1, cy1)
+	var/omx = 1 - ux
+	var/omy = 1 - uy
+	var/w00 = omx * omy
+	var/w10 = ux * omy
+	var/w01 = omx * uy
+	var/w11 = ux * uy
+	var/wx = (islist(wind_x) && wind_x.len >= total) ? (wind_x[i00] * w00 + wind_x[i10] * w10 + wind_x[i01] * w01 + wind_x[i11] * w11) : 0
+	var/wy = (islist(wind_y) && wind_y.len >= total) ? (wind_y[i00] * w00 + wind_y[i10] * w10 + wind_y[i01] * w01 + wind_y[i11] * w11) : 0
 	return list(
-		"x" = bilinear(wind_x, x, y),
-		"y" = bilinear(wind_y, x, y),
+		"x" = wx,
+		"y" = wy,
 	)
 
-/// Samples all atmospheric fields at 1-based world coordinates (x, y).
-/// Continuous fields use bilinear interpolation; discrete precip_kind and glaze_epoch use the local cell.
-/datum/env_field_grid/proc/sample_at(x, y)
+/// Returns bilinearly interpolated surface wind speed at (x, y) without allocating a list.
+/datum/env_field_grid/proc/wind_speed_at(x, y)
+	if (cols <= 0 || rows <= 0 || cell_size <= 0)
+		return 0
+	var/total = cols * rows
+	if (!islist(wind_x) || wind_x.len < total || !islist(wind_y) || wind_y.len < total)
+		var/wx_only = islist(wind_x) && wind_x.len >= total ? bilinear(wind_x, x, y) : 0
+		var/wy_only = islist(wind_y) && wind_y.len >= total ? bilinear(wind_y, x, y) : 0
+		return sqrt(wx_only * wx_only + wy_only * wy_only)
+	var/wx_in = isnum(x) ? x : 1
+	var/wy_in = isnum(y) ? y : 1
+	var/fx = (wx_in - 0.5) / cell_size + 0.5
+	if (wrap_x)
+		var/shifted = fx - 1
+		var/turns = round(shifted / cols)
+		shifted -= turns * cols
+		if (shifted < 0)
+			shifted += cols
+		else if (shifted >= cols)
+			shifted -= cols
+		fx = shifted + 1
+	else
+		fx = clamp(fx, 1, cols)
+	var/fy = clamp((wy_in - 0.5) / cell_size + 0.5, 1, rows)
+	var/cx0 = round(fx)
+	var/cy0 = round(fy)
+	var/ux = clamp(fx - cx0, 0, 1)
+	var/uy = clamp(fy - cy0, 0, 1)
+	var/cx1 = cx0 + 1
+	var/cy1 = min(rows, cy0 + 1)
+	var/i00 = index(cx0, cy0)
+	var/i10 = index(cx1, cy0)
+	var/i01 = index(cx0, cy1)
+	var/i11 = index(cx1, cy1)
+	var/omx = 1 - ux
+	var/omy = 1 - uy
+	var/w00 = omx * omy
+	var/w10 = ux * omy
+	var/w01 = omx * uy
+	var/w11 = ux * uy
+	var/wx = wind_x[i00] * w00 + wind_x[i10] * w10 + wind_x[i01] * w01 + wind_x[i11] * w11
+	var/wy = wind_y[i00] * w00 + wind_y[i10] * w10 + wind_y[i01] * w01 + wind_y[i11] * w11
+	return sqrt(wx * wx + wy * wy)
+
+/// TRUE when the cell covering (x, y) currently holds surface ice glaze. Short-circuits in O(1) when none are active.
+/datum/env_field_grid/proc/is_glazed_at(x, y)
+	if (!glaze_cells_active)
+		return FALSE
 	var/idx = cell_of(x, y)
-	var/p_hpa = pressure_hpa_at(x, y)
+	return (idx && islist(glaze_epoch) && idx <= glaze_epoch.len && glaze_epoch[idx] > 0) ? TRUE : FALSE
+
+/// Samples all atmospheric fields at 1-based world coordinates (x, y).
+/// Continuous fields share one set of bilinear corner indices and weights; discrete precip_kind and glaze_epoch use the local cell.
+/datum/env_field_grid/proc/sample_at(x, y)
+	if (cols <= 0 || rows <= 0 || cell_size <= 0)
+		return list(
+			"temp_c" = 0,
+			"dew_c" = 0,
+			"pressure_hpa" = 0,
+			"pressure_kpa" = 0,
+			"cloud" = 0,
+			"wind_x" = 0,
+			"wind_y" = 0,
+			"precip_rate" = 0,
+			"precip_kind" = ENV_PRECIP_NONE,
+			"soil_moisture" = 0,
+			"water_frac" = 0,
+			"elevation" = 0,
+			"glaze_epoch" = 0,
+		)
+	var/total = cols * rows
+	var/idx = cell_of(x, y)
+	var/wx_in = isnum(x) ? x : 1
+	var/wy_in = isnum(y) ? y : 1
+	var/fx = (wx_in - 0.5) / cell_size + 0.5
+	if (wrap_x)
+		var/shifted = fx - 1
+		var/turns = round(shifted / cols)
+		shifted -= turns * cols
+		if (shifted < 0)
+			shifted += cols
+		else if (shifted >= cols)
+			shifted -= cols
+		fx = shifted + 1
+	else
+		fx = clamp(fx, 1, cols)
+	var/fy = clamp((wy_in - 0.5) / cell_size + 0.5, 1, rows)
+	var/cx0 = round(fx)
+	var/cy0 = round(fy)
+	var/ux = clamp(fx - cx0, 0, 1)
+	var/uy = clamp(fy - cy0, 0, 1)
+	var/cx1 = cx0 + 1
+	var/cy1 = min(rows, cy0 + 1)
+	var/i00 = index(cx0, cy0)
+	var/i10 = index(cx1, cy0)
+	var/i01 = index(cx0, cy1)
+	var/i11 = index(cx1, cy1)
+	var/omx = 1 - ux
+	var/omy = 1 - uy
+	var/w00 = omx * omy
+	var/w10 = ux * omy
+	var/w01 = omx * uy
+	var/w11 = ux * uy
+	var/t_val = (islist(temp_c) && temp_c.len >= total) ? (temp_c[i00] * w00 + temp_c[i10] * w10 + temp_c[i01] * w01 + temp_c[i11] * w11) : 0
+	var/d_val = (islist(dew_c) && dew_c.len >= total) ? (dew_c[i00] * w00 + dew_c[i10] * w10 + dew_c[i01] * w01 + dew_c[i11] * w11) : 0
+	var/p_hpa = (islist(pressure_hpa) && pressure_hpa.len >= total) ? (pressure_hpa[i00] * w00 + pressure_hpa[i10] * w10 + pressure_hpa[i01] * w01 + pressure_hpa[i11] * w11) : 0
+	var/c_val = (islist(cloud) && cloud.len >= total) ? clamp(cloud[i00] * w00 + cloud[i10] * w10 + cloud[i01] * w01 + cloud[i11] * w11, 0, 1) : 0
+	var/wx_val = (islist(wind_x) && wind_x.len >= total) ? (wind_x[i00] * w00 + wind_x[i10] * w10 + wind_x[i01] * w01 + wind_x[i11] * w11) : 0
+	var/wy_val = (islist(wind_y) && wind_y.len >= total) ? (wind_y[i00] * w00 + wind_y[i10] * w10 + wind_y[i01] * w01 + wind_y[i11] * w11) : 0
+	var/pr_val = (islist(precip_rate) && precip_rate.len >= total) ? clamp(precip_rate[i00] * w00 + precip_rate[i10] * w10 + precip_rate[i01] * w01 + precip_rate[i11] * w11, 0, 1) : 0
+	var/sm_val = (islist(soil_moisture) && soil_moisture.len >= total) ? clamp(soil_moisture[i00] * w00 + soil_moisture[i10] * w10 + soil_moisture[i01] * w01 + soil_moisture[i11] * w11, 0, 1) : 0
+	var/wf_val = (islist(water_frac) && water_frac.len >= total) ? clamp(water_frac[i00] * w00 + water_frac[i10] * w10 + water_frac[i01] * w01 + water_frac[i11] * w11, 0, 1) : 0
+	var/el_val = (islist(elevation) && elevation.len >= total) ? (elevation[i00] * w00 + elevation[i10] * w10 + elevation[i01] * w01 + elevation[i11] * w11) : 0
 	return list(
-		"temp_c" = temp_at(x, y),
-		"dew_c" = bilinear(dew_c, x, y),
+		"temp_c" = t_val,
+		"dew_c" = d_val,
 		"pressure_hpa" = p_hpa,
 		"pressure_kpa" = p_hpa / 10,
-		"cloud" = clamp(bilinear(cloud, x, y), 0, 1),
-		"wind_x" = bilinear(wind_x, x, y),
-		"wind_y" = bilinear(wind_y, x, y),
-		"precip_rate" = clamp(bilinear(precip_rate, x, y), 0, 1),
+		"cloud" = c_val,
+		"wind_x" = wx_val,
+		"wind_y" = wy_val,
+		"precip_rate" = pr_val,
 		"precip_kind" = idx ? precip_kind[idx] : ENV_PRECIP_NONE,
-		"soil_moisture" = soil_moisture_at(x, y),
-		"water_frac" = clamp(bilinear(water_frac, x, y), 0, 1),
-		"elevation" = bilinear(elevation, x, y),
+		"soil_moisture" = sm_val,
+		"water_frac" = wf_val,
+		"elevation" = el_val,
 		"glaze_epoch" = idx ? glaze_epoch[idx] : 0,
 	)
 

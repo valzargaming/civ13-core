@@ -2060,6 +2060,12 @@ var/global/smoke_failed = FALSE
 	retry.loaded(null, "g11")
 	sleep(4)
 	smoke_check(!retry.reconciling && retry.ledger_base == 1 && retry.polling && retry.poll_attempts >= 2, "transfer_agent loops recover from exceptions without wedging")
+	smoke_check(retry.configure(list("port" = 5002, "poll_seconds" = 0.2), token) && retry.poll_interval == 2, "transfer_agent configure accepts sub-second poll_seconds down to 0.2")
+	var/before_poll_now = retry.poll_attempts
+	retry.poll_busy = TRUE
+	smoke_check(!retry.poll_now() && retry.poll_attempts == before_poll_now, "transfer_agent poll_now skips while poll_busy is TRUE")
+	retry.poll_busy = FALSE
+	smoke_check(retry.poll_now() && retry.poll_attempts == before_poll_now + 1 && !retry.poll_busy, "transfer_agent poll_now runs one immediate poll and clears poll_busy")
 	retry.port = 0
 
 	// Region travel and the gateway.
@@ -3438,6 +3444,9 @@ var/global/smoke_failed = FALSE
 	life_reply = json_decode(world_topic_router().route("host_lifecycle=1&token=[smoke_lifecycle_token]&action=status", "127.0.0.1:5000"))
 	var/session = life_reply["session"]
 	smoke_check(life_reply["ok"] && life_reply["map"] == "Smoke Station" && host_lifecycle_hex(session, 32) && ("smoke_echo" in life_reply["actions"]) && life_reply["ready"], "the host's status request reaches the lifecycle through Topic with the game's fields and actions")
+#ifdef CORE_HAS_ASSETS
+	smoke_check(islist(life_reply["assets"]) && ("streamer" in life_reply["assets"]) && ("manifest_loaded" in life_reply["assets"]), "host_lifecycle status includes assets telemetry snapshot")
+#endif
 	life_reply = smoke_life("smoke_echo", list("word" = "hi"))
 	life_reply2 = smoke_life("smoke_echo", list("word" = "hi", "junk" = "1"))
 	var/list/life_reply3 = smoke_life("smoke_echo", null)
@@ -3818,6 +3827,46 @@ var/global/smoke_failed = FALSE
 	var/list/wp2 = act.handle_watch(null, list("discord" = act_did, "watch" = wid, "frame" = wp1["frame"], "part" = 2))
 	smoke_check(wp1["parts"] > 1 && wp2["part"] == 2 && wp2["frame"] == wp1["frame"], "handle_watch serves multi-part frame continuations")
 	act.part_chars = 24000
+
+	// Active playing_count() excludes idle watches, and should_resume_playing() restores playing on reconnect.
+	var/datum/discord_activity/smoke/re_act = new
+	re_act.watch_target = act_mob
+	var/re_did = "123456789012345699"
+	var/datum/discord_watch/re_watch = re_act.get_or_create_watch(re_did, "watcher", act_mob, 0, TRUE)
+	re_watch.last_seen = world.time
+	smoke_check(re_act.playing_count() == 1, "discord_activity playing_count counts active playing watch")
+	re_watch.last_seen = world.time - re_act.idle_timeout - 10
+	smoke_check(re_act.playing_count() == 0, "discord_activity playing_count excludes watch past idle_timeout")
+	re_act.resume_on_reap = TRUE
+	re_act.reap_idle_watches()
+	var/datum/discord_watch/re_resumed = re_act.get_or_create_watch(re_did, "watcher", act_mob, 0, FALSE)
+	smoke_check(re_resumed && re_resumed.playing && (!re_act.plays_on || !re_act.plays_on[re_did]), "discord_activity resumes playing after reap when should_resume_playing returns TRUE")
+	re_act.resume_on_reap = FALSE
+	qdel(re_act)
+
+#ifdef CORE_HAS_PANEL_WATCH
+	var/datum/agent_api/pw_api = new
+	var/datum/agent_identity/pw_id = new
+	pw_id.name = "smoke-panel"
+	pw_id.scopes = list("observe")
+	var/datum/panel_watch_manager/pw_mgr = new
+	var/datum/discord_activity/prev_da_pw = discord_activity_instance
+	discord_activity_instance = act
+	var/list/pw1 = pw_mgr.handle(pw_api, pw_id, list("target" = agent_ref(act_mob), "radius" = 2))
+	var/list/pwf1 = istext(pw1["text"]) ? json_decode(pw1["text"]) : null
+	smoke_check(pw1["watch"] == 1 && pw1["part"] == 1 && pw1["frame"] == 1 && islist(pwf1) && pwf1["reset"] == 1 && length(pwf1["cells"]) >= 1 && length(pwf1["appearances"]) >= 1, "panel_watch_manager emits initial full frame")
+	var/list/pw_same = pw_mgr.handle(pw_api, pw_id, list("watch" = pw1["watch"], "target" = agent_ref(act_mob), "radius" = 2))
+	smoke_check(pw_same["same"] == TRUE, "panel_watch_manager reports same=TRUE when map is unchanged")
+	act_prop.step_x = 4
+	var/list/pw3 = pw_mgr.handle(pw_api, pw_id, list("watch" = pw1["watch"], "target" = agent_ref(act_mob), "radius" = 2))
+	var/list/pwf3 = istext(pw3["text"]) ? json_decode(pw3["text"]) : null
+	smoke_check(pw3["frame"] == 3 && islist(pwf3) && pwf3["reset"] == 0 && length(pwf3["cells"]) == 1, "panel_watch_manager emits incremental delta with only changed cells")
+	act_prop.step_x = 0
+	discord_activity_instance = prev_da_pw
+	qdel(pw_mgr)
+	qdel(pw_id)
+	qdel(pw_api)
+#endif
 	var/prop_tid = act_watch.register_thing(act_prop)
 	var/menu_tid = act_watch.menu_id(act_prop)
 	act_watch.frame_seq += act_watch.recent_window + 1
@@ -5036,6 +5085,17 @@ var/global/smoke_failed = FALSE
 	og_rt_ok = og_rt_ok && (abs(og_copy.cur_y[idx_open] - og.cur_y[idx_open]) < 0.001)
 	og_rt_ok = og_rt_ok && (abs(og_copy.surge_m[idx_open] - og.surge_m[idx_open]) < 0.001)
 	smoke_check(og_rt_ok, "env_ocean_grid to_list/from_list preserves exact ocean fields")
+	var/list/og_s = og.sample_at(2.4, 2.7)
+	var/og_s_ok = abs(og_s["water_frac"] - og.bilinear(og.water_frac, 2.4, 2.7)) < 0.0001
+	og_s_ok = og_s_ok && abs(og_s["cur_x"] - og.bilinear(og.cur_x, 2.4, 2.7)) < 0.0001
+	og_s_ok = og_s_ok && abs(og_s["cur_y"] - og.bilinear(og.cur_y, 2.4, 2.7)) < 0.0001
+	og_s_ok = og_s_ok && abs(og_s["wave_h"] - og.bilinear(og.wave_h, 2.4, 2.7)) < 0.0001
+	og_s_ok = og_s_ok && abs(og_s["wave_period"] - og.bilinear(og.wave_period, 2.4, 2.7)) < 0.0001
+	og_s_ok = og_s_ok && abs(og_s["swell_x"] - og.bilinear(og.swell_x, 2.4, 2.7)) < 0.0001
+	og_s_ok = og_s_ok && abs(og_s["swell_y"] - og.bilinear(og.swell_y, 2.4, 2.7)) < 0.0001
+	og_s_ok = og_s_ok && abs(og_s["surge_m"] - og.bilinear(og.surge_m, 2.4, 2.7)) < 0.0001
+	og_s_ok = og_s_ok && abs(og.current_speed_at(2.4, 2.7) - og_s["cur_speed"]) < 0.0001
+	smoke_check(og_s_ok, "env_ocean_grid sample_at and current_speed_at match bilinear() exactly")
 	qdel(og_copy)
 	qdel(og_wrap)
 	qdel(og_nowrap)
@@ -5118,10 +5178,36 @@ var/global/smoke_failed = FALSE
 	// wrap_x = TRUE periodic boundary wrap vs wrap_x = FALSE clamped edge.
 	fg.wrap_x = FALSE
 	var/t_edge_clamp = fg.temp_at(1, 2)
+	var/list/fg_s_nw = fg.sample_at(5, 3)
+	var/fg_s_ok = abs(fg_s_nw["temp_c"] - fg.bilinear(fg.temp_c, 5, 3)) < 0.0001
+	fg_s_ok = fg_s_ok && abs(fg_s_nw["dew_c"] - fg.bilinear(fg.dew_c, 5, 3)) < 0.0001
+	fg_s_ok = fg_s_ok && abs(fg_s_nw["pressure_hpa"] - fg.bilinear(fg.pressure_hpa, 5, 3)) < 0.0001
+	fg_s_ok = fg_s_ok && abs(fg_s_nw["cloud"] - clamp(fg.bilinear(fg.cloud, 5, 3), 0, 1)) < 0.0001
+	fg_s_ok = fg_s_ok && abs(fg_s_nw["wind_x"] - fg.bilinear(fg.wind_x, 5, 3)) < 0.0001
+	fg_s_ok = fg_s_ok && abs(fg_s_nw["wind_y"] - fg.bilinear(fg.wind_y, 5, 3)) < 0.0001
+	fg_s_ok = fg_s_ok && abs(fg_s_nw["precip_rate"] - clamp(fg.bilinear(fg.precip_rate, 5, 3), 0, 1)) < 0.0001
+	fg_s_ok = fg_s_ok && abs(fg_s_nw["soil_moisture"] - clamp(fg.bilinear(fg.soil_moisture, 5, 3), 0, 1)) < 0.0001
+	fg_s_ok = fg_s_ok && abs(fg_s_nw["water_frac"] - clamp(fg.bilinear(fg.water_frac, 5, 3), 0, 1)) < 0.0001
+	fg_s_ok = fg_s_ok && abs(fg_s_nw["elevation"] - fg.bilinear(fg.elevation, 5, 3)) < 0.0001
+	fg_s_ok = fg_s_ok && abs(fg.wind_speed_at(5, 3) - sqrt(fg_s_nw["wind_x"] * fg_s_nw["wind_x"] + fg_s_nw["wind_y"] * fg_s_nw["wind_y"])) < 0.0001
 	fg.wrap_x = TRUE
 	var/t_edge_wrap = fg.temp_at(1, 2)
+	var/list/fg_s_w = fg.sample_at(1, 2)
+	fg_s_ok = fg_s_ok && abs(fg_s_w["temp_c"] - fg.bilinear(fg.temp_c, 1, 2)) < 0.0001
+	fg_s_ok = fg_s_ok && abs(fg_s_w["wind_x"] - fg.bilinear(fg.wind_x, 1, 2)) < 0.0001
+	fg_s_ok = fg_s_ok && abs(fg_s_w["wind_y"] - fg.bilinear(fg.wind_y, 1, 2)) < 0.0001
 	smoke_check(abs(t_edge_clamp - 10) < 0.5 && t_edge_wrap > t_edge_clamp + 5, "env_field_grid wrap_x periodically wraps across east/west boundary")
+	smoke_check(fg_s_ok, "env_field_grid sample_at and wind_speed_at match bilinear() with wrap_x FALSE and TRUE")
 	fg.wrap_x = FALSE
+	fg.glaze_cells_active = 0
+	var/gl_idx = fg.cell_of(5, 3)
+	fg.glaze_epoch[gl_idx] = 0
+	smoke_check(!fg.is_glazed_at(5, 3), "env_field_grid is_glazed_at short-circuits FALSE when glaze_cells_active is 0")
+	fg.glaze_epoch[gl_idx] = 1
+	fg.glaze_cells_active = 1
+	smoke_check(fg.is_glazed_at(5, 3), "env_field_grid is_glazed_at returns TRUE on a glazed cell")
+	fg.glaze_epoch[gl_idx] = 0
+	fg.glaze_cells_active = 0
 
 	// Soil moisture rain wetting + warm/sunny drying curve clamped 0..1.
 	var/sm_idx = fg.index(1, 1)
@@ -5391,6 +5477,7 @@ var/global/smoke_failed = FALSE
 	var/mob/smoke_traveller/watch_target = null
 	var/reaped_count = 0
 	var/modal_result = null
+	var/resume_on_reap = FALSE
 
 /datum/discord_activity/smoke/resolve_watch_mob(datum/A, discord_id, list/req)
 	return watch_target
@@ -5398,6 +5485,9 @@ var/global/smoke_failed = FALSE
 /datum/discord_activity/smoke/on_watch_reaped(datum/discord_watch/W)
 	reaped_count++
 	..()
+
+/datum/discord_activity/smoke/should_resume_playing(datum/discord_watch/W)
+	return resume_on_reap
 
 /datum/discord_activity/smoke/can_walk(datum/discord_watch/W, mob/M, d)
 	return TRUE
@@ -5595,6 +5685,13 @@ var/global/list/smoke_heap_log = null
 	var/datum/asset_manifest/prev_manifest = asset_manifest_instance
 	var/datum/asset_ui_registry/prev_ui = asset_ui_instance
 	var/datum/asset_streamer/prev_streamer = asset_streamer_instance
+
+	// 0. asset_telemetry() must not eagerly allocate dormant singletons.
+	asset_manifest_instance = null
+	asset_ui_instance = null
+	asset_streamer_instance = null
+	var/list/idle_tel = asset_telemetry()
+	smoke_check(islist(idle_tel) && !idle_tel["active"] && !idle_tel["manifest_loaded"] && !asset_manifest_instance && !asset_ui_instance && !asset_streamer_instance && idle_tel["streamer"]["total_sent"] == 0, "asset_telemetry returns zeroed snapshot without allocating singletons")
 
 	var/datum/core_hooks/smoke_assets/ah = new
 	var/datum/asset_manifest/M = new

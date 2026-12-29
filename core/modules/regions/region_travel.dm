@@ -268,7 +268,8 @@ var/global/datum/region_travel/region_travel_instance = null
 			return
 
 /// Gives client C the body waiting for them. TRUE when they now play it.
-/datum/region_travel/proc/claim(client/C)
+/// When poll_if_missing is TRUE and no body is waiting locally, polls the transfer agent once (sleeps).
+/datum/region_travel/proc/claim(client/C, poll_if_missing = FALSE)
 	if (!C || guest_key(C.key))
 		return FALSE
 	var/account = C.ckey
@@ -276,6 +277,14 @@ var/global/datum/region_travel/region_travel_instance = null
 	if (!M || QDELETED(M))
 		LAZYREMOVE(waiting, account)
 		M = saved_arrival(account)
+	if ((!M || QDELETED(M)) && poll_if_missing && transfer_agent().ready())
+		transfer_agent().poll_now()
+		if (!C)
+			return FALSE
+		M = waiting ? waiting[account] : null
+		if (!M || QDELETED(M))
+			LAZYREMOVE(waiting, account)
+			M = saved_arrival(account)
 	if (!M || QDELETED(M) || !hand_over(C, M))
 		return FALSE
 	LAZYREMOVE(waiting, account)

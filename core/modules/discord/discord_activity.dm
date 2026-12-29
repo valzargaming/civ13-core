@@ -930,6 +930,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 
 /datum/discord_activity
 	var/tmp/list/watches = null
+	var/tmp/list/plays_on = null
 	var/tmp/watch_seq = 0
 	var/view_radius = DISCORD_ACTIVITY_RADIUS
 	var/part_chars = DISCORD_ACTIVITY_PART
@@ -1015,6 +1016,11 @@ var/global/datum/discord_activity/discord_activity_instance = null
 /datum/discord_activity/proc/on_watch_reaped(datum/discord_watch/W)
 	W.walk_dir = 0
 	close_all_windows(W)
+
+/// TRUE when a watch reaped while playing should resume playing automatically on reconnect.
+/// Off by default so games opt in explicitly.
+/datum/discord_activity/proc/should_resume_playing(datum/discord_watch/W)
+	return FALSE
 
 /// Called before building a watch frame.
 /datum/discord_activity/proc/on_before_frame(datum/discord_watch/W, mob/M, list/req)
@@ -1373,7 +1379,10 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		W.ckey = linked_ckey
 		W.set_target(M)
 		W.last_seen = world.time
-		W.playing = start_playing ? TRUE : FALSE
+		var/resumed = plays_on ? plays_on[discord_id] : FALSE
+		if (resumed)
+			LAZYREMOVE(plays_on, discord_id)
+		W.playing = (start_playing || resumed) ? TRUE : FALSE
 		watches[discord_id] = W
 		on_watch_created(W, M, req)
 	return W
@@ -1386,11 +1395,27 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		var/datum/discord_watch/W = watches[did]
 		if (!W || (world.time - W.last_seen > idle_timeout))
 			if (W)
+				if (W.playing && should_resume_playing(W))
+					LAZYSET(plays_on, W.discord_id, TRUE)
 				on_watch_reaped(W)
 			watches -= did
 		else if (world.time - W.last_seen > sweep_interval)
 			W.near = null
 			W.near_hud = null
+
+/// Returns the number of live, non-idle browser watches actively playing a clientless mob.
+/datum/discord_activity/proc/playing_count()
+	if (!watches)
+		return 0
+	var/count = 0
+	for (var/did in watches)
+		var/datum/discord_watch/W = watches[did]
+		if (!W || !W.playing || world.time - W.last_seen > idle_timeout)
+			continue
+		var/mob/M = W.target_mob()
+		if (M && !QDELETED(M) && !M.client)
+			count++
+	return count
 
 /// Returns the active watch for a clientless mob, or null.
 /datum/discord_activity/proc/watch_for_mob(mob/M)

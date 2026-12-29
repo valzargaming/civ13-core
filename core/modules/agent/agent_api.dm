@@ -628,6 +628,9 @@ var/global/datum/agent_api/agent_api_instance = null
 	if (scheduler_instance)
 		out["subsystems"] = scheduler_instance.report()
 #endif
+#ifdef CORE_HAS_ASSETS
+	out["assets"] = asset_telemetry()
+#endif
 	api.status_extra(out)
 	return out
 

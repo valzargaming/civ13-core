@@ -561,20 +561,93 @@
 /datum/env_ocean_grid/proc/wave_height_at(x, y)
 	return bilinear(wave_h, x, y)
 
+/// Bilinearly interpolates field using precomputed corner indices and fractions, matching bilinear() fallbacks.
+/datum/env_ocean_grid/proc/_bilerp_corners(list/field, i00, i10, i01, i11, tx, ty)
+	if (!islist(field) || !length(field))
+		return 0
+	var/v00 = i00 ? field[i00] : 0
+	var/v10 = i10 ? field[i10] : v00
+	var/v01 = i01 ? field[i01] : v00
+	var/v11 = i11 ? field[i11] : v10
+	var/v0 = v00 + (v10 - v00) * tx
+	var/v1 = v01 + (v11 - v01) * tx
+	return v0 + (v1 - v0) * ty
+
+/// Returns bilinearly interpolated surface current speed at tile (x, y) without allocating a list.
+/datum/env_ocean_grid/proc/current_speed_at(x, y)
+	if (cols <= 0 || rows <= 0 || cell_size <= 0)
+		return 0
+	var/tx_in = isnum(x) ? x : 1
+	var/ty_in = isnum(y) ? y : 1
+	var/fx = (tx_in - 0.5) / cell_size + 0.5
+	var/fy = clamp((ty_in - 0.5) / cell_size + 0.5, 1, rows)
+	if (!wrap_x)
+		fx = clamp(fx, 1, cols)
+	var/cx0 = round(fx)
+	if (cx0 > fx)
+		cx0--
+	var/cy0 = round(fy)
+	if (cy0 > fy)
+		cy0--
+	var/tx = clamp(fx - cx0, 0, 1)
+	var/ty = clamp(fy - cy0, 0, 1)
+	var/cx1 = wrap_x ? (cx0 + 1) : min(cols, cx0 + 1)
+	var/cy1 = min(rows, cy0 + 1)
+	var/i00 = index(cx0, cy0)
+	var/i10 = index(cx1, cy0)
+	var/i01 = index(cx0, cy1)
+	var/i11 = index(cx1, cy1)
+	var/cx_v = _bilerp_corners(cur_x, i00, i10, i01, i11, tx, ty)
+	var/cy_v = _bilerp_corners(cur_y, i00, i10, i01, i11, tx, ty)
+	return sqrt(cx_v * cx_v + cy_v * cy_v)
+
 /// Returns an associative sample of bilinearly interpolated ocean state at tile (x, y).
+/// Computes the 4 bilinear corner indices and fractions once across all fields.
 /datum/env_ocean_grid/proc/sample_at(x, y)
-	var/cx_v = bilinear(cur_x, x, y)
-	var/cy_v = bilinear(cur_y, x, y)
+	if (cols <= 0 || rows <= 0 || cell_size <= 0)
+		return list(
+			"water_frac" = 0,
+			"cur_x" = 0,
+			"cur_y" = 0,
+			"cur_speed" = 0,
+			"wave_h" = 0,
+			"wave_period" = 0,
+			"swell_x" = 0,
+			"swell_y" = 0,
+			"surge_m" = 0,
+		)
+	var/tx_in = isnum(x) ? x : 1
+	var/ty_in = isnum(y) ? y : 1
+	var/fx = (tx_in - 0.5) / cell_size + 0.5
+	var/fy = clamp((ty_in - 0.5) / cell_size + 0.5, 1, rows)
+	if (!wrap_x)
+		fx = clamp(fx, 1, cols)
+	var/cx0 = round(fx)
+	if (cx0 > fx)
+		cx0--
+	var/cy0 = round(fy)
+	if (cy0 > fy)
+		cy0--
+	var/tx = clamp(fx - cx0, 0, 1)
+	var/ty = clamp(fy - cy0, 0, 1)
+	var/cx1 = wrap_x ? (cx0 + 1) : min(cols, cx0 + 1)
+	var/cy1 = min(rows, cy0 + 1)
+	var/i00 = index(cx0, cy0)
+	var/i10 = index(cx1, cy0)
+	var/i01 = index(cx0, cy1)
+	var/i11 = index(cx1, cy1)
+	var/cx_v = _bilerp_corners(cur_x, i00, i10, i01, i11, tx, ty)
+	var/cy_v = _bilerp_corners(cur_y, i00, i10, i01, i11, tx, ty)
 	return list(
-		"water_frac" = bilinear(water_frac, x, y),
+		"water_frac" = _bilerp_corners(water_frac, i00, i10, i01, i11, tx, ty),
 		"cur_x" = cx_v,
 		"cur_y" = cy_v,
 		"cur_speed" = sqrt(cx_v * cx_v + cy_v * cy_v),
-		"wave_h" = bilinear(wave_h, x, y),
-		"wave_period" = bilinear(wave_period, x, y),
-		"swell_x" = bilinear(swell_x, x, y),
-		"swell_y" = bilinear(swell_y, x, y),
-		"surge_m" = bilinear(surge_m, x, y),
+		"wave_h" = _bilerp_corners(wave_h, i00, i10, i01, i11, tx, ty),
+		"wave_period" = _bilerp_corners(wave_period, i00, i10, i01, i11, tx, ty),
+		"swell_x" = _bilerp_corners(swell_x, i00, i10, i01, i11, tx, ty),
+		"swell_y" = _bilerp_corners(swell_y, i00, i10, i01, i11, tx, ty),
+		"surge_m" = _bilerp_corners(surge_m, i00, i10, i01, i11, tx, ty),
 	)
 
 /// Pure-scalar serialization (zero datum refs, zero world.time) suitable for JSON persistence.

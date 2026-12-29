@@ -504,6 +504,37 @@ var/global/datum/asset_streamer/asset_streamer_instance = null
 		"total_preload_switches" = total_preload_switches,
 	)
 
+/// Bounded operator telemetry for asset streaming and UI offload without eagerly allocating singletons.
+/proc/asset_telemetry()
+	var/list/stream_stats = asset_streamer_instance ? asset_streamer_instance.stats() : list(
+		"clients" = 0,
+		"queued_clients" = 0,
+		"pending" = 0,
+		"total_sent" = 0,
+		"total_dedup_skipped" = 0,
+		"total_dropped" = 0,
+		"total_preload_switches" = 0,
+	)
+	var/list/ui_stats = null
+	var/ui_active = FALSE
+#ifdef CORE_HAS_ASSET_UI
+	ui_active = asset_ui_instance ? TRUE : FALSE
+	ui_stats = list(
+		"browse_sent_count" = asset_ui_instance ? asset_ui_instance.browse_sent_count : 0,
+		"browse_dedup_count" = asset_ui_instance ? asset_ui_instance.browse_dedup_count : 0,
+		"webroot_resolved_count" = asset_ui_instance ? asset_ui_instance.webroot_resolved_count : 0,
+		"default_mode" = asset_ui_instance ? asset_ui_instance.default_mode : ASSET_UI_MODE_AUTO,
+	)
+#endif
+	var/manifest_loaded = asset_manifest_instance ? (asset_manifest_instance.loaded ? TRUE : FALSE) : FALSE
+	var/active = (asset_streamer_instance || manifest_loaded || ui_active) ? TRUE : FALSE
+	return list(
+		"active" = active,
+		"manifest_loaded" = manifest_loaded,
+		"streamer" = stream_stats,
+		"ui" = ui_stats,
+	)
+
 #ifdef CORE_HAS_SCHEDULER
 /datum/subsystem/asset_prefetch
 	name = "Asset prefetch"

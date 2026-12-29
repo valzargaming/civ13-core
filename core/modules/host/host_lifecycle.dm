@@ -158,6 +158,9 @@ var/global/datum/host_lifecycle/host_lifecycle_instance = null
 		"shutdown_kind" = countdown.kind,
 		"actions" = action_names(),
 	)
+#ifdef CORE_HAS_ASSETS
+	state["assets"] = asset_telemetry()
+#endif
 	status_extra(state)
 	return state
 
