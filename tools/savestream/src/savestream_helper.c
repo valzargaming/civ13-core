@@ -35,16 +35,21 @@ typedef struct { char *p; size_t n, cap; } buf_t;
 
 static void *xmalloc(size_t n) { void *p = malloc(n ? n : 1); if (!p) { fprintf(stderr, "savestream: out of memory\n"); exit(3); } return p; }
 static void *xrealloc(void *q, size_t n) { void *p = realloc(q, n ? n : 1); if (!p) { fprintf(stderr, "savestream: out of memory\n"); exit(3); } return p; }
-static char *xstrndup(const char *s, size_t n) { char *p = xmalloc(n + 1); memcpy(p, s, n); p[n] = 0; return p; }
+static char *xstrndup(const char *s, size_t n) { char *p = xmalloc(n + 1); if (n) memcpy(p, s, n); p[n] = 0; return p; }
 
 static void buf_reserve(buf_t *b, size_t extra) {
+	if (extra > SIZE_MAX - b->n) { fprintf(stderr, "savestream: buffer size overflow\n"); exit(3); }
 	if (b->n + extra <= b->cap) return;
+	size_t need = b->n + extra;
 	size_t cap = b->cap ? b->cap : 256;
-	while (cap < b->n + extra) cap *= 2;
+	while (cap < need) {
+		if (cap > SIZE_MAX / 2) { cap = need; break; }
+		cap *= 2;
+	}
 	b->p = xrealloc(b->p, cap);
 	b->cap = cap;
 }
-static void buf_put(buf_t *b, const void *d, size_t n) { buf_reserve(b, n); memcpy(b->p + b->n, d, n); b->n += n; }
+static void buf_put(buf_t *b, const void *d, size_t n) { if (!n) return; buf_reserve(b, n); memcpy(b->p + b->n, d, n); b->n += n; }
 static void buf_byte(buf_t *b, int c) { unsigned char ch = (unsigned char)c; buf_put(b, &ch, 1); }
 static void buf_str(buf_t *b, const char *s) { buf_put(b, s, strlen(s)); }
 static void buf_fmt(buf_t *b, const char *fmt, ...) {
@@ -2193,6 +2198,7 @@ static int serve(int write_mode) {
 		unsigned char h[5];
 		if (!read_exact(h, 5)) break; /* parent went away */
 		uint32_t len = h[1] | (uint32_t)h[2] << 8 | (uint32_t)h[3] << 16 | (uint32_t)h[4] << 24;
+		if (len > SAVESTREAM_MAX_PIPE_MSG) break;
 		payload.n = 0; buf_reserve(&payload, (size_t)len + 1);
 		if (len && !read_exact(payload.p, len)) break;
 		payload.n = len; payload.p[len] = 0;
@@ -2237,15 +2243,16 @@ static int serve(int write_mode) {
 			if (write_mode) { reply_str("ERR:not reading"); break; }
 			unsigned long long start = 0, max = 0;
 			if (sscanf(payload.p, "%llu;%llu", &start, &max) != 2 || !max) { reply_str("ERR:usage start;max"); break; }
+			uint64_t end = (start >= rcount) ? start : ((max > rcount - start) ? rcount : start + max);
 			uint64_t i = start;
 			buf_t body = {0};
-			for (; i < rcount && i < start + max; i++) {
+			for (; i < rcount && i < end; i++) {
 				size_t plen = strlen(rpaths[i]);
 				emit_wire_string(&body, 'W', rpaths[i], plen);
 				fseeko(in_file, (int64_t)roffs[i], SEEK_SET);
 				if (!emit_value_wire(&body)) break;
 			}
-			if (i < rcount && i < start + max) { reply_str("ERR:corrupt value"); free(body.p); break; }
+			if (i < rcount && i < end) { reply_str("ERR:corrupt value"); free(body.p); break; }
 			buf_fmt(&reply, "%llu;", (unsigned long long)i);
 			buf_put(&reply, body.p, body.n);
 			free(body.p);

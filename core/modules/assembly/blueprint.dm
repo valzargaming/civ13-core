@@ -335,10 +335,12 @@
 			if (!islist(ed) || !istext(ed["part"]) || !length(ed["part"]))
 				return FALSE
 			LAZYSET(edges, norm, ed.Copy())
-	if (islist(data["roof"]) && istext(data["roof"]["part"]))
-		roof = data["roof"].Copy()
-	if (islist(data["under"]) && istext(data["under"]["part"]))
-		undercarriage = data["under"].Copy()
+	var/list/raw_roof = data["roof"]
+	if (islist(raw_roof) && istext(raw_roof["part"]))
+		roof = raw_roof.Copy()
+	var/list/raw_under = data["under"]
+	if (islist(raw_under) && istext(raw_under["part"]))
+		undercarriage = raw_under.Copy()
 	if (islist(data["slot_caps"]))
 		for (var/st_key in data["slot_caps"])
 			var/cap = data["slot_caps"][st_key]
@@ -355,8 +357,9 @@
 		for (var/st_key in slot_counts)
 			if (!slot_caps || !isnum(slot_caps[st_key]) || slot_caps[st_key] < slot_counts[st_key])
 				LAZYSET(slot_caps, st_key, slot_counts[st_key])
-	if (islist(data["meta"]) && length(data["meta"]))
-		meta = data["meta"].Copy()
+	var/list/raw_meta = data["meta"]
+	if (islist(raw_meta) && length(raw_meta))
+		meta = raw_meta.Copy()
 	return TRUE
 
 /// Returns an independent deep copy of this cell spec.
@@ -851,8 +854,9 @@
 	preset_id = (istext(data["preset"]) && length(data["preset"])) ? data["preset"] : null
 	skin = (istext(data["skin"]) && length(data["skin"])) ? data["skin"] : null
 	paint = (istext(data["paint"]) && length(data["paint"])) ? data["paint"] : null
-	if (islist(data["meta"]) && length(data["meta"]))
-		meta = data["meta"].Copy()
+	var/list/raw_meta = data["meta"]
+	if (islist(raw_meta) && length(raw_meta))
+		meta = raw_meta.Copy()
 	var/list/cell_rows = data["cells"]
 	if (!islist(cell_rows))
 		if (islist(errors))

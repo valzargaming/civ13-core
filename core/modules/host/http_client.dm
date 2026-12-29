@@ -208,26 +208,31 @@ var/global/core_http_client_sidecar_bound = core_http_client_bind_sidecar()
 			return null
 		var/started = world.timeofday
 		var/subtick_polls = 0
-		while (TRUE)
+		var/max_polls = max(10, round(effective_timeout) * 2 + 16)
+		var/timed_out = TRUE
+		for (var/poll_iter = 0, poll_iter < max_polls, poll_iter++)
 			raw = call_ext(lib, "http_check_request")(req_id)
 			if (raw != CORE_RUSTG_JOB_NO_RESULTS_YET)
+				timed_out = FALSE
 				break
 			var/elapsed = world.timeofday - started
 			if (elapsed < 0)
 				elapsed += 864000
 			if (elapsed >= effective_timeout)
-				if (!abandoned)
-					abandoned = list()
-					if (!abandoned_by_service)
-						abandoned_by_service = list()
-					abandoned_by_service[svc] = abandoned
-				abandoned += req_id
-				last_error = "timeout"
-				return null
+				break
 			if (++subtick_polls <= 2)
 				sleep(0)
 			else
 				sleep(1)
+		if (timed_out)
+			if (!abandoned)
+				abandoned = list()
+				if (!abandoned_by_service)
+					abandoned_by_service = list()
+				abandoned_by_service[svc] = abandoned
+			abandoned += req_id
+			last_error = "timeout"
+			return null
 	catch
 		last_error = "transport_error"
 		return null

@@ -540,6 +540,24 @@ class HelperTest(unittest.TestCase):
         h.close()
         self.assertFalse(out.exists())
 
+    def test_ffi_bounds_iter_overflow_and_oversized_frame(self):
+        import struct
+        out, summary = self.write("bounds.stream", [record("/a", 1) + record("/b", 2)])
+        self.assertTrue(summary["published"])
+        r = Helper(self.exe, "read", out)
+        try:
+            # start + max would overflow uint64_t without saturation
+            reply = r.request("I", f"1;{2**64 - 1}")
+            self.assertTrue(reply.startswith(b"2;"), reply)
+            # Oversized pipe frame (> 256 MiB) must cleanly close the helper without OOM
+            assert r.proc.stdin and r.proc.stdout
+            r.proc.stdin.write(b"W" + struct.pack("<I", 0xFFFFFFFF))
+            r.proc.stdin.flush()
+            self.assertEqual(r.proc.stdout.read(4), b"")
+            self.assertEqual(r.proc.wait(timeout=10), 0)
+        finally:
+            r.close()
+
 
 if __name__ == "__main__":
     unittest.main()
