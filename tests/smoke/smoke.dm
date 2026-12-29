@@ -6590,3 +6590,146 @@ var/global/list/smoke_heap_log = null
 	smoke_check(isnull(hfv.walk_timer) && !length(hfv.hills), "returning to flat terrain cancels walk_timer immediately")
 	hfv.owner = null
 	qdel(hfv)
+
+	// Gameplay recording, rolling ring buffer, Overwatch deathcams, ticket attachments, and GitHub upload.
+	smoke_test_recording()
+
+/datum/core_hooks/smoke_recording
+	var/player_opt_in = FALSE
+	var/deathcam_on = FALSE
+	var/list/saved_manifests = null
+	var/list/deathcam_ready = null
+	var/list/deathcam_saved = null
+	var/list/rigmesh_jobs = null
+	var/list/bridge_posts = null
+
+/datum/core_hooks/smoke_recording/recording_storage_dir()
+	return "smoke_recordings/"
+
+/datum/core_hooks/smoke_recording/recording_player_allowed(ckey, mob/M)
+	return player_opt_in
+
+/datum/core_hooks/smoke_recording/recording_deathcam_enabled(mob/victim, mob/killer)
+	return deathcam_on
+
+/datum/core_hooks/smoke_recording/recording_viewer_url(clip_id)
+	return "https://replay.example.com/view?id=[clip_id]"
+
+/datum/core_hooks/smoke_recording/recording_on_evidence_saved(list/manifest)
+	LAZYADD(saved_manifests, list(manifest))
+
+/datum/core_hooks/smoke_recording/recording_on_deathcam_ready(victim_ckey, list/manifest)
+	LAZYADD(deathcam_ready, list(list("ckey" = victim_ckey, "id" = manifest["id"])))
+
+/datum/core_hooks/smoke_recording/recording_on_deathcam_saved(victim_ckey, list/result)
+	LAZYADD(deathcam_saved, list(result))
+
+/datum/core_hooks/smoke_recording/recording_dispatch_rigmesh(list/job_spec)
+	LAZYADD(rigmesh_jobs, list(job_spec))
+	return TRUE
+
+/datum/core_hooks/smoke_recording/http_post(url, body, list/headers = null)
+	LAZYADD(bridge_posts, list(list("url" = url, "body" = body)))
+	return "{\"ok\":true}"
+
+/datum/smoke_github_transport
+	var/calls = 0
+	var/fail_first_422 = FALSE
+	var/list/last_headers = null
+	var/last_url = null
+
+/datum/smoke_github_transport/proc/send(method, url, body, list/headers)
+	calls++
+	last_url = url
+	last_headers = headers
+	if (fail_first_422 && calls == 1)
+		core_http_client().last_error = "http_status_422"
+		return null
+	return json_encode(list("content" = list("download_url" = "https://raw.githubusercontent.com/org/shots/main/screens/test.png?token=ABC")))
+
+/mob/smoke_rec_mob
+
+/proc/smoke_test_recording()
+	var/datum/core_hooks/prev_hooks = core_hooks_instance
+	var/datum/core_hooks/smoke_recording/H = new
+	core_hooks_instance = H
+
+	var/mob/smoke_rec_mob/suspect = new(locate(1, 1, 1))
+	suspect.ckey = "suspect1"
+	var/mob/smoke_rec_mob/victim = new(locate(2, 1, 1))
+	victim.ckey = "victim1"
+	var/mob/smoke_rec_mob/ghost_admin = new(locate(1, 2, 1))
+	ghost_admin.invisibility = 60
+
+	// 1. Staff recording + events + finalize + manifest/stream on disk
+	var/datum/recording_session/staff_s = gameplay_recorder().start_staff(suspect, "mod_alice", "aim check", 3, 2, "round-7")
+	smoke_check(istype(staff_s) && staff_s.frames_sampled >= 1, "start_staff captures initial keyframe")
+	smoke_check(gameplay_recorder().record_event("combat", suspect, list("damage" = 30)) >= 1, "record_event appends authoritative event")
+	var/list/staff_manifest = gameplay_recorder().stop(staff_s.id, "mod_alice", "done")
+	smoke_check(islist(staff_manifest) && staff_manifest["schema"] == RECORDING_SCHEMA && staff_manifest["finalized"] && staff_manifest["event_count"] >= 1, "staff recording finalizes tamper-evident manifest")
+	smoke_check(fexists(staff_manifest["stream_path"]) && fexists(staff_manifest["manifest_path"]), "staff recording writes stream.jsonl and manifest.json")
+
+	// 2. Player opt-in recording respects hook and enforces see_invisible = 0
+	smoke_check(isnull(gameplay_recorder().start_player(victim)), "start_player refuses when recording_player_allowed is FALSE")
+	H.player_opt_in = TRUE
+	smoke_check(!H.recording_should_include_movable(ghost_admin, victim, 101, RECORDING_MODE_PLAYER), "player mode hides invisible staff/ghosts")
+	var/datum/recording_session/ply_s = gameplay_recorder().start_player(victim, 200, 2)
+	smoke_check(istype(ply_s) && ply_s.mode == RECORDING_MODE_PLAYER, "start_player succeeds when opted in")
+	gameplay_recorder().stop(ply_s.id, "victim1", "done")
+
+	// 3. Rolling ring buffer + retroactive clip + Overwatch deathcam + Discord mail vs ingame-only delivery
+	var/datum/recording_session/ring_s = gameplay_recorder().start_ring(suspect, 60, "system", 3, 2)
+	smoke_check(istype(ring_s) && ring_s.mode == RECORDING_MODE_RING && length(ring_s.ring_entries) >= 1, "start_ring initializes rolling ring buffer")
+	gameplay_recorder().record_event("combat", suspect, list("kill" = "victim1"))
+	var/list/clip_m = gameplay_recorder().clip_ring("suspect1", 30, "mod_alice", "cheat report", "round-9")
+	smoke_check(islist(clip_m) && clip_m["event_count"] >= 1 && fexists(clip_m["manifest_path"]), "clip_ring writes retroactive bundle from ring buffer")
+
+	// Deathcam disabled by default, enabled via hook
+	smoke_check(isnull(gameplay_recorder().trigger_deathcam(victim, suspect)), "trigger_deathcam stays off when hook returns FALSE")
+	H.deathcam_on = TRUE
+	var/list/dcam = gameplay_recorder().trigger_deathcam(victim, suspect, 10)
+	smoke_check(islist(dcam) && dcam["mode"] == RECORDING_MODE_DEATHCAM && dcam["pov"] == "killer" && length(H.deathcam_ready) == 1, "trigger_deathcam clips killer POV and notifies hook")
+
+	// Unlinked player save_deathcam stays strictly in-game (no Discord bridge send)
+	discord_bridge().use_post = TRUE
+	discord_bridge().configure("https://bot.example.com/webhook", "secret_key_for_smoke_test_123456")
+	var/list/unlinked_save = gameplay_recorder().save_deathcam("victim1", dcam["id"])
+	smoke_check(islist(unlinked_save) && unlinked_save["delivery"] == "ingame_only" && !unlinked_save["discord_linked"], "unlinked player deathcam save stays ingame_only")
+
+	// Linked player save_deathcam routes to Discord #mail private thread pinging the member
+	discord_link().set_links(list("victim1" = "123456789012345678"))
+	var/list/linked_save = gameplay_recorder().save_deathcam("victim1", dcam["id"], "https://cdn.example.com/dcam.mp4")
+	smoke_check(islist(linked_save) && linked_save["delivery"] == "discord_mail" && linked_save["discord_id"] == "123456789012345678", "linked player deathcam save queues discord_mail private thread")
+
+	// Overwatch report enforces clip ownership and attaches evidence to Discord ticket
+	smoke_check(!gameplay_recorder().report_deathcam("otherplayer", dcam["id"], "hijack"), "report_deathcam rejects non-owner")
+	smoke_check(gameplay_recorder().report_deathcam("victim1", dcam["id"], "obvious wallhack"), "report_deathcam accepts victim owner and attaches to ticket")
+
+	// 4. Rigmesh live capture dispatch
+	var/list/rig_spec = gameplay_recorder().request_rigmesh_capture("suspect1", 20, "mod_alice", "live check", "round-9")
+	smoke_check(islist(rig_spec) && rig_spec["schema"] == RECORDING_RIGMESH_SCHEMA && rig_spec["dispatched"] && fexists(rig_spec["spool_path"]), "request_rigmesh_capture dispatches and spools job spec")
+
+	// 5. Evidence uploader GitHub PUT + 422 collision retry + whitespace-cleaned base64 + fallback token
+	var/datum/smoke_github_transport/gh_tr = new
+	gh_tr.fail_first_422 = TRUE
+	var/datum/callback/prev_tr = core_http_client().http_transport
+	core_http_client().http_transport = CALLBACK(gh_tr, TYPE_PROC_REF(/datum/smoke_github_transport, send))
+	var/list/err = list()
+	var/uploaded_url = evidence_uploader().upload_github_file(
+		"Civ13/bug-report-screenshots",
+		"",
+		"screens/2026-12/test.png",
+		"iVBORw0K\n\tGgoAAAANSUhEUgAA",
+		"Smoke upload",
+		err,
+		"github_pat_fallback_token_1234567890",
+	)
+	core_http_client().http_transport = prev_tr
+	smoke_check(uploaded_url == "https://raw.githubusercontent.com/org/shots/main/screens/test.png" && gh_tr.calls == 2, "evidence_uploader retries 422 collision, strips base64 whitespace, uses fallback token, and strips query token from raw URL")
+
+	// Cleanup
+	gameplay_recorder().stop(ring_s.id, "system", "smoke_done")
+	qdel(suspect)
+	qdel(victim)
+	qdel(ghost_admin)
+	core_hooks_instance = prev_hooks

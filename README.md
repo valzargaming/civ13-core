@@ -129,6 +129,7 @@ into storeys:
 | MFD page layouts (the window's look per source kind) | Each game's own UI through `mfd_frame().page_html()` (Civ13 `code/modules/mfd/mfd_page.dm`) | Stays in games |
 | Asset streaming: manifest validator, pluggable UI delivery (lazy `browse_rsc` or CDN/webroot hashed URLs), dynamic `preload_rsc` `.zip` packs, throttled `load_resource()` prefetching, and deterministic pack builder | `core_assets.dme`, `core/modules/assets/`, `tools/assets/build_packs.py`, [docs/asset-streaming.md](docs/asset-streaming.md) | In core |
 | Side view (prototype, unused until a game asks for it): a cutaway picture of storeys and stacked z-levels from the side, with a movable cut, water levels and hooks for side icons | `core/modules/camera/side_view.dm`, [docs/side-view.md](docs/side-view.md) | In core |
+| Gameplay recording, anti-cheat ring buffers, Overwatch deathcams, tamper-evident evidence bundles, unified GitHub/Discord ticket attachment uploader, verifier/MP4 exporter, and web replay viewer | `core/modules/recording/`, `tools/recording/`, `tools/discord_activity/public/replay.html`, [docs/recording.md](docs/recording.md) | In core |
 | world/Topic routing: launcher status and ping, region directory, agent API, flood guard, game handlers by subtype | `core/modules/host/world_topic.dm` | In core |
 | Launcher update and restart hooks: host lifecycle control (status, planned notices, save and stop, game actions by subtype) and planned stop countdowns | `core/modules/host/host_lifecycle.dm`, `host_countdown.dm`, [docs/host.md](docs/host.md) | In core |
 
