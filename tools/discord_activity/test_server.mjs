@@ -2100,6 +2100,8 @@ test('a typed command names a thing, walks to it and does what a click or its me
   assert.deepEqual(endings('chop o', { around: things, carried: [], me: { x: 10, y: 10 } }), [{ text: 'chop oak', tab: '2 east' }, { text: 'chop 2.oak', tab: '5 north' }]);
   assert.deepEqual(endings('use rope on m', { around: things, carried: [], me: { x: 10, y: 10 } }).map(e => e.text), ['use rope on man']);
   assert.deepEqual(endings('chop oak with a', { around: things, carried: [{ id: 40, name: 'stone axe', at: 'bag' }], me: { x: 10, y: 10 } }), [{ text: 'chop oak with stone axe', tab: 'Carried' }]);
+  const heap = [{ id: 50, name: 'seeds', x: 11, y: 10 }, { id: 51, name: 'seeds', x: 11, y: 10 }, { id: 52, name: 'seeds', x: 13, y: 10 }];
+  assert.deepEqual(endings('take s', { around: heap, carried: [], me: { x: 10, y: 10 } }).map(e => e.text), ['take seeds', 'take 3.seeds'], 'a heap is said once');
   assert.deepEqual(endings('rest', { around: things, carried: [], me: { x: 10, y: 10 } }), []);
 
   const run = async (line, world = {}) => { const w = land({ things, ...world }); const done = await createOrders(w.kit).run(line); return { ...w, done }; };

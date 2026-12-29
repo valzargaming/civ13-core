@@ -109,18 +109,21 @@ export function nearest(word, known = [...VERBS.keys(), ...Object.keys(WAYS)]) {
 }
 
 /** What could end the command being typed: [{text, name, tab}] with the whole command, and where the thing is. */
-export function endings(text, { around, carried, me }, most = 8) {
+export function endings(text, { around, carried, me }, most = 7) {
   const order = /\s/.test(text.trimStart()) ? parse(/\s$/.test(text) ? `${text}*` : text) : null;
   if (!order || order.noun === undefined) return [];
   const last = noun(order.tool ?? order.on ?? order.noun).replace(/\*$/, ''), mine = order.tool || (order.on === undefined ? order.where !== 'near' || order.way === 'take' : last && (order.way === 'put' || order.way === 'use')) ? carried : [];
-  const near = order.tool || order.on === undefined && order.where === 'mine' ? [] : around, counts = new Map(), out = [];
+  const near = order.tool || order.on === undefined && order.where === 'mine' ? [] : around, counts = new Map(), told = new Set(), out = [];
   const head = order.tool ? `${text.trimStart().replace(/ with (?!.* with ).*$/i, '')} with ` : order.on === undefined ? `${order.verb} ` : text.slice(0, text.length - text.toLowerCase().split(JOINED[order.way]).at(-1).length).trimStart();
   const tiles = near.filter(thing => last || thing.id);
-  for (const thing of [...matching(mine, last.replace(/^\d+\./, '')).all, ...matching(tiles, last.replace(/^\d+\./, '')).all]) {
+  const [held, seen] = [mine, tiles].map(things => matching(things, last.replace(/^\d+\./, '')).all), work = order.way === 'use' && !order.tool && order.on === undefined;
+  for (const thing of work ? [...seen, ...held] : [...held, ...seen]) { // to open or chop is mostly for what stands about
     const name = noun(thing.name), own = thing.at !== undefined, key = `${own}${name}`, n = (counts.get(key) ?? 0) + 1;
     counts.set(key, n);
-    if (own && n > 1) continue;
-    if (n > 3) continue; // three of a kind are enough to choose from
+    const spot = `${key} ${own ? '' : `${thing.x},${thing.y}`}`;
+    if (told.has(spot)) continue; // a heap of the same is said once
+    told.add(spot);
+    if (n > 9) continue; // nine of a kind are enough to choose from
     out.push({ text: `${head}${n > 1 ? `${n}.` : ''}${name}`, tab: own ? { hand: 'In your hand', worn: 'Worn', bag: 'Carried' }[thing.at] : side(me, thing) });
     if (out.length === most) break;
   }
