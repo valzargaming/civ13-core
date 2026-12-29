@@ -28,6 +28,7 @@
 #include "core\modules\discord\discord_tickets.dm"
 #include "core\modules\discord\discord_voice.dm"
 #include "core\modules\discord\discord_activity.dm"
+#include "core\modules\agent\panel_watch.dm"
 #include "core\modules\help\player_help.dm"
 #include "core\modules\limbs\limb_poses.dm"
 #include "core\modules\limbs\limb_rig.dm"

@@ -207,6 +207,7 @@ var/global/core_http_client_sidecar_bound = core_http_client_bind_sidecar()
 			last_error = "transport_error"
 			return null
 		var/started = world.timeofday
+		var/subtick_polls = 0
 		while (TRUE)
 			raw = call_ext(lib, "http_check_request")(req_id)
 			if (raw != CORE_RUSTG_JOB_NO_RESULTS_YET)
@@ -223,7 +224,10 @@ var/global/core_http_client_sidecar_bound = core_http_client_bind_sidecar()
 				abandoned += req_id
 				last_error = "timeout"
 				return null
-			sleep(1)
+			if (++subtick_polls <= 2)
+				sleep(0)
+			else
+				sleep(1)
 	catch
 		last_error = "transport_error"
 		return null

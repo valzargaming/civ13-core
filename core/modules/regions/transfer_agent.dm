@@ -87,6 +87,7 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 	var/tmp/hold_warned_until = 0
 	var/reconciling = FALSE
 	var/polling = FALSE
+	var/tmp/poll_busy = FALSE
 
 // ---------------------------------------------------------------------------
 // Game hooks
@@ -117,7 +118,7 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 // ---------------------------------------------------------------------------
 // Settings and state
 
-/// Takes the agent's settings: port (1024-65535), token (32+ characters), poll_seconds (1-300), peers.
+/// Takes the agent's settings: port (1024-65535), token (32+ characters), poll_seconds (0.2-300), peers.
 /// Returns TRUE when transfers are on.
 /datum/transfer_agent/proc/configure(list/settings, token_text)
 	port = 0
@@ -131,8 +132,8 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 		return FALSE
 	port = settings["port"]
 	token = token_text
-	if (isnum(settings["poll_seconds"]) && settings["poll_seconds"] >= 1 && settings["poll_seconds"] <= 300)
-		poll_interval = round(settings["poll_seconds"] * 10)
+	if (isnum(settings["poll_seconds"]) && settings["poll_seconds"] >= 0.2 && settings["poll_seconds"] <= 300)
+		poll_interval = max(2, round(settings["poll_seconds"] * 10))
 	peers = list()
 	if (islist(settings["peers"]))
 		for (var/peer in settings["peers"])
@@ -408,12 +409,33 @@ var/global/datum/transfer_agent/transfer_agent_instance = null
 	while (enabled())
 		sleep(poll_interval)
 		if (ready() && !core_hooks().save_in_progress())
+			if (poll_busy)
+				continue
+			poll_busy = TRUE
 			try
 				settle_lost_effects()
 				poll_tick()
 			catch (var/exception/E)
+				poll_busy = FALSE
 				core_hooks().caught_error(E, "Transfer agent poll")
+				continue
+			poll_busy = FALSE
 	polling = FALSE
+
+/// Runs one arrival poll immediately if ready and not already polling. Sleeps.
+/datum/transfer_agent/proc/poll_now()
+	if (!ready() || core_hooks().save_in_progress() || poll_busy)
+		return FALSE
+	poll_busy = TRUE
+	try
+		settle_lost_effects()
+		poll_tick()
+	catch (var/exception/E)
+		poll_busy = FALSE
+		core_hooks().caught_error(E, "Transfer agent poll")
+		return FALSE
+	poll_busy = FALSE
+	return TRUE
 
 #undef TRANSFER_CAPTURE_MAX
 #undef TRANSFER_HOLD_REMIND
