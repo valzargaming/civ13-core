@@ -623,6 +623,15 @@ static int put_plain(text_t *b, const bval *v) {
 	text_put(b, grab, n);
 	return 1;
 }
+/* A thing's type. The path of a built-in type such as /image is a kind of value of its own, which path_type() doesn't list. */
+static int put_type(text_t *b, const bval *v) {
+	size_t n;
+	if (path_type(v->type)) return put_plain(b, v);
+	if (v->type == B_STR || v->type == B_NUM || v->type == B_NULL || !value_text(v, &n) || grab[0] != '/') return 0;
+	text_head(b, 'P', n, ':');
+	text_put(b, grab, n);
+	return 1;
+}
 /* A list's items in one array, keys alone or key and value by turns. */
 static bval *list_items(const bval *list, int pairs, u4c *count) {
 	byond_bool (*read)(const bval *, bval *, u4c *) = pairs ? eng.read_assoc : eng.read_list;
@@ -830,7 +839,7 @@ NATIVE(savestream_put_fields) {
 	bval x;
 	if (!name_type) name_type = eng.str_id("type");
 	ok = eng.read_var(&v[1], name_type, &x);
-	if (ok) { put_path(b, path, plen, "type", 4); ok = put_plain(b, &x); drop(&x); }
+	if (ok) { put_path(b, path, plen, "type", 4); ok = put_type(b, &x); drop(&x); }
 	for (u4c i = 0; ok && i < count; i++) {
 		field_t *f = names[i].type == B_STR ? find_field(t, names[i].data.ref) : NULL;
 		if (f && f->flags & FIELD_RUNTIME) continue;
