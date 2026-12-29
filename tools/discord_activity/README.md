@@ -43,7 +43,8 @@ Discord client -> Discord's proxy -> HTTPS tunnel -> server.mjs (127.0.0.1) -> e
   are the game's own pages in a sandboxed frame (`game-page.js`).
 - **Walking by a click**: a plain click on far ground, or Walk here in the right-click menu (`walkto`), walks there
   where the game plans routes: it overrides `start_walk_to()`, `click_walks()`, `offers_walk_to()` and
-  `walk_to_next()` of `/datum/discord_activity`. A held walking key takes over.
+  `walk_to_next()` of `/datum/discord_activity`. A held walking key takes over. **Click to walk** in the page's menu
+  turns the plain click off or on for that device.
 - **Moving limbs** (`limbs.js`) and **Tilted view** (`tilt.js`) render animated limbs and
   angled walls/objects when the world supplies `limbs`/`walls` frame metadata.
   Until the player presses the button, `discord_watch` has no `tilt`, and the game shows what suits the

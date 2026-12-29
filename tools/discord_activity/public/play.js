@@ -341,8 +341,19 @@ function aim(event) {
   return { sx, sy, hit, at: [event.clientX, event.clientY] };
 }
 const named = ({ id, x, y }) => id ? { id } : { x, y };
+// Walking to a clicked place is on until somebody turns it off on this device. "Walk here" in the menu always walks.
+const CLICK_WALK = 'civ13-click-walk';
+let clickWalk = true;
+try { clickWalk = localStorage.getItem(CLICK_WALK) !== '0'; } catch { /* storage is off */ }
+$('click-walk').setAttribute('aria-pressed', clickWalk);
+$('click-walk').onclick = () => {
+  clickWalk = !clickWalk;
+  $('click-walk').setAttribute('aria-pressed', clickWalk);
+  try { localStorage.setItem(CLICK_WALK, clickWalk ? '1' : '0'); } catch { /* only for this visit then */ }
+  canvas.focus({ preventScroll: true });
+};
 const click = (what, { hit, sx, sy }, mods, button) => {
-  if (hit) send({ do: what, ...named(hit), button, ix: hit.ix, iy: hit.iy, sx, sy, ...(mods.shiftKey && { shift: 1 }), ...(mods.ctrlKey && { ctrl: 1 }), ...(mods.altKey && { alt: 1 }) });
+  if (hit) send({ do: what, ...named(hit), button, ix: hit.ix, iy: hit.iy, sx, sy, ...(mods.shiftKey && { shift: 1 }), ...(mods.ctrlKey && { ctrl: 1 }), ...(mods.altKey && { alt: 1 }), ...(!clickWalk && { stay: 1 }) });
 };
 
 /** A HUD button's name with the key that does the same. */

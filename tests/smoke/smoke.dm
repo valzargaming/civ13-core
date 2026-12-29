@@ -3843,6 +3843,8 @@ var/global/smoke_failed = FALSE
 	smoke_check(act_mob.loc == way_goal && !act_watch.walk_routed && act.ways_ended == 1, "discord_activity walks to a place step by step and ends the route on arrival")
 	act.apply_play_input(act_watch, act_mob, list("do" = "click", "button" = "left", "shift" = 1, "x" = way_start.x, "y" = way_start.y))
 	smoke_check(!act_watch.walk_routed, "discord_activity leaves a click with a key held to the game")
+	act.apply_play_input(act_watch, act_mob, list("do" = "click", "button" = "left", "stay" = 1, "x" = way_start.x, "y" = way_start.y))
+	smoke_check(!act_watch.walk_routed, "discord_activity stays put on a click when the player has walking by a click turned off")
 	act.apply_play_input(act_watch, act_mob, list("do" = "click", "button" = "left", "x" = way_start.x, "y" = way_start.y))
 	smoke_check(act_watch.walk_routed, "discord_activity walks where a plain click on the ground says")
 	act.apply_play_input(act_watch, act_mob, list("do" = "walk", "dir" = EAST))

@@ -123,8 +123,9 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	return jointext(params, ";")
 
 /// TRUE when an input is a left click with no key held.
+/// "stay" on it says that the player has turned walking by a click off on the page.
 /proc/discord_activity_plain_click(list/row)
-	return !(row["button"] in list("right", "middle")) && !row["shift"] && !row["ctrl"] && !row["alt"]
+	return !(row["button"] in list("right", "middle")) && !row["shift"] && !row["ctrl"] && !row["alt"] && !row["stay"]
 
 /// Returns the terminal identifier segment of a verb procpath.
 /proc/discord_activity_verb_id(P)
