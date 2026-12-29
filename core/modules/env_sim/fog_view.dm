@@ -37,6 +37,7 @@ var/global/list/fog_view_cutout_cache = null
 	density *= 1 - clamp(cloud - 0.4, 0, 0.4) / 0.4
 	return clamp(density, 0, 1)
 
+#ifdef CORE_HAS_ENV_WEATHER
 /// Samples bilinear outdoor fog density in 0..1 at world tile (x, y) from this weather field grid.
 /datum/env_field_grid/proc/fog_at(x, y, sun_factor = 1, is_midday = FALSE)
 	if (!survey_done)
@@ -49,6 +50,7 @@ var/global/list/fog_view_cutout_cache = null
 	var/wind = sqrt(wx * wx + wy * wy)
 	var/wf = clamp(bilinear(water_frac, x, y), 0, 1)
 	return env_fog_density(t, d, c, wind, wf, 0, sun_factor, is_midday)
+#endif
 
 // ---------------------------------------------------------------------------
 // Volumetric view math helpers
