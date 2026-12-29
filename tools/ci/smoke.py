@@ -144,6 +144,7 @@ var/global/smoke_ext_failed = FALSE
 	ext_test_typed_walk()
 	ext_test_places()
 	ext_test_ground()
+	ext_test_trade()
 
 /proc/ext_test_body_motion()
 	ext_check(body_motion_matrix_same(matrix(), matrix()), "body_motion_matrix_same identity")
@@ -379,6 +380,85 @@ var/global/smoke_ext_failed = FALSE
 
 /datum/discord_activity/ext_probe/can_act(datum/discord_watch/W, mob/M)
 	return TRUE
+
+/datum/core_hooks/ext_probe
+	var/list/trade_windows = list()
+	var/obj/stuck = null
+	var/traded = null
+
+/datum/core_hooks/ext_probe/trade_window(mob/M, html)
+	trade_windows[M] = html
+
+/datum/core_hooks/ext_probe/trade_take(mob/M, atom/movable/thing)
+	return thing == stuck ? FALSE : ..()
+
+/datum/core_hooks/ext_probe/trade_done(mob/A, mob/B, words_a, words_b)
+	traded = "[words_a] for [words_b]"
+
+/datum/discord_activity/ext_probe/page_item(datum/discord_watch/W, atom/movable/thing)
+	return list(1, 0, thing.name, 1, 0)
+
+/proc/ext_test_trade()
+	var/datum/core_hooks/ext_probe/H = core_hooks_instance
+	var/mob/ext_mob/A = new(locate(3, 3, 1))
+	var/mob/ext_mob/B = new(locate(6, 3, 1))
+	var/obj/axe = new /obj/ext_obj(A)
+	var/obj/bread = new /obj/ext_obj(B)
+	var/obj/coin = new /obj/ext_obj(B)
+	axe.name = "axe"
+	bread.name = "bread"
+	coin.name = "coin"
+	ext_check(!trade_desk().ask(A, B) && !trade_desk().asks.len, "nobody trades from afar")
+	B.loc = locate(4, 3, 1)
+	ext_check(!trade_desk().ask(A, B) && !trade_desk().ask(A, B) && trade_desk().asks.len == 1, "asking again opens nothing")
+	var/datum/trade_table/T = trade_desk().ask(B, A)
+	ext_check(T && trade_desk().table_of(A) == T && !trade_desk().asks.len, "asking back opens the trade")
+	ext_check(T.act(A, "offer", axe, 0) && axe.loc == A, "an offer stays on its owner")
+	ext_check(!T.act(A, "offer", bread, 0) && !T.act(B, "back", axe, 0), "nobody lays out or takes back what isn't theirs")
+	ext_check(findtext(H.trade_windows[B], "axe") && !findtext(H.trade_windows[A], "bread"), "the other sees the offer and not what else there is")
+	ext_check(!T.act(B, "agree", null, T.revision), "nobody agrees right after a change")
+	T.settled = 0
+	ext_check(!T.act(B, "agree", null, T.revision - 1), "nobody agrees to what they didn't see")
+	ext_check(T.act(A, "agree", null, T.revision) && T.act(B, "offer", bread, 0) && !T.agreed.len, "a change takes agreements back")
+	var/datum/discord_activity/ext_probe/page = new
+	var/datum/discord_watch/W = new
+	W.open_side_tab("")
+	W.table = T
+	var/list/state = list()
+	page.add_page_news(W, B, state)
+	ext_check(state["trade"]?["mine"][1][3] == "bread" && state["trade"]["theirs"][1][3] == "axe" && length(state["trade"]["goods"]) == 1, "the page is told both sides: [json_encode(state)]")
+	T.act(B, "offer", coin, 0)
+	coin.loc = bread
+	T.check()
+	T.act(B, "back", coin, 0)
+	ext_check(length(T.offers[B]) == 1 && !length(T.goods_left(B)), "what lies inside an offered thing goes with it")
+	T.settled = 0
+	T.act(A, "agree", null, T.revision)
+	coin.loc = B
+	ext_check(!T.act(B, "agree", null, T.revision) && !T.agreed.len, "taking something out of an offered bag takes agreements back")
+	T.settled = 0
+	T.act(A, "agree", null, T.revision)
+	H.stuck = bread
+	ext_check(!T.act(B, "agree", null, T.revision) && axe.loc == A && bread.loc == B && !T.over, "all of it or none of it")
+	H.stuck = null
+	T.act(B, "offer", bread, 0)
+	bread.loc = null
+	ext_check(T.check() && !length(T.offers[B]), "what somebody lost leaves the offer")
+	bread.loc = B
+	T.act(B, "offer", bread, 0)
+	T.settled = 0
+	T.act(A, "agree", null, T.revision)
+	ext_check(page.page_input(W, B, list("do" = "trade", "act" = "agree", "rev" = T.revision)) && axe.loc == B && bread.loc == A && coin.loc == B && H.traded == "bread for axe", "both agreed: the offers change hands")
+	state = list()
+	W.panel_due = 0
+	page.add_page_news(W, B, state)
+	ext_check(json_encode(state["trade"]) == "\[]" && isnull(H.trade_windows[A]) && !trade_desk().tables.len, "the trade is over: [json_encode(state)]")
+	trade_desk().ask(A, B)
+	T = trade_desk().ask(B, A)
+	B.loc = locate(8, 3, 1)
+	ext_check(!T.check() && !trade_desk().tables.len, "walking off ends the trade")
+	for (var/thing in list(W, page, A, B, axe, bread, coin))
+		qdel(thing)
 
 /proc/ext_test_ground()
 	var/datum/discord_activity/ext_probe/A = new

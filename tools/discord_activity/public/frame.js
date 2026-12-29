@@ -9,6 +9,7 @@ import { SOUTH } from './limbs.js';
 import { ORDER, paintDance, poseAt } from './moves.js';
 import { createPlace } from './place.js';
 import { createMap } from './map.js';
+import { createTrade } from './trade.js';
 
 const KEPT = 'civ13-page'; // {on, view, cols, book, story} on this device
 const small = matchMedia('(max-width: 760px), (max-height: 520px)'); // the tabs and the story take turns
@@ -36,6 +37,7 @@ const ICONS = {
   body: 'M12 21C5 15.5 2 12 2 8.5A5 5 0 0 1 12 6a5 5 0 0 1 10 2.5C22 12 19 15.5 12 21zM11 9v2H9v2h2v2h2v-2h2v-2h-2V9z', moves: 'M14 2a2.2 2.2 0 1 1 0 4.4A2.2 2.2 0 0 1 14 2zM4 5l2-1 3.5 4H14l5-3 1 1.7L15 11v3l3 3-1 5h-2l.7-4L11 15l-2 3H4v-2h4l2-4v-2H8z',
   work: 'M13 2l8 8-3 3-2.5-2.5L7 19a2 2 0 0 1-3-3l8.5-8.5L10 5z', fortress: 'M3 4h4v3h3V4h4v3h3V4h4v17h-6v-5a3 3 0 0 0-6 0v5H3z', people: 'M8 4a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM16.5 5a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM1 20c0-4 3-7 7-7s7 3 7 7zM16.5 20c0-2.6-.8-4.8-2.3-6.4 4-1.6 8.8.7 8.8 6.4z',
   you: 'M12 3a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM4 21c0-5 3-8 8-8s8 3 8 8z', near: 'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm0 4a3 3 0 1 1 0 6 3 3 0 0 1 0-6z',
+  trade: 'M7 3l-5 5 5 5V9.500h9v-3H7zm10 8v3.500H8v3h9V21l5-5z',
   rest: 'M2 5h2v8h7V8h7a4 4 0 0 1 4 4v7h-2v-3H4v3H2zM7.5 8a2 2 0 1 1 0 4 2 2 0 0 1 0-4z',
   map: 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zm6 .5v11l6 2v-11z', all: 'M3 5h18v3H3zm0 5.5h18v3H3zM3 16h18v3H3z', settings: 'M4 6h9v2H4zm13 0h3v2h-3zM14 4h2v6h-2zM4 11h3v2H4zm7 0h9v2h-9zM8 9h2v6H8zm-4 7h9v2H4zm13 0h3v2h-3zm-3-2h2v6h-2z',
 };
@@ -70,7 +72,7 @@ export function createFrame(kit) {
   let risk = '', sure = 0; // why this is a bad place to leave the character, and until when a second press leaves anyway
   const unfolded = new Set();
 
-  const tabs = () => [...(game.tabs?.length ? game.tabs : [{ id: 'you', name: 'You' }]), ...OWN_TABS];
+  const tabs = () => [...(game.tabs?.length ? game.tabs : [{ id: 'you', name: 'You' }]), ...(trade.on ? [{ id: 'trade', name: 'Trade' }] : []), ...OWN_TABS];
   const cols = () => kept.cols === WIDE || kept.cols === SQUARE ? kept.cols : small.matches ? SQUARE : WIDE;
   const mine = () => !game.tabs?.some(t => t.id === tab); // the page's own tab: the land has nothing to say about it
   const set = (part, value) => kit.send({ do: 'set', part, value });
@@ -255,6 +257,10 @@ export function createFrame(kit) {
     return [find, found];
   }
 
+  /** A trade has a tab of its own while it goes on. */
+  const trade = createTrade({ send: input => kit.send(input), tell: kit.tell, changed() { if (kept.on && tab === 'trade' && !sub) render(); }, el, button, itemButton });
+  let before = ''; // the tab that was open when the trade began
+
   // --- The page's own tabs ----------------------------------------------------------------------
 
   function statusBlock() {
@@ -380,6 +386,7 @@ export function createFrame(kit) {
     if (sub === 'dances' && dances.all) return danceMenu();
     if (tab === 'near') return [el('div', { className: 'set' }, button('inspect', 'Inspect', () => kit.inspect(), { title: 'What lies on your own tile' })), borrowed('inspector-tile')];
     if (tab === 'map') return map.content(button);
+    if (tab === 'trade') return trade.content();
     if (tab === 'all') return allCommands();
     if (tab === 'settings') return settings();
     if (tab === 'you') return [statusBlock(), BLOCKS.presses({ title: 'Hands', groups: ['Hands', 'Bags'] }), BLOCKS.presses({ title: 'Moving', groups: ['Moving'] }), BLOCKS.presses({ title: 'Fighting', groups: ['Fighting'] })];
@@ -551,6 +558,11 @@ export function createFrame(kit) {
         if (told.id === tab && !sub) render();
       }
       if (news && 'risk' in news) risk = news.risk;
+      if (news && 'trade' in news) {
+        const turned = trade.hear(news.trade);
+        if (turned > 0) before = tab;
+        if (!kept.on) { if (turned < 0 && tab === 'trade') tab = before; } else if (turned) { if (turned > 0) show('trade'); else if (tab === 'trade') show(tabs().some(t => t.id === before) ? before : tabs()[0].id); else renderTabs(); } else if (tab === 'trade' && !sub) render();
+      }
       if (kept.on && news?.on) { const lit = kit.lit(); for (const b of panel.querySelectorAll('[data-lit]')) if (b.ariaPressed !== null || lit.has(b.dataset.lit)) b.ariaPressed = String(lit.has(b.dataset.lit)); }
       if (kept.on) { place.hear(news, view() === 'story'); map.hear(news); }
       sync(Boolean(frame.reset));
@@ -565,6 +577,7 @@ export function createFrame(kit) {
     line(row) { if (kept.on) sift(row); },
     /** Does what was typed when that is the page's own business. */
     typed(text) {
+      if (kept.on && trade.typed(text)) return true;
       const what = kept.on && typedHere(text, tabs());
       if (!what) return false;
       if (what.dance) set('dance', what.dance === 'stop' ? '' : what.dance); else show(what.tab);
@@ -575,7 +588,7 @@ export function createFrame(kit) {
     /** Opens the tab of what lies on a tile. */
     nearby() { if (kept.on && !(tab === 'near' && open)) show('near'); },
     /** Puts away what belonged to a character. */
-    quiet() { risk = ''; sure = 0; place.quiet(); map.quiet(); verbs = null; told = null; status = null; sub = null; asked = ''; dances.all = null; dances.steps.clear(); dances.pieces.clear(); pictures.clear(); game = { tabs: [] }; if (kept.on) { tab = tabs()[0].id; renderOrbs(); renderTabs(); render(); } },
+    quiet() { trade.quiet(); risk = ''; sure = 0; place.quiet(); map.quiet(); verbs = null; told = null; status = null; sub = null; asked = ''; dances.all = null; dances.steps.clear(); dances.pieces.clear(); pictures.clear(); game = { tabs: [] }; if (kept.on) { tab = tabs()[0].id; renderOrbs(); renderTabs(); render(); } },
     /** The commands may be others now. */
     forget() { verbs = null; },
   };

@@ -98,6 +98,7 @@
 #include "core\modules\shadows\wall_projection.dm"
 #include "core\modules\shadows\hill_shade.dm"
 #include "core\modules\tech\tech_levels.dm"
+#include "core\modules\trade\trade_table.dm"
 #include "core\modules\vehicles\turn_swing.dm"
 #include "core\modules\vehicles\swing_helpers.dm"
 #include "core\modules\visibility\los_geometry.dm"

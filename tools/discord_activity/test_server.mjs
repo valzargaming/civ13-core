@@ -2174,6 +2174,33 @@ test('a dance shown before it is danced goes round and round, and moves every pi
   }
 });
 
+test('a trade: both sides are shown, and an agreement is only to what was seen for a moment', async t => {
+  const { createTrade, named, words } = await import('./public/trade.js');
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+  const sent = [], told = [], el = (tag, props = {}, ...kids) => ({ tag, ...props, kids }), button = (key, textContent, onclick, props) => ({ key, textContent, onclick, ...props });
+  const trade = createTrade({ send: i => sent.push(i), tell: text => told.push(text), changed() {}, el, button, itemButton: (key, item) => ({ key, item }) });
+  const axe = [4, 0, 'iron axe', 1, 0], logs = [5, 0, 'wood', 12, 0], view = { with: 'Ada', rev: 3, agreed: 0, they: 0, mine: [axe], theirs: [], goods: [logs] };
+  assert.equal(words([axe, logs]), 'iron axe, wood (12)');
+  assert.equal(named([axe, logs], 'the axe'), axe);
+  assert.equal(named([axe, logs], 'bread'), null);
+  assert.ok(!trade.typed('agree') && !trade.content().length, 'no trade, no words for it');
+  assert.equal(trade.hear(view), 1);
+  const agree = () => trade.content().find(n => n.key === 'trade:agree');
+  assert.ok(agree().disabled);
+  assert.ok(trade.typed('agree') && !sent.length, 'too soon');
+  t.mock.timers.tick(2100);
+  assert.ok(!agree().disabled);
+  trade.typed('agree'); trade.typed('offer wood'); trade.typed('take back axe'); trade.typed('offer bread');
+  assert.deepEqual(sent, [{ do: 'trade', act: 'agree', rev: 3 }, { do: 'trade', act: 'offer', id: 5 }, { do: 'trade', act: 'back', id: 4 }]);
+  assert.equal(told.at(-1), 'You have no bread to offer.');
+  assert.equal(trade.hear({ ...view, rev: 4, theirs: [logs], goods: [] }), 0);
+  assert.equal(told.at(-1), 'Ada offers wood (12).');
+  assert.ok(agree().disabled, 'a change has to be looked at');
+  assert.ok(!trade.typed('north'));
+  assert.equal(trade.hear([]), -1);
+  assert.ok(!trade.on);
+});
+
 test('the map: what was seen is remembered, a way is found over it, and a far walk goes stretch by stretch', async () => {
   const { Ground, leg } = await import('./public/map.js');
   const { parse, endings, createOrders } = await import('./public/orders.js');
@@ -2233,5 +2260,6 @@ test('the map: what was seen is remembered, a way is found over it, and a far wa
   assert.ok(!stopped.done);
   assert.deepEqual(stopped.said, ["You can't get to Old Mill the way you know."]);
   assert.deepEqual((await walk('go to old well')).said, ['You don\'t see "old well" here.']);
+  assert.deepEqual(playRequest({ op: 'input', inputs: [{ do: 'trade', act: 'offer', id: 7, who: 'me' }] }).inputs, [{ do: 'trade', act: 'offer', id: 7 }]);
   assert.deepEqual(playRequest({ op: 'input', inputs: [{ do: 'walkto', x: 4, y: 5, storey: -1, far: 1 }] }).inputs, [{ do: 'walkto', x: 4, y: 5, storey: -1 }]);
 });
