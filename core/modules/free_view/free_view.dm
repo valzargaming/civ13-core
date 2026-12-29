@@ -431,7 +431,6 @@ var/global/list/free_view_avg_colours = null
 	if (!owner)
 		return
 	hold = TRUE
-	pane = null
 	fit_view()
 	cover_edges()
 
@@ -526,7 +525,8 @@ var/global/list/free_view_avg_colours = null
 	return turned
 
 /datum/map_turn/free_view/on_waited(time)
-	return
+	fit_view()
+	cover_edges()
 
 /// Returns how much higher than its layer the client draws what an area wears near turf T: a layer for every 8192 rows from
 /// the map's south edge. Measured on 516.1694, the same whichever way the view faces.

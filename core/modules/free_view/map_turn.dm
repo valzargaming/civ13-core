@@ -25,8 +25,8 @@
 #define MAP_TURN_TILE 32
 #define MAP_TURN_SPLIT 90
 #define MAP_TURN_BLEND 15
-#define MAP_TURN_VIEW_MAX 41
-#define MAP_TURN_VIEW_TILT_MAX 47
+#define MAP_TURN_VIEW_MAX 49
+#define MAP_TURN_VIEW_TILT_MAX 59
 #define MAP_TURN_SPARE 3
 #define MAP_TURN_SWEEP 2
 #define MAP_TURN_SETTLE 1
@@ -203,7 +203,8 @@
 
 /// Returns the grown view ("WxH") covering view (and optional pane tiles) at any turn and squash,
 /// preserving odd/even parity on each axis so the center tile stays centered, or null if past max.
-/proc/map_turn_grown_view(view, list/pane = null, squash = 1, spare = MAP_TURN_SPARE, max_flat = MAP_TURN_VIEW_MAX, max_tilt = MAP_TURN_VIEW_TILT_MAX)
+/// When clamp_max is TRUE, clamps oversized dimensions down to the cap instead of returning null.
+/proc/map_turn_grown_view(view, list/pane = null, squash = 1, spare = MAP_TURN_SPARE, max_flat = MAP_TURN_VIEW_MAX, max_tilt = MAP_TURN_VIEW_TILT_MAX, clamp_max = FALSE)
 	var/list/V = map_turn_view_size(view)
 	var/w = V[1]
 	var/h = V[2]
@@ -218,8 +219,18 @@
 		if ((n - V[i]) % 2)
 			n++
 		out += n
-	if (max(out[1], out[2]) > (squash == 1 ? max_flat : max_tilt))
-		return null
+	var/cap = (squash == 1 ? max_flat : max_tilt)
+	if (max(out[1], out[2]) > cap)
+		if (!clamp_max)
+			return null
+		for (var/i in 1 to 2)
+			if (out[i] > cap)
+				var/n = cap
+				if ((n - V[i]) % 2)
+					n--
+				out[i] = max(V[i], n)
+		if (out[1] <= V[1] && out[2] <= V[2])
+			return null
 	return "[out[1]]x[out[2]]"
 
 /// Returns the pixels added on each side by a grown view, as list(pad_x, pad_y).
@@ -409,12 +420,14 @@
 	return list((tx - 1) * MAP_TURN_TILE + px, (ty - 1) * MAP_TURN_TILE + py)
 
 /// Maps screen pixel (sx, sy) of view turned angle degrees clockwise to list(dx_tiles, dy_tiles, icon_x, icon_y) from eye.
-/proc/map_turn_tile(sx, sy, view, angle = 0, cam_x = 0, cam_y = 0, pivot_x = 0, pivot_y = 0, back_x = 0, back_y = 0)
+/proc/map_turn_tile(sx, sy, view, angle = 0, cam_x = 0, cam_y = 0, pivot_x = 0, pivot_y = 0, back_x = 0, back_y = 0, squash = 1)
 	var/list/V = map_turn_view_size(view)
 	var/w = V[1] * MAP_TURN_TILE
 	var/h = V[2] * MAP_TURN_TILE
 	var/px = sx - 0.5 - w / 2 - back_x
 	var/py = sy - 0.5 - h / 2 - back_y
+	if (squash && squash != 1)
+		py /= squash
 	var/c = cos(angle)
 	var/s = sin(angle)
 	var/wx = px * c - py * s + pivot_x
@@ -433,13 +446,27 @@
 	return dx >= -left && dx <= V[1] - left - 1 && dy >= -down && dy <= V[2] - down - 1
 
 /// Returns the turf under screen pixel (sx, sy) for an eye on turf eye, or null if outside view.
-/proc/map_turn_turf(turf/eye, sx, sy, view, angle = 0, cam_x = 0, cam_y = 0, pivot_x = 0, pivot_y = 0, back_x = 0, back_y = 0)
+/proc/map_turn_turf(turf/eye, sx, sy, view, angle = 0, cam_x = 0, cam_y = 0, pivot_x = 0, pivot_y = 0, back_x = 0, back_y = 0, squash = 1, quarter = 0)
 	if (!isturf(eye))
 		return null
-	var/list/at = map_turn_tile(sx, sy, view, angle, cam_x, cam_y, pivot_x, pivot_y, back_x, back_y)
+	var/list/at = map_turn_tile(sx, sy, view, angle, cam_x, cam_y, pivot_x, pivot_y, back_x, back_y, squash)
 	if (!map_turn_sent(at[1], at[2], view))
 		return null
-	return locate(eye.x + at[1], eye.y + at[2], eye.z)
+	var/dx = at[1]
+	var/dy = at[2]
+	var/wx = dx
+	var/wy = dy
+	switch (map_turn_angle_norm(quarter))
+		if (90)
+			wx = dy
+			wy = -dx
+		if (180)
+			wx = -dx
+			wy = -dy
+		if (270)
+			wx = -dy
+			wy = dx
+	return locate(eye.x + wx, eye.y + wy, eye.z)
 
 /// Returns TRUE when object could be drawn over turf T within reach tiles (0 for turfs).
 /proc/map_turn_near(atom/object, turf/T, reach = 1)
@@ -482,10 +509,10 @@
 
 /// Resolves a pointer event at (sx, sy) for viewer whose eye is on turf eye.
 /// Returns list("verdict", "seen", "flat", "target", "moved", "icon_x", "icon_y").
-/proc/map_turn_resolve(mob/viewer, turf/eye, view, angle, clicks, cam_x, cam_y, atom/object, sx, sy, pivot_x = 0, pivot_y = 0, back_x = 0, back_y = 0, reach = 1, list/extra = null)
-	var/list/at = map_turn_tile(sx, sy, view, angle, cam_x, cam_y, pivot_x, pivot_y, back_x, back_y)
-	var/turf/seen = map_turn_turf(eye, sx, sy, view, angle, cam_x, cam_y, pivot_x, pivot_y, back_x, back_y)
-	var/turf/flat = map_turn_turf(eye, sx, sy, view, 0, cam_x, cam_y)
+/proc/map_turn_resolve(mob/viewer, turf/eye, view, angle, clicks, cam_x, cam_y, atom/object, sx, sy, pivot_x = 0, pivot_y = 0, back_x = 0, back_y = 0, reach = 1, list/extra = null, squash = 1, quarter = 0)
+	var/list/at = map_turn_tile(sx, sy, view, angle, cam_x, cam_y, pivot_x, pivot_y, back_x, back_y, squash)
+	var/turf/seen = map_turn_turf(eye, sx, sy, view, angle, cam_x, cam_y, pivot_x, pivot_y, back_x, back_y, squash, quarter)
+	var/turf/flat = map_turn_turf(eye, sx, sy, view, 0, cam_x, cam_y, 0, 0, 0, 0, 1, quarter)
 	var/verdict = map_turn_verdict(object, seen, flat, reach)
 	var/atom/target = object
 	if (clicks == "server" || (clicks == "auto" && verdict == "flat"))
@@ -916,7 +943,7 @@
 	var/cur_view = get_view_string()
 	var/still_grown = grown_view && map_turn_same_view(cur_view, grown_view)
 	var/seen = still_grown ? base_view : cur_view
-	var/target = map_turn_grown_view(seen, pane, owner.view_squash)
+	var/target = map_turn_grown_view(seen, pane, owner.view_squash, MAP_TURN_SPARE, MAP_TURN_VIEW_MAX, MAP_TURN_VIEW_TILT_MAX, TRUE)
 	if (still_grown && map_turn_same_view(target, grown_view))
 		return
 	var/was = grown_view
@@ -1049,21 +1076,35 @@
 	if (click_exempt(object))
 		return null
 	var/now = angle_now()
-	if (!now)
+	var/squash = owner.view_squash || 1
+	var/quarter = map_turn_dir2angle(owner.dir)
+	if (!now && squash == 1 && !(quarter && clicks == "server"))
 		return null
 	var/turf/eye = map_turn_atom_turf(owner.eye)
 	if (!eye)
 		return null
 	var/list/cam = camera()
+	var/cx = cam[1]
+	var/cy = cam[2]
+	switch (quarter)
+		if (90)
+			cx = -cam[2]
+			cy = cam[1]
+		if (180)
+			cx = -cam[1]
+			cy = -cam[2]
+		if (270)
+			cx = cam[2]
+			cy = -cam[1]
 	var/share = map_turn_share(now, pivot_x, pivot_y, back_x, back_y)
 	var/list/left = left_at()
 	var/cur_view = get_view_string()
 	var/list/extra = null
 	if (clicks != "client")
-		var/turf/seen = map_turn_turf(eye, sx, sy, cur_view, now, cam[1], cam[2], pivot_x * share, pivot_y * share, left[1] * share, left[2] * share)
+		var/turf/seen = map_turn_turf(eye, sx, sy, cur_view, now, cx, cy, pivot_x * share, pivot_y * share, left[1] * share, left[2] * share, squash, quarter)
 		if (seen)
 			extra = extra_click_targets(seen)
-	return map_turn_resolve(owner.mob, eye, cur_view, now, clicks, cam[1], cam[2], object, sx, sy, pivot_x * share, pivot_y * share, left[1] * share, left[2] * share, click_reach(object), extra)
+	return map_turn_resolve(owner.mob, eye, cur_view, now, clicks, cx, cy, object, sx, sy, pivot_x * share, pivot_y * share, left[1] * share, left[2] * share, click_reach(object), extra, squash, quarter)
 
 /// Checks a click or press; returns null to keep it as-is, or list(target, updated_params) to remap.
 /datum/map_turn/proc/click(atom/object, params, count = TRUE)
