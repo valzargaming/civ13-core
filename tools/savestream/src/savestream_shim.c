@@ -95,9 +95,27 @@ static void text_put(text_t *b, const void *d, size_t n) {
 	memcpy(b->p + b->n, d, n); b->n += n;
 }
 static void text_str(text_t *b, const char *s) { text_put(b, s, strlen(s)); }
+static size_t digits(char *out, unsigned long n) {
+	char h[24]; size_t k = 0;
+	do h[k++] = (char)('0' + n % 10); while (n /= 10);
+	for (size_t i = 0; i < k; i++) out[i] = h[k - 1 - i];
+	return k;
+}
 static void text_head(text_t *b, char kind, size_t n, char stop) {
-	char h[32]; int k = snprintf(h, sizeof h, "%c%lu%c", kind, (unsigned long)n, stop);
-	text_put(b, h, (size_t)k);
+	char h[32]; h[0] = kind;
+	size_t k = 1 + digits(h + 1, (unsigned long)n);
+	h[k++] = stop;
+	text_put(b, h, k);
+}
+/* F<number>; as "%.9g" writes it. Most are whole numbers, which printf takes ten times as long over. */
+static size_t number_text(char h[40], float f) {
+	if ((f >= 1 && f < 1e9f && f == (float)(unsigned long)f) || (f == 0 && 1 / f > 0)) {
+		h[0] = 'F';
+		size_t k = 1 + digits(h + 1, (unsigned long)f);
+		h[k++] = ';'; h[k] = 0;
+		return k;
+	}
+	return (size_t)snprintf(h, 40, "F%.9g;", (double)f);
 }
 /* Records the game's own values were written to, sent ahead of the session's next batch. */
 static text_t waiting[MAX_SESSIONS];
@@ -613,8 +631,8 @@ static int put_plain(text_t *b, const bval *v) {
 		float f = v->data.num;
 		if (f != f) { text_str(b, "Fnan;"); return 1; }
 		if (f - f != 0) { text_str(b, f > 0 ? "Finf;" : "F-inf;"); return 1; }
-		char h[40]; int k = snprintf(h, sizeof h, "F%.9g;", (double)f);
-		text_put(b, h, (size_t)k);
+		char h[40]; size_t k = number_text(h, f);
+		text_put(b, h, k);
 		return 1;
 	}
 	if (v->type != B_STR && !path_type(v->type)) return 0;
@@ -690,7 +708,7 @@ static session_t *session_value(const bval *v) {
 	int id = (int)v->data.num;
 	return id < 1 || id > MAX_SESSIONS || !sessions[id - 1].used ? NULL : &sessions[id - 1];
 }
-static u4c name_name, name_type;
+static u4c name_name, name_type, matrix_words[6];
 static void forget_words(void);
 static void things_forget(void);
 
@@ -702,6 +720,7 @@ NATIVE(savestream_tables_reset) {
 	for (u4c i = 0; i < table_count; i++) { for (u4c k = 0; k < tables[i].n; k++) free(tables[i].f[k].text); free(tables[i].f); free(tables[i].hash); }
 	table_count = 0;
 	name_name = name_type = 0;
+	memset(matrix_words, 0, sizeof matrix_words);
 	forget_words();
 	things_forget();
 	for (int i = 0; i < MAX_SESSIONS; i++) waiting[i].n = 0;
@@ -761,9 +780,10 @@ static bval name_value(u4c id) { bval v; memset(&v, 0, sizeof v); v.type = B_STR
 /* A matrix that moves nothing: it reads 1 0 0, 0 1 0. */
 static int is_identity(const bval *m) {
 	static const char *const parts[6] = { "a", "b", "c", "d", "e", "f" };
+	if (!matrix_words[5]) for (int i = 0; i < 6; i++) matrix_words[i] = eng.add_str(parts[i]);
 	for (int i = 0; i < 6; i++) {
 		bval x;
-		if (!eng.read_var(m, eng.str_id(parts[i]), &x)) return 0;
+		if (!eng.read_var(m, matrix_words[i], &x)) return 0;
 		int as_should = x.type == B_NUM && x.data.num == (i == 0 || i == 4 ? 1.0f : 0.0f);
 		drop(&x);
 		if (!as_should) return 0;

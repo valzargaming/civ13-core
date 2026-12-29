@@ -224,8 +224,9 @@ static int on_level(const bval *a) {
 }
 
 static void put_link(text_t *b, const char *kind, u4c id) {
-	char h[64]; int k = snprintf(h, sizeof h, "L2;S4:kind=S%u:%sS3:ref=F%.9g;", (unsigned)strlen(kind), kind, (double)id);
-	text_put(b, h, (size_t)k);
+	char h[40];
+	text_str(b, "L2;S4:kind="); text_head(b, 'S', strlen(kind), ':'); text_str(b, kind);
+	text_str(b, "S3:ref="); text_put(b, h, number_text(h, (float)id));
 }
 static void put_turf(text_t *b, const bval *t) {
 	char h[120];
@@ -233,8 +234,10 @@ static void put_turf(text_t *b, const bval *t) {
 	text_put(b, h, (size_t)k);
 }
 static void put_entry_path(u4c id, const char *name, size_t n) {
-	char h[60]; int k = snprintf(h, sizeof h, "/entries/%lu/%lu", (unsigned long)((id - 1) / 512), (unsigned long)id);
-	put_path(walk.b, h, (size_t)k, name, n);
+	char h[60] = "/entries/";
+	size_t k = 9 + digits(h + 9, (unsigned long)((id - 1) / 512));
+	h[k++] = '/'; k += digits(h + k, (unsigned long)id);
+	put_path(walk.b, h, k, name, n);
 }
 
 static long put_thing(const bval *a, int inside, u4c given);
