@@ -25,10 +25,10 @@
 // Scaling and seamless tiling geometry for 128x128 fog textures.
 #define FOG_VIEW_MIST_SCALE 6
 #define FOG_VIEW_FOG_SCALE 10
-#define FOG_VIEW_WISP_A_SCALE 10
-#define FOG_VIEW_WISP_B_SCALE 12
+#define FOG_VIEW_WISP_A_SCALE 12
+#define FOG_VIEW_WISP_B_SCALE 14
 #define FOG_VIEW_BEAM_SCALE 6
-#define FOG_VIEW_WISP_PERIOD 32
+#define FOG_VIEW_WISP_PERIOD 64
 
 // Seamless drift loop bounds (deciseconds per full tile period).
 #define FOG_VIEW_DRIFT_MIN_TIME 90
