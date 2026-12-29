@@ -4109,6 +4109,9 @@ var/global/smoke_failed = FALSE
 	var/fv_grown = map_turn_grown_view("15x15")
 	var/fv_grown_tilt = map_turn_grown_view("15x15", null, TILT_SQUASH)
 	smoke_check(fv_grown == "25x25" && fv_grown_tilt == "33x33" && map_turn_grown_from(fv_grown, "15x15") && isnull(map_turn_grown_view("41x41")), "map_turn_grown_view computes odd/even parity diagonal views and enforces caps")
+	smoke_check(map_turn_grown_view("41x41", null, 1, MAP_TURN_SPARE, MAP_TURN_VIEW_MAX, MAP_TURN_VIEW_TILT_MAX, TRUE) == "49x49" && map_turn_grown_view("40x30", null, TILT_SQUASH, MAP_TURN_SPARE, MAP_TURN_VIEW_MAX, MAP_TURN_VIEW_TILT_MAX, TRUE) == "58x58", "map_turn_grown_view clamp_max preserves parity up to cap")
+	var/list/fv_tile_sq = map_turn_tile(48, 48 + round(32 * TILT_SQUASH), "3x3", 0, 0, 0, 0, 0, 0, 0, TILT_SQUASH)
+	smoke_check(fv_tile_sq[1] == 0 && fv_tile_sq[2] == 1, "map_turn_tile un-squashes vertical offset when tilted")
 	var/list/fv_pad = map_turn_pad("15x15", fv_grown)
 	smoke_check(fv_pad[1] == 160 && fv_pad[2] == 160, "map_turn_pad returns per-side pixel padding")
 	smoke_check(abs(map_turn_zoom("15x15", "960x960", "960x960") - 2) < 0.001 && map_turn_pane("960x480", 32)[1] == 30, "map_turn_zoom and map_turn_pane compute stretch zoom and visible tiles")
@@ -4135,6 +4138,10 @@ var/global/smoke_failed = FALSE
 	smoke_check(mt_res["seen"] == mt_north && mt_res["flat"] == mt_east && mt_res["verdict"] == "flat" && mt_res["target"] == mt_item && mt_res["moved"], "map_turn_resolve remaps flat-resolved clicks onto the rotated tile target")
 	var/list/mt_res_client = map_turn_resolve(null, mt_eye, "3x3", 90, "client", 0, 0, mt_east, 80, 48)
 	smoke_check(mt_res_client["target"] == mt_east && !mt_res_client["moved"], "map_turn_resolve leaves clicks untouched in client mode")
+	var/turf/mt_south = locate(2, 1, 1)
+	var/turf/mt_west = locate(1, 2, 1)
+	// Screen pixel (80, 48) is (+1, 0) from center in screen space.
+	smoke_check(map_turn_turf(mt_eye, 80, 48, "3x3", 0, 0, 0, 0, 0, 0, 0, 1, 0) == mt_east && map_turn_turf(mt_eye, 80, 48, "3x3", 0, 0, 0, 0, 0, 0, 0, 1, 90) == mt_south && map_turn_turf(mt_eye, 80, 48, "3x3", 0, 0, 0, 0, 0, 0, 0, 1, 180) == mt_west && map_turn_turf(mt_eye, 80, 48, "3x3", 0, 0, 0, 0, 0, 0, 0, 1, 270) == mt_north, "map_turn_turf maps screen offsets back to world turfs across all four quarters")
 	qdel(mt_item)
 
 	// /datum/map_turn controller: plane masters (/atom/movable), HUD shift/restore, press/take_pressed ref safety, Destroy cleanup.

@@ -84,8 +84,8 @@
 #define MAP_TURN_TILE 32 // pixels per tile
 #define MAP_TURN_SPLIT 90 // turns larger than this go through their midpoint
 #define MAP_TURN_BLEND 15 // degrees of turn over which pivot shift blends in
-#define MAP_TURN_VIEW_MAX 41 // max grown view side in tiles when flat
-#define MAP_TURN_VIEW_TILT_MAX 47 // max grown view side in tiles when tilted
+#define MAP_TURN_VIEW_MAX 49 // max grown view side in tiles when flat
+#define MAP_TURN_VIEW_TILT_MAX 59 // max grown view side in tiles when tilted
 #define MAP_TURN_SPARE 3 // spare tiles past the view diagonal
 #define MAP_TURN_SWEEP 2 // deciseconds between HUD edge-shift sweeps while grown
 #define MAP_TURN_SETTLE 1 // deciseconds given for a grown view to reach the client before turning
