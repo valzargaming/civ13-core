@@ -114,14 +114,14 @@ class Helper:
     def close(self) -> None:
         try:
             self.request("Q")
-        except (RuntimeError, BrokenPipeError):
+        except (RuntimeError, OSError):
             pass
         self.proc.wait(timeout=10)
         for stream in (self.proc.stdin, self.proc.stdout):
             if stream:
                 try:
                     stream.close()
-                except BrokenPipeError:
+                except OSError:
                     pass
 
 
