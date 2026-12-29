@@ -655,9 +655,12 @@ var/global/persistence_scratch_sweep_pending = FALSE
 	var/prefix = "[path]/"
 	var/prefix_length = length(prefix)
 	var/start = seek(path)
-	while (TRUE)
+	var/max_batches = 65536
+	var/finished = FALSE
+	for (var/batch_iter = 0, batch_iter < max_batches, batch_iter++)
 		var/list/nodes = iterate(start, batch_size)
 		if (!nodes.len)
+			finished = TRUE
 			break
 		for (var/i = 1, i <= nodes.len, i += 2)
 			var/node = nodes[i]
@@ -665,8 +668,12 @@ var/global/persistence_scratch_sweep_pending = FALSE
 				return found_nodes
 			found_nodes += node
 			found_nodes += list(nodes[i + 1])
+		if (!isnum(next_index) || next_index <= start)
+			CRASH("stream subtree cursor did not advance at [path]: start=[start] next=[next_index]")
 		start = next_index
 		batch_size = min(batch_size * 2, 512)
+	if (!finished)
+		CRASH("stream subtree exceeded batch limit at [path]")
 	return found_nodes
 
 // Builds the subtree at base (or, with first and last, base's numeric
@@ -994,14 +1001,16 @@ var/global/persistence_scratch_sweep_pending = FALSE
 		if (copytext(body, position, position + 1) == "\"")
 			field_value = ""
 			position++
-			while (TRUE)
-				if (position > body_length)
-					return null
+			var/closed = FALSE
+			while (position <= body_length)
 				var/character = copytext(body, position, position + 1)
 				if (character == "\"")
 					position++
+					closed = TRUE
 					break
 				if (character == "\\")
+					if (position + 1 > body_length)
+						return null
 					var/escaped = copytext(body, position + 1, position + 2)
 					switch (escaped)
 						if ("\"", "\\", "\[", "]")
@@ -1013,6 +1022,8 @@ var/global/persistence_scratch_sweep_pending = FALSE
 					position++
 				field_value += character
 				position++
+			if (!closed)
+				return null
 		else
 			var/stop = findtext(body, ", ", position)
 			var/number_text = copytext(body, position, stop ? stop : 0)

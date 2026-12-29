@@ -76,18 +76,28 @@ static void resolve_path(const char *in, char *out, size_t outlen);
 static char *ret; static size_t ret_cap;
 
 static char *set_ret(const char *d, size_t n) {
-	if (n + 1 > ret_cap) { size_t cap = ret_cap ? ret_cap : 256; while (cap < n + 1) cap *= 2; char *p = realloc(ret, cap); if (!p) return (char *)"ERR:out of memory"; ret = p; ret_cap = cap; }
-	memcpy(ret, d, n); ret[n] = 0; return ret;
+	if (n > SAVESTREAM_MAX_PIPE_MSG) return (char *)"ERR:reply too large";
+	if (n + 1 > ret_cap) {
+		size_t cap = ret_cap ? ret_cap : 256;
+		while (cap < n + 1) { if (cap > SIZE_MAX / 2) { cap = n + 1; break; } cap *= 2; }
+		char *p = realloc(ret, cap);
+		if (!p) return (char *)"ERR:out of memory";
+		ret = p; ret_cap = cap;
+	}
+	if (n) memcpy(ret, d, n);
+	ret[n] = 0; return ret;
 }
 static char *ret_str(const char *s) { return set_ret(s, strlen(s)); }
 
 /* A growing text buffer. */
 typedef struct { char *p; size_t n, cap; int failed; } text_t;
 static void text_put(text_t *b, const void *d, size_t n) {
-	if (b->failed) return;
-	if (b->n + n + 1 > b->cap) {
+	if (b->failed || !n) return;
+	if (n > SIZE_MAX - 1 - b->n) { b->failed = 1; return; }
+	size_t need = b->n + n + 1;
+	if (need > b->cap) {
 		size_t cap = b->cap ? b->cap : 65536;
-		while (cap < b->n + n + 1) cap *= 2;
+		while (cap < need) { if (cap > SIZE_MAX / 2) { cap = need; break; } cap *= 2; }
 		char *p = realloc(b->p, cap);
 		if (!p) { b->failed = 1; return; }
 		b->p = p; b->cap = cap;
@@ -109,7 +119,9 @@ static void text_head(text_t *b, char kind, size_t n, char stop) {
 }
 /* F<number>; as "%.9g" writes it. Most are whole numbers, which printf takes ten times as long over. */
 static size_t number_text(char h[40], float f) {
-	if ((f >= 1 && f < 1e9f && f == (float)(unsigned long)f) || (f == 0 && 1 / f > 0)) {
+	uint32_t bits = 0;
+	memcpy(&bits, &f, sizeof bits);
+	if ((f >= 1 && f < 1e9f && f == (float)(unsigned long)f) || bits == 0u) {
 		h[0] = 'F';
 		size_t k = 1 + digits(h + 1, (unsigned long)f);
 		h[k++] = ';'; h[k] = 0;
@@ -153,6 +165,7 @@ static int recv_all(session_t *s, void *d, size_t n) {
 	return 1;
 }
 static int send_request(session_t *s, char op, const char *d, size_t n) {
+	if (n > SAVESTREAM_MAX_PIPE_MSG) return 0;
 	unsigned char h[5] = { (unsigned char)op, (unsigned char)n, (unsigned char)(n >> 8), (unsigned char)(n >> 16), (unsigned char)(n >> 24) };
 	return send_all(s, h, 5) && send_all(s, d, n);
 }
@@ -160,8 +173,16 @@ static int send_request(session_t *s, char op, const char *d, size_t n) {
 static char *read_reply(session_t *s) {
 	unsigned char h[4];
 	if (!recv_all(s, h, 4)) return NULL;
-	size_t n = h[0] | (size_t)h[1] << 8 | (size_t)h[2] << 16 | (size_t)h[3] << 24;
-	if (n + 1 > ret_cap) { size_t cap = ret_cap ? ret_cap : 256; while (cap < n + 1) cap *= 2; char *p = realloc(ret, cap); if (!p) return NULL; ret = p; ret_cap = cap; }
+	uint32_t len32 = (uint32_t)h[0] | (uint32_t)h[1] << 8 | (uint32_t)h[2] << 16 | (uint32_t)h[3] << 24;
+	if (len32 > SAVESTREAM_MAX_PIPE_MSG) return NULL;
+	size_t n = (size_t)len32;
+	if (n + 1 > ret_cap) {
+		size_t cap = ret_cap ? ret_cap : 256;
+		while (cap < n + 1) { if (cap > SIZE_MAX / 2) { cap = n + 1; break; } cap *= 2; }
+		char *p = realloc(ret, cap);
+		if (!p) return NULL;
+		ret = p; ret_cap = cap;
+	}
 	if (n && !recv_all(s, ret, n)) return NULL;
 	ret[n] = 0;
 	return ret;

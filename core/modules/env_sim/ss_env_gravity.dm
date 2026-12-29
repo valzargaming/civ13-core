@@ -140,7 +140,6 @@ var/global/datum/subsystem/env_gravity/SSenv_gravity
 	return moved_count
 
 /datum/subsystem/env_gravity/fire(resumed = FALSE)
-	SHOULD_NOT_SLEEP(TRUE)
 	if (core_hooks().save_in_progress() || core_hooks().load_in_progress())
 		return
 	if (!resumed)

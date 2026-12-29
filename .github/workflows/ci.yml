@@ -68,7 +68,9 @@ jobs:
       - name: Savestream C and Python tests
         run: |
           gcc --version
-          python3 -m unittest discover -s tools/savestream/tests -v
+          gcc -O2 -Wall -Wextra -Werror -fanalyzer -std=c99 -D_DEFAULT_SOURCE -D_GNU_SOURCE -o /tmp/savestream_helper_analyzer tools/savestream/src/savestream_helper.c -lm
+          gcc -O2 -Wall -Wextra -Werror -fanalyzer -std=c99 -D_DEFAULT_SOURCE -D_GNU_SOURCE -shared -fPIC -o /tmp/libsavestream_shim_analyzer.so tools/savestream/src/savestream_shim.c -ldl -pthread
+          SAVESTREAM_SANITIZE=1 python3 -m unittest discover -s tools/savestream/tests -v
 
       - name: Setup Node 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -129,9 +131,18 @@ jobs:
         working-directory: tools/sidecars/reactphp
         run: vendor/bin/phpunit --testdox
 
+  dreamchecker:
+    name: DreamChecker (zero diagnostics)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Run pinned dreamchecker on core.dme
+        run: python3 tools/ci/dreamchecker.py --output .ci/dreamchecker
+
   badge:
     name: Publish BYOND build badge
-    needs: [linux, windows, reactphp_sidecars]
+    needs: [linux, windows, reactphp_sidecars, dreamchecker]
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:

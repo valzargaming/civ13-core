@@ -115,6 +115,9 @@ var/global/datum/tech_levels/tech_levels_instance = null
 
 /// The scope for a thing or key, made on first use at the game's starting level.
 /datum/tech_levels/proc/scope(thing)
+#ifdef SPACEMAN_DMM
+	set SpacemanDMM_return_type = /datum/tech_scope
+#endif
 	var/key = scope_key(thing)
 	if (!scopes)
 		scopes = list()

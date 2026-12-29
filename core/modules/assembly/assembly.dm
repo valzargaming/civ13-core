@@ -258,8 +258,9 @@
 	S.mass = base_mass
 	if (islist(edges))
 		for (var/side in assembly_edge_sides())
-			if (islist(edges[side]))
-				LAZYSET(S.edges, side, edges[side].Copy())
+			var/list/edge_data = edges[side]
+			if (islist(edge_data))
+				LAZYSET(S.edges, side, edge_data.Copy())
 	if (islist(roof))
 		S.roof = roof.Copy()
 	if (islist(undercarriage))
@@ -593,10 +594,12 @@
 		slot_spec["skin"],
 		isnum(slot_spec["mass"]) ? slot_spec["mass"] : 0,
 	)
-	if (islist(slot_spec["capabilities"]))
-		P.capabilities = slot_spec["capabilities"].Copy()
-	if (islist(slot_spec["meta"]))
-		P.meta = slot_spec["meta"].Copy()
+	var/list/slot_caps_val = slot_spec["capabilities"]
+	if (islist(slot_caps_val))
+		P.capabilities = slot_caps_val.Copy()
+	var/list/slot_meta_val = slot_spec["meta"]
+	if (islist(slot_meta_val))
+		P.meta = slot_meta_val.Copy()
 	return P
 
 /// Populates this assembly cleanly from BP (the canonical single-compiler path).
@@ -632,8 +635,9 @@
 		C.base_mass = CS.mass
 		if (islist(CS.edges))
 			for (var/side in assembly_edge_sides())
-				if (islist(CS.edges[side]))
-					LAZYSET(C.edges, side, CS.edges[side].Copy())
+				var/list/cs_edge = CS.edges[side]
+				if (islist(cs_edge))
+					LAZYSET(C.edges, side, cs_edge.Copy())
 		if (islist(CS.roof))
 			C.roof = CS.roof.Copy()
 		if (islist(CS.undercarriage))

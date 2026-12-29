@@ -31,8 +31,11 @@ def build_helper(out_dir: Path | None = None) -> Path:
     out_dir = out_dir or Path(tempfile.mkdtemp(prefix="savestream-"))
     exe_name = "savestream_helper.exe" if os.name == "nt" else "savestream_helper"
     exe = out_dir / exe_name
-    cmd = [cc, "-O2", "-Wall", "-Wextra", "-std=c99", "-D_DEFAULT_SOURCE", "-D_GNU_SOURCE",
-           "-o", str(exe), str(SRC / "savestream_helper.c")]
+    sanitize = os.name != "nt" and os.environ.get("SAVESTREAM_SANITIZE") == "1"
+    cmd = [cc, "-O1" if sanitize else "-O2", "-Wall", "-Wextra", "-Werror", "-std=c99", "-D_DEFAULT_SOURCE", "-D_GNU_SOURCE"]
+    if sanitize:
+        cmd.extend(["-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"])
+    cmd.extend(["-o", str(exe), str(SRC / "savestream_helper.c")])
     if os.name == "nt":
         cmd.append("-lpsapi")
     else:
@@ -87,7 +90,14 @@ def subtree(base: str, text: str) -> str:
 
 class Helper:
     def __init__(self, exe: Path, mode: str, file: Path, env: dict | None = None):
-        self.proc = subprocess.Popen([str(exe), mode, str(file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+        proc_env = dict(os.environ if env is None else env)
+        if os.name != "nt" and os.environ.get("SAVESTREAM_SANITIZE") == "1":
+            proc_env.setdefault("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1")
+            if "LD_PRELOAD" in proc_env:
+                opts = proc_env.get("ASAN_OPTIONS", "")
+                if "verify_asan_link_order" not in opts:
+                    proc_env["ASAN_OPTIONS"] = (opts + ":" if opts else "") + "verify_asan_link_order=0"
+        self.proc = subprocess.Popen([str(exe), mode, str(file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=proc_env)
 
     def request(self, op: str, payload: str | bytes = b"") -> bytes:
         if isinstance(payload, str):
@@ -104,12 +114,15 @@ class Helper:
     def close(self) -> None:
         try:
             self.request("Q")
-        except (RuntimeError, BrokenPipeError):
+        except (RuntimeError, OSError):
             pass
         self.proc.wait(timeout=10)
         for stream in (self.proc.stdin, self.proc.stdout):
             if stream:
-                stream.close()
+                try:
+                    stream.close()
+                except OSError:
+                    pass
 
 
 def parse_token(data: bytes, i: int = 0):

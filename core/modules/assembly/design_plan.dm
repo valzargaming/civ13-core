@@ -340,8 +340,10 @@
 	plan_id = data["plan_id"]
 	kind = istext(data["kind"]) ? data["kind"] : "generic"
 	name = istext(data["name"]) ? data["name"] : "Untitled"
-	site_meta = islist(data["site_meta"]) ? data["site_meta"].Copy() : null
-	meta = islist(data["meta"]) ? data["meta"].Copy() : null
+	var/list/raw_site_meta = data["site_meta"]
+	site_meta = islist(raw_site_meta) ? raw_site_meta.Copy() : null
+	var/list/raw_meta = data["meta"]
+	meta = islist(raw_meta) ? raw_meta.Copy() : null
 	var/raw_code = data["code"]
 	if (istext(raw_code) && length(raw_code))
 		if (copytext(raw_code, 1, length(ASSEMBLY_BLUEPRINT_PREFIX) + 2) == "[ASSEMBLY_BLUEPRINT_PREFIX]:")

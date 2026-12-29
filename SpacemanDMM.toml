@@ -1,0 +1,5 @@
+# Keep the keys in this file alphabetical please
+environment = "core.dme"
+
+[langserver]
+dreamchecker = true

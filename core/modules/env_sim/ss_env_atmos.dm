@@ -201,7 +201,6 @@ var/global/datum/subsystem/env_atmos/SSenv_atmos
 	return length(active_zones)
 
 /datum/subsystem/env_atmos/fire(resumed = FALSE)
-	SHOULD_NOT_SLEEP(TRUE)
 	if (core_hooks().save_in_progress() || core_hooks().load_in_progress())
 		return
 	if (!resumed)

@@ -12,7 +12,7 @@ src="$here/src"
 target="${1:-linux}"
 out="$here/bin/$target"
 mkdir -p "$out"
-cflags=(-O2 -Wall -Wextra -std=c99 -D_DEFAULT_SOURCE -D_GNU_SOURCE)
+cflags=(-O2 -Wall -Wextra -Werror -std=c99 -D_DEFAULT_SOURCE -D_GNU_SOURCE)
 case "$target" in
 linux)
 	gcc "${cflags[@]}" -m32 -shared -fPIC -fvisibility=hidden -o "$out/libsavestream.so" "$src/savestream_shim.c" -ldl -pthread

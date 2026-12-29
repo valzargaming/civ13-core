@@ -35,16 +35,21 @@ typedef struct { char *p; size_t n, cap; } buf_t;
 
 static void *xmalloc(size_t n) { void *p = malloc(n ? n : 1); if (!p) { fprintf(stderr, "savestream: out of memory\n"); exit(3); } return p; }
 static void *xrealloc(void *q, size_t n) { void *p = realloc(q, n ? n : 1); if (!p) { fprintf(stderr, "savestream: out of memory\n"); exit(3); } return p; }
-static char *xstrndup(const char *s, size_t n) { char *p = xmalloc(n + 1); memcpy(p, s, n); p[n] = 0; return p; }
+static char *xstrndup(const char *s, size_t n) { char *p = xmalloc(n + 1); if (n) memcpy(p, s, n); p[n] = 0; return p; }
 
 static void buf_reserve(buf_t *b, size_t extra) {
+	if (extra > SIZE_MAX - b->n) { fprintf(stderr, "savestream: buffer size overflow\n"); exit(3); }
 	if (b->n + extra <= b->cap) return;
+	size_t need = b->n + extra;
 	size_t cap = b->cap ? b->cap : 256;
-	while (cap < b->n + extra) cap *= 2;
+	while (cap < need) {
+		if (cap > SIZE_MAX / 2) { cap = need; break; }
+		cap *= 2;
+	}
 	b->p = xrealloc(b->p, cap);
 	b->cap = cap;
 }
-static void buf_put(buf_t *b, const void *d, size_t n) { buf_reserve(b, n); memcpy(b->p + b->n, d, n); b->n += n; }
+static void buf_put(buf_t *b, const void *d, size_t n) { if (!n) return; buf_reserve(b, n); memcpy(b->p + b->n, d, n); b->n += n; }
 static void buf_byte(buf_t *b, int c) { unsigned char ch = (unsigned char)c; buf_put(b, &ch, 1); }
 static void buf_str(buf_t *b, const char *s) { buf_put(b, s, strlen(s)); }
 static void buf_fmt(buf_t *b, const char *fmt, ...) {
@@ -414,7 +419,7 @@ static int skip_raw(cursor_t *c) {
 		}
 		if (ch == '"') {
 			c->p++;
-			while (c->p < c->end && *c->p != '"') { if (*c->p == '\\') c->p++; c->p++; }
+			while (c->p < c->end && *c->p != '"') { if (*c->p == '\\' && c->p + 1 < c->end) c->p++; c->p++; }
 			if (c->p >= c->end) return fail(c, "unterminated string");
 			c->p++; continue;
 		}
@@ -426,7 +431,8 @@ static int skip_raw(cursor_t *c) {
 	return depth == 0 ? 1 : fail(c, "unbalanced raw value");
 }
 
-static int parse_sf_value(cursor_t *c, value_t *v);
+static int parse_sf_value_depth(cursor_t *c, value_t *v, int depth);
+static int parse_sf_value(cursor_t *c, value_t *v) { return parse_sf_value_depth(c, v, 0); }
 
 static int parse_sf_string(cursor_t *c, value_t *v) {
 	buf_t b = {0};
@@ -455,6 +461,7 @@ static int parse_sf_filedata(cursor_t *c, value_t *v) {
 	if (c->p >= c->end || *c->p != '"') return fail(c, "filedata params");
 	const char *ps = ++c->p;
 	while (c->p < c->end && *c->p != '"') c->p++;
+	if (c->p >= c->end) return fail(c, "unterminated filedata");
 	const char *pe = c->p++;
 	skip_ws(c);
 	if (c->p >= c->end || *c->p != ',') return fail(c, "filedata comma");
@@ -475,8 +482,9 @@ static int parse_sf_filedata(cursor_t *c, value_t *v) {
 	return 1;
 }
 
-static int parse_sf_value(cursor_t *c, value_t *v) {
+static int parse_sf_value_depth(cursor_t *c, value_t *v, int depth) {
 	memset(v, 0, sizeof *v);
+	if (depth > SAVESTREAM_MAX_VALUE_DEPTH) return fail(c, "value too deep");
 	skip_ws(c);
 	if (c->p >= c->end) return fail(c, "missing value");
 	char ch = *c->p;
@@ -505,10 +513,10 @@ static int parse_sf_value(cursor_t *c, value_t *v) {
 		for (;;) {
 			if (v->count == cap) { cap = cap ? cap * 2 : 4; v->items = xrealloc(v->items, cap * sizeof *v->items); }
 			item_t *it = &v->items[v->count]; memset(it, 0, sizeof *it);
-			if (!parse_sf_value(c, &it->key)) return 0;
+			if (!parse_sf_value_depth(c, &it->key, depth + 1)) return 0;
 			v->count++;
 			skip_ws(c);
-			if (c->p < c->end && *c->p == '=') { c->p++; it->has_assoc = 1; if (!parse_sf_value(c, &it->assoc)) return 0; skip_ws(c); }
+			if (c->p < c->end && *c->p == '=') { c->p++; it->has_assoc = 1; if (!parse_sf_value_depth(c, &it->assoc, depth + 1)) return 0; skip_ws(c); }
 			if (c->p < c->end && *c->p == ',') { c->p++; continue; }
 			if (c->p < c->end && *c->p == ')') { c->p++; return 1; }
 			return fail(c, "list separator");
@@ -527,15 +535,21 @@ static int parse_sf_value(cursor_t *c, value_t *v) {
 
 static int read_len(cursor_t *c, char term, size_t *out) {
 	size_t n = 0; int digits = 0;
-	while (c->p < c->end && *c->p >= '0' && *c->p <= '9') { n = n * 10 + (size_t)(*c->p - '0'); c->p++; digits++; }
+	while (c->p < c->end && *c->p >= '0' && *c->p <= '9') {
+		size_t d = (size_t)(*c->p - '0');
+		if (n > (SIZE_MAX - d) / 10) return fail(c, "length overflow");
+		n = n * 10 + d;
+		c->p++; digits++;
+	}
 	if (!digits || c->p >= c->end || *c->p != term) return fail(c, "bad length");
 	c->p++;
 	if ((size_t)(c->end - c->p) < n && term == ':') return fail(c, "truncated token");
 	*out = n; return 1;
 }
 
-static int parse_wire(cursor_t *c, value_t *v) {
+static int parse_wire_depth(cursor_t *c, value_t *v, int depth) {
 	memset(v, 0, sizeof *v);
+	if (depth > SAVESTREAM_MAX_VALUE_DEPTH) return fail(c, "value too deep");
 	if (c->p >= c->end) return fail(c, "missing token");
 	char t = *c->p++;
 	size_t n;
@@ -577,7 +591,7 @@ static int parse_wire(cursor_t *c, value_t *v) {
 		if (!read_len(c, ':', &n)) return 0;
 		cursor_t sub = { c->p, c->p + n, {0} };
 		c->p += n;
-		if (!parse_sf_value(&sub, v)) { snprintf(c->err, sizeof c->err, "%s", sub.err); return 0; }
+		if (!parse_sf_value_depth(&sub, v, depth)) { snprintf(c->err, sizeof c->err, "%s", sub.err); return 0; }
 		skip_ws(&sub);
 		if (sub.p < sub.end) {
 			/* Child lines (saved objects): keep the whole text raw. */
@@ -588,14 +602,15 @@ static int parse_wire(cursor_t *c, value_t *v) {
 	}
 	case 'L': {
 		if (!read_len(c, ';', &n)) return 0;
+		if (n > (size_t)(c->end - c->p) / 2 || n > SIZE_MAX / sizeof *v->items) return fail(c, "truncated list");
 		v->kind = 'l'; v->count = 0;
 		v->items = n ? xmalloc(n * sizeof *v->items) : NULL;
 		for (size_t i = 0; i < n; i++) {
 			item_t *it = &v->items[i]; memset(it, 0, sizeof *it);
-			if (!parse_wire(c, &it->key)) return 0;
+			if (!parse_wire_depth(c, &it->key, depth + 1)) return 0;
 			v->count++;
 			if (c->p >= c->end) return fail(c, "truncated list");
-			if (*c->p == '=') { c->p++; it->has_assoc = 1; if (!parse_wire(c, &it->assoc)) return 0; }
+			if (*c->p == '=') { c->p++; it->has_assoc = 1; if (!parse_wire_depth(c, &it->assoc, depth + 1)) return 0; }
 			else if (*c->p == '.') c->p++;
 			else return fail(c, "bad list item");
 		}
@@ -605,6 +620,8 @@ static int parse_wire(cursor_t *c, value_t *v) {
 	c->p--;
 	return fail(c, "unknown token");
 }
+
+static int parse_wire(cursor_t *c, value_t *v) { return parse_wire_depth(c, v, 0); }
 
 static void emit_value_bin(buf_t *b, const value_t *v) {
 	buf_byte(b, v->kind);
@@ -2193,6 +2210,7 @@ static int serve(int write_mode) {
 		unsigned char h[5];
 		if (!read_exact(h, 5)) break; /* parent went away */
 		uint32_t len = h[1] | (uint32_t)h[2] << 8 | (uint32_t)h[3] << 16 | (uint32_t)h[4] << 24;
+		if (len > SAVESTREAM_MAX_PIPE_MSG) break;
 		payload.n = 0; buf_reserve(&payload, (size_t)len + 1);
 		if (len && !read_exact(payload.p, len)) break;
 		payload.n = len; payload.p[len] = 0;
@@ -2237,15 +2255,16 @@ static int serve(int write_mode) {
 			if (write_mode) { reply_str("ERR:not reading"); break; }
 			unsigned long long start = 0, max = 0;
 			if (sscanf(payload.p, "%llu;%llu", &start, &max) != 2 || !max) { reply_str("ERR:usage start;max"); break; }
+			uint64_t end = (start >= rcount) ? start : ((max > rcount - start) ? rcount : start + max);
 			uint64_t i = start;
 			buf_t body = {0};
-			for (; i < rcount && i < start + max; i++) {
+			for (; i < rcount && i < end; i++) {
 				size_t plen = strlen(rpaths[i]);
 				emit_wire_string(&body, 'W', rpaths[i], plen);
 				fseeko(in_file, (int64_t)roffs[i], SEEK_SET);
 				if (!emit_value_wire(&body)) break;
 			}
-			if (i < rcount && i < start + max) { reply_str("ERR:corrupt value"); free(body.p); break; }
+			if (i < rcount && i < end) { reply_str("ERR:corrupt value"); free(body.p); break; }
 			buf_fmt(&reply, "%llu;", (unsigned long long)i);
 			buf_put(&reply, body.p, body.n);
 			free(body.p);

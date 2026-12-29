@@ -690,7 +690,10 @@
 				if (!(ku in neighbors[kv]))
 					neighbors[kv] += ku
 		// Edmonds-Karp augmenting-path loop from super_src to super_snk.
-		while (TRUE)
+		// Theoretical upper bound is O(V * E); enforce an explicit finite cap so
+		// floating-point residual drift cannot spin indefinitely.
+		var/max_augments = max(64, (neighbors.len + 2) * max(1, edge_count + neighbors.len + 2))
+		for (var/augment_iter = 0, augment_iter < max_augments, augment_iter++)
 			var/list/queue = list(super_src)
 			var/list/parent_of = list()
 			parent_of[super_src] = ""
@@ -715,17 +718,25 @@
 				break
 			var/bottle = ASSEMBLY_BUS_INF_CAP
 			var/walk = super_snk
-			while (walk != super_src)
+			var/walk_steps = 0
+			var/max_walk_steps = neighbors.len + 2
+			while (walk != super_src && walk_steps++ < max_walk_steps)
 				var/p = parent_of[walk]
+				if (!p)
+					bottle = 0
+					break
 				var/avail = res["[p]->[walk]"] || 0
 				if (avail < bottle)
 					bottle = avail
 				walk = p
-			if (bottle <= 0)
+			if (bottle <= 0 || walk != super_src)
 				break
 			walk = super_snk
-			while (walk != super_src)
+			walk_steps = 0
+			while (walk != super_src && walk_steps++ < max_walk_steps)
 				var/p = parent_of[walk]
+				if (!p)
+					break
 				res["[p]->[walk]"] = max(0, (res["[p]->[walk]"] || 0) - bottle)
 				res["[walk]->[p]"] = min(ASSEMBLY_BUS_INF_CAP, (res["[walk]->[p]"] || 0) + bottle)
 				walk = p
