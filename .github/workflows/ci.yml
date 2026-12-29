@@ -137,8 +137,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          submodules: recursive
       - name: Run pinned dreamchecker on core.dme
-        run: python3 tools/ci/dreamchecker.py --output .ci/dreamchecker
+        run: python3 -B tools/dreamchecker/dreamchecker_lint.py lint --mode zero --environment core.dme --output .ci/lint
 
   badge:
     name: Publish BYOND build badge

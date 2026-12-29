@@ -1,0 +1,3 @@
+[submodule "tools/dreamchecker"]
+	path = tools/dreamchecker
+	url = https://github.com/valzargaming/byond-dreamchecker.git
