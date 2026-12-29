@@ -2041,3 +2041,35 @@ test('loads pinned BYOND client metadata with override and validation', async ()
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('side tabs: what a player typed, the channels of the story, and what the page may ask of a tab', async () => {
+  globalThis.matchMedia ??= () => ({ matches: false });
+  const { typedHere, inChannel } = await import('./public/frame.js');
+  const tabs = [{ id: 'bag', name: 'Bag' }, { id: 'fight', name: 'Fight' }];
+  assert.deepEqual(typedHere('  Dance  squat kick ', tabs), { dance: 'squat kick' });
+  assert.deepEqual(typedHere('FIGHT', tabs), { tab: 'fight' });
+  assert.equal(typedHere('bag of nails', tabs), null);
+  const line = { querySelector: q => q === '.g-say' };
+  assert.ok(inChannel(line, null));
+  assert.ok(inChannel(line, ['emote', 'say']));
+  assert.ok(!inChannel(line, ['ooc']));
+  assert.deepEqual(playRequest({ op: 'dances' }), { op: 'dances' });
+  assert.deepEqual(playRequest({ op: 'dances', name: 'jig' }), { op: 'dances', name: 'jig' });
+  assert.deepEqual(playRequest({ op: 'dances', name: 'x'.repeat(65) }), { op: 'dances' });
+  assert.deepEqual(playRequest({ op: 'input', inputs: [{ do: 'panel', panel: 'bag' }, { do: 'wide', on: 1 }, { do: 'set', part: 'aim', value: 'chest', extra: 1 }] }).inputs,
+    [{ do: 'panel', panel: 'bag' }, { do: 'wide', on: 1 }, { do: 'set', part: 'aim', value: 'chest' }]);
+});
+
+test('a dance shown before it is danced goes round and round, and moves every piece it draws', async () => {
+  const { ORDER, place, poseAt } = await import('./public/moves.js');
+  const steps = [[2, 'line', 2, { r_arm: 20 }], [2, 'line', 0, { r_arm: 60, hop: 4 }]];
+  assert.equal(poseAt(steps, 2).pose.r_arm, 20);
+  assert.equal(poseAt(steps, 3).pose.r_arm, 40);
+  assert.equal(poseAt(steps, 3).pose.hop, 2);
+  assert.equal(poseAt(steps, 3).facing, 2, 'a step without a way to face keeps the last');
+  assert.deepEqual(poseAt(steps, 7), poseAt(steps, 3));
+  for (const facing of [1, 2, 4, 8]) {
+    const at = place({ r_arm: 40, l_leg: 20, hop: 3 }, facing);
+    for (const part of ORDER[facing].filter(p => p !== 'gear' && p !== 'r_skirt')) assert.ok(at[part].every(Number.isFinite), `${part} facing ${facing}`);
+  }
+});

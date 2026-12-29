@@ -9,11 +9,11 @@ const SHAPES = `#version 300 es
 layout(location=0) in vec4 a; layout(location=1) in vec4 b; layout(location=2) in vec4 uv;
 layout(location=3) in vec4 r; layout(location=4) in vec4 g; layout(location=5) in vec4 bl; layout(location=6) in vec4 al; layout(location=7) in vec4 plus;
 layout(location=8) in vec4 lit;
-uniform float view;
+uniform vec2 view;
 out vec3 at; out float above; flat out vec4 mr, mg, mb, ma, mp; out vec3 lamp;
 void main() {
   vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1), size = b.zw;
-  lamp = vec3((lit.x + corner.x * lit.w) / view, lit.y / view, lit.z);
+  lamp = vec3((lit.x + corner.x * lit.w) / view.x, lit.y / view.y, lit.z);
   vec2 p = corner * size, q = vec2(a.x * p.x + a.y * p.y + b.x, a.z * p.x + a.w * p.y + b.y);
   gl_Position = vec4(q / view * 2. - 1., 0, 1);
   above = q.y - uv.w; // the water line of somebody wading
@@ -173,14 +173,15 @@ export class Painter {
   }
 
   #surface(n) {
-    const gl = this.gl, size = this.canvas.width;
+    const gl = this.gl, { width, height } = this.canvas;
     let s = this.surfaces[n];
-    if (s?.size === size) return s;
+    if (s?.width === width && s.height === height) return s;
     if (s) { gl.deleteTexture(s.texture); gl.deleteFramebuffer(s.frame); }
-    s = this.surfaces[n] = { size, texture: gl.createTexture(), frame: gl.createFramebuffer() };
+    s = this.surfaces[n] = { width, height, texture: gl.createTexture(), frame: gl.createFramebuffer() };
     gl.bindTexture(gl.TEXTURE_2D, s.texture);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, size, size);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
     for (const name of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, name, gl.NEAREST);
+    for (const name of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, name, gl.CLAMP_TO_EDGE); // what stands just off the screen takes the light of its edge
     gl.bindFramebuffer(gl.FRAMEBUFFER, s.frame);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, s.texture, 0);
     return s;
@@ -211,15 +212,16 @@ export class Painter {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
-  /** Draws the scene as it is at `now` on a canvas `size` pixels wide. */
-  paint(scene, now, size) {
+  /** Draws the scene as it is at `now` with `fine` canvas pixels to each of the game's. */
+  paint(scene, now, fine) {
     if (this.lost) return;
     const gl = this.gl, canvas = this.canvas, data = this.data;
-    if (canvas.width !== size) canvas.width = canvas.height = size;
-    gl.viewport(0, 0, size, size);
+    const width = scene.width * fine, height = VIEW * fine;
+    if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+    gl.viewport(0, 0, width, height);
     gl.enable(gl.BLEND);
     // On whole device pixels, or the seams between tiles would show.
-    const fine = size / VIEW, snap = v => Math.round(v * fine) / fine, corner = scene.corner(now).map(snap);
+    const snap = v => Math.round(v * fine) / fine, corner = scene.corner(now).map(snap);
     const list = scene.clouds.size ? scene.list(now).flatMap(item => item.cloud ? scene.puffs(item, now) : item) : scene.list(now), runs = [];
     for (const sprite of scene.cuts.splice(0)) this.add(sprite);
     let n = 0, run = null;
@@ -228,7 +230,7 @@ export class Painter {
       if (!spot || n === MOST) continue;
       const [x, y] = scene.spot(item, corner, now), [a, b, c, d, e, f] = scene.shape(item, now), m = draw.matrix ?? PLAIN, o = n * FLOATS;
       const left = snap(x + c), low = snap(y + f), reach = draw.width + draw.height;
-      if (left > VIEW + reach || low > VIEW + reach || left < -2 * reach || low < -2 * reach) continue;
+      if (left > scene.width + reach || low > VIEW + reach || left < -2 * reach || low < -2 * reach) continue;
       data.set([a, b, d, e, left, low, draw.width, draw.height, spot[0], spot[1] + (draw.sprite ? draw.sprite.height - draw.height : 0), spot[2], item.wet ? snap(y + item.wet) : -VIEW], o);
       data.set(m, o + 12);
       const plane = item.plane ?? draw.plane;
@@ -252,7 +254,7 @@ export class Painter {
       if (r.group !== group) { endGroup(); group = r.group; if (group) this.#onto(this.#surface(1), true); }
       this.#onto(group ? this.#surface(1) : base());
       gl.useProgram(this.shapes);
-      gl.uniform1f(gl.getUniformLocation(this.shapes, 'view'), VIEW);
+      gl.uniform2f(gl.getUniformLocation(this.shapes, 'view'), scene.width, VIEW);
       if (r.plane === RAISED) {
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, this.#surface(2).texture);

@@ -1,0 +1,128 @@
+/* The page with side tabs (frame.js). A game sets its own colours: --pg-wood and so on. */
+.framed #live {
+  --wood: var(--pg-wood, #2a231b); --stone: var(--pg-stone, #453b2e); --hi: var(--pg-hi, #75664e); --lo: var(--pg-lo, #18130e); --button: var(--pg-button, #5f523f); --on: var(--pg-accent, #7b3a22);
+  --well: var(--pg-well, #352d23); --deep: var(--pg-deep, #1b1611); --drawn: var(--pg-line, #d9c79c); --soft: var(--pg-soft, #b5a486); --rule: var(--pg-rule, #2f271e); --light: var(--pg-text, #f4ead3); --gold: var(--pg-gold, #f2d58a);
+  --edge4: var(--hi) var(--lo) var(--lo) var(--hi);
+}
+.framed.playing #live { display: grid; padding: 4px; background: var(--wood); grid-template: "view bar book" minmax(0, 1fr) "bar2 bar book" 10px "story bar book" max(var(--story, 200px), var(--least, 0px)) / minmax(0, 1fr) 10px var(--book, 320px); }
+.framed.playing #live:has(.has-touch-overlay) { --least: 236px; } /* the walking buttons need that much */
+#split-side, #split-story { display: none; }
+.framed.playing #stage { grid-area: view; height: auto; border: 2px solid var(--lo); }
+.framed.playing #side { grid-area: story; display: flex; min-height: 0; border: 2px solid; border-color: var(--edge4); background: var(--stone); }
+.framed.playing #split-side, .framed.playing #split-story { display: grid; place-items: center; touch-action: none; cursor: col-resize; grid-area: bar; }
+.framed.playing #split-story { grid-area: bar2; cursor: row-resize; }
+#split-side::after, #split-story::after { content: ""; width: 4px; height: 44px; border-radius: 2px; background: var(--hi); }
+#split-story::after { width: 44px; height: 4px; }
+#split-side:is(:hover, :focus-visible)::after, #split-story:is(:hover, :focus-visible)::after { background: var(--gold); }
+#split-side:focus-visible, #split-story:focus-visible { outline: none; }
+.framed #inspector, .framed #hands { display: none; }
+.framed #talk { padding: 4px; gap: 4px; border: 0; }
+.framed #log { margin: 0 3px; background: var(--deep); }
+#channels { display: flex; flex: none; gap: 2px; padding: 2px 4px 0; overflow-x: auto; }
+#channels button { min-height: 30px; padding: 0 10px; font-size: 13px; font-weight: 500; color: var(--light); background: none; border: 0; border-radius: 0; opacity: .8; }
+#channels button[aria-pressed="true"] { opacity: 1; color: var(--gold); box-shadow: inset 0 -2px var(--gold); }
+
+#book { display: none; }
+.framed.playing #book:not([hidden]) { grid-area: book; display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; color: var(--light); }
+#book button { color: inherit; font-weight: 500; border-radius: 0; }
+#book-orbs { display: flex; flex: none; justify-content: space-around; gap: 4px; padding: 5px; background: var(--stone); border: 2px solid; border-color: var(--edge4); }
+.orb { display: grid; justify-items: center; gap: 2px; flex: 1; min-width: 0; font-size: 12px; line-height: 1.1; }
+.orb i { display: grid; place-items: center; width: 36px; height: 32px; font: 700 14px/1 var(--font-sans); color: #fff; text-shadow: 0 1px 2px #000, 0 0 2px #000; border: 2px solid var(--lo); border-radius: 50%; }
+.orb.bad i { border-color: #ff8a7a; }
+.book-tabs { display: grid; flex: none; grid-template-columns: repeat(var(--n, 6), 1fr); gap: 2px; }
+#book .book-tabs button { display: grid; place-items: center; min-width: 0; height: 42px; min-height: 0; padding: 0; overflow: hidden; background: var(--button); border: 2px solid; border-color: var(--edge4); }
+#book .book-tabs button[aria-selected="true"] { background: var(--on); border-color: var(--lo) var(--hi) var(--hi) var(--lo); }
+.book-tabs svg { width: 24px; height: 24px; fill: currentColor; }
+.thing { display: block; width: 32px; height: 32px; object-fit: contain; image-rendering: pixelated; pointer-events: none; }
+#book-panel { flex: 1; min-height: 0; overflow-y: auto; container-type: size; padding: 10px 12px; font-size: 15px; background: var(--stone); border: 2px solid; border-color: var(--edge4); }
+#book-panel h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font: 700 19px/1.2 var(--font-display); color: var(--gold); }
+#book-panel h3 { margin: 12px 0 6px; font-size: 14px; color: var(--gold); }
+#book-panel p { margin: 0 0 8px; }
+#book-panel .note { font-size: 13px; color: var(--soft); }
+#book-panel h2 button, #book-panel .set button, #book-panel .doll .any { min-height: 34px; padding: 3px 10px; font: 500 14px/1.2 var(--font-sans); color: var(--light); background: var(--button); border: 2px solid; border-color: var(--edge4); }
+#book-panel .set { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+#book-panel .set kbd { margin-left: 6px; color: var(--soft); }
+#book-panel :is(.set button, .any):hover { border-color: var(--drawn); }
+#book-panel :is(.set button, .any)[aria-pressed="true"] { color: var(--gold); background: var(--on); border-color: var(--lo) var(--hi) var(--hi) var(--lo); }
+#book-panel .go { min-height: 36px; margin: 0 6px 6px 0; padding: 4px 14px; font-weight: 700; color: var(--lo); background: var(--gold); border: 0; }
+#book-panel .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); gap: 5px; margin-bottom: 8px; }
+#book-panel .grid > * { position: relative; display: grid; place-items: center; min-width: 0; height: 54px; min-height: 0; padding: 0; overflow: hidden; font-size: 11px; background: var(--well); border: 1px solid var(--lo); }
+#book-panel .grid .thing { width: 44px; height: 44px; }
+#book-panel .grid button:hover { border-color: var(--drawn); }
+#book-panel .grid b { position: absolute; left: 4px; top: 1px; font-size: 12px; color: var(--gold); text-shadow: 0 1px 2px #000; }
+#book-panel .held { outline: 2px solid var(--gold); outline-offset: -2px; }
+#book-panel .facts { margin: 0 0 8px; font-size: 14px; }
+#book-panel .facts div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
+#book-panel .facts dt { color: var(--soft); }
+#book-panel .facts dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+#book-panel .cond { padding: 8px 10px; margin-bottom: 10px; background: var(--well); border: 1px solid var(--lo); }
+#book-panel .cond h3 { margin-top: 0; }
+#book-panel .cond p { margin: 6px 0 0; }
+#book-panel .meter { height: 10px; background: var(--lo); }
+#book-panel .meter i { display: block; height: 100%; background: #7d9a55; }
+#book-panel .meter.low i { background: #c0533f; }
+#book-panel .beside { display: grid; grid-template-columns: minmax(0, 1fr) 124px; gap: 10px; }
+#book-panel .beside h3 { margin-top: 0; }
+#book-panel .beside > div + div .set button { width: 100%; text-align: left; }
+@container (max-width: 290px) { #book-panel .beside { grid-template-columns: 1fr; } #book-panel .beside > div + div .set button { width: auto; } }
+#book-panel details { border-top: 1px solid var(--rule); }
+#book-panel summary { padding: 8px 0; font-weight: 700; color: var(--gold); cursor: pointer; }
+#book-panel .commands { columns: 125px; column-gap: 14px; padding-bottom: 6px; }
+#book-panel .commands button { display: block; width: 100%; min-height: 32px; padding: 5px 0; font-size: 14px; line-height: 1.2; text-align: left; overflow-wrap: anywhere; background: none; border: 0; border-bottom: 1px solid var(--rule); break-inside: avoid; }
+#book-panel .commands button:hover { color: var(--gold); }
+#book-panel input[type="search"] { width: 100%; margin-bottom: 8px; }
+#book-panel label { justify-content: space-between; margin-bottom: 6px; color: inherit; }
+#book-panel input[type="range"] { flex: 0 1 170px; min-width: 0; padding: 0; accent-color: var(--gold); }
+#book-panel .borrowed > [role="tabpanel"] { display: block !important; }
+
+/* The body: aiming, what is worn, wounds. */
+.doll { position: relative; container-type: inline-size; width: 100%; max-width: min(420px, max(200px, calc((100cqh - 60px) * 1.03))); margin: 0 auto 10px; background: var(--deep); border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); }
+.doll svg { display: block; width: 100%; }
+.doll .part { fill: var(--deep); stroke: var(--drawn); stroke-width: 2.6; stroke-linejoin: round; }
+.doll [role="button"] { cursor: pointer; outline: none; }
+.doll [role="button"]:hover .part { stroke: #fff; fill-opacity: .8; }
+.doll [role="button"]:focus-visible .part { stroke: #fff; stroke-width: 4; }
+.doll .face .part { stroke: var(--soft); stroke-width: 1.6; }
+.doll .on .part { fill: #a8441f; stroke: var(--gold); stroke-width: 3.4; }
+.doll .face.on .part { stroke-width: 2.2; }
+.doll .bound .part { stroke: #fff; stroke-dasharray: 7 4; }
+.doll .sel .part { stroke: var(--gold); stroke-width: 3.6; }
+#book-panel .doll .any { display: block; width: 100%; }
+#book-panel .doll .slot { position: absolute; display: grid; place-items: center; width: 13.4%; min-height: 0; aspect-ratio: 1; padding: 0; overflow: hidden; overflow-wrap: anywhere; font-size: clamp(8px, 3.1cqw, 10px); line-height: 1; text-align: center; color: var(--soft); background: var(--deep); border: 1px solid #5d4f3b; }
+#book-panel .doll .slot .thing { width: 90%; height: 90%; }
+#book-panel .doll .slot.full { background: var(--well); border: 2px solid var(--drawn); }
+#book-panel .doll .slot.here { color: var(--gold); border: 2px solid var(--gold); }
+#book-panel .doll button.slot:hover { background: var(--button); }
+
+#book-panel .show { position: sticky; top: -10px; z-index: 1; display: flex; align-items: center; gap: 12px; margin-bottom: 8px; padding: 4px 10px 4px 4px; background: var(--deep); border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); }
+#book-panel .show canvas { flex: none; width: 124px; height: auto; aspect-ratio: 60 / 58; background: none; }
+#book-panel .show h3 { margin: 0 0 6px; font-size: 17px; }
+#book-panel .show .note { margin: 4px 0 0; }
+#book-panel .show button:not(.go) { min-height: 34px; padding: 2px 8px; background: none; border: 0; text-decoration: underline; }
+#book-panel .kinds { padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+#book-panel [data-shown] { border-color: var(--gold) !important; }
+#book-panel select { width: 100%; margin-bottom: 8px; }
+
+/* Small screens: the story and the open tab take turns. */
+@media (max-width: 760px), (max-height: 520px) {
+  .framed.playing #live { grid-template: "orbs" auto "view" min(calc(100vw * 15 / var(--shape, 15)), 52vh) "turn" minmax(0, 1fr) "tabs" auto "tabs2" auto / minmax(0, 1fr); gap: 3px; padding: 3px; }
+  .framed.playing #split-side, .framed.playing #split-story { display: none; }
+  .framed.playing #book:not([hidden]) { display: contents; }
+  .framed #book-orbs { grid-area: orbs; padding: 3px 44px 3px 4px; }
+  .framed #book-tabs { grid-area: tabs; }
+  .framed #book-tabs-2 { grid-area: tabs2; }
+  .framed #book-panel { grid-area: turn; }
+  .framed.playing #side { grid-area: turn; }
+  .framed:not(.book-open) #book-panel, .framed.book-open.playing #side { display: none; }
+  .framed .book-tabs { color: var(--light); }
+  #book .book-tabs button { height: 44px; }
+  #book-panel .show .note { display: none; }
+  .orb { gap: 0; font-size: 11px; }
+  .orb i { width: 32px; height: 24px; font-size: 13px; }
+  .orb span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .framed.playing #open-top { position: fixed; top: calc(var(--edge) + 4px); right: 4px; left: auto; z-index: 3; margin: 0; width: 38px; min-height: 38px; }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  .framed.playing #live { grid-template: "view orbs" auto "view turn" minmax(0, 1fr) "view tabs" auto "view tabs2" auto / minmax(0, 1fr) minmax(280px, 42vw); }
+  #book .book-tabs button { height: 36px; }
+}

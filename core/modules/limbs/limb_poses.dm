@@ -422,6 +422,12 @@
 /// The base's joints, made on first use.
 var/global/datum/limb_joints/limb_joints_shared = null
 
+/// Returns the numbers the play page needs to move a body by itself, for a dance shown before it is danced (public/moves.js).
+/datum/limb_joints/proc/for_page()
+	return list("neck" = neck_y, "shoulder" = shoulder_y, "elbow" = elbow_y, "waist" = waist_y, "hip" = hip_y, "hand" = hand_y, "fist" = fist_y, "knee" = knee_y,
+		"foot" = foot_y, "crown" = crown_y, "middle" = middle, "shoulderOut" = shoulder_out, "elbowOut" = elbow_out, "hipOut" = hip_out,
+		"shoulderBack" = shoulder_back, "hipBack" = hip_back, "fill" = fill_shift, "size" = icon_size)
+
 /// Returns how far right of the middle hand s ("r" or "l") hangs for the way the body faces.
 /datum/limb_joints/proc/hand_x(s, facing)
 	var/mirror = (facing == NORTH || facing == WEST) ? -1 : 1

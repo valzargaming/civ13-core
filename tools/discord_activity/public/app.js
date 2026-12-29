@@ -1,7 +1,7 @@
 // The page Discord opens: says hello to the Discord client, follows the character on view and
 // draws them, and starts or stops playing them (play.js).
 import { Painter, unpack } from './paint.js';
-import { connect, hear, isPlaying, join, offeredPresses, openSetup, quiet, setBrowserVoice, setLauncherVoice, start, stop } from './play.js';
+import { connect, covered, hear, isPlaying, join, offeredPresses, openSetup, quiet, setBrowserVoice, setLauncherVoice, start, stop } from './play.js';
 import { BrowserVoiceClient } from './voice.js';
 
 let plannersMod = null;
@@ -12,7 +12,7 @@ async function loadPlanners() {
 }
 import { spare } from './keys.js';
 import { startVerify } from './verify.js';
-import { asDump, Scene, TILES, VIEW } from './scene.js';
+import { asDump, Scene, TILE, TILES, VIEW } from './scene.js';
 
 const applicationId = document.querySelector('script[data-application]').dataset.application;
 const LINES = 4; // requests kept open, so that frames keep coming however long one travels
@@ -76,7 +76,7 @@ addEventListener('civ13-signin', event => {
 // --- Drawing -----------------------------------------------------------------------------
 
 const coarse = matchMedia('(pointer: coarse)');
-const scene = new Scene(name => coarse.matches && spare(name, offeredPresses()));
+const scene = new Scene(name => (coarse.matches || covered(name)) && spare(name, offeredPresses()));
 const fovCache = new Map(); // url -> decoded sprite
 let fovKey = '';
 let painter = null, drawer = null, news = [], changed = false, still = false; // still: nothing moved when it was last drawn
@@ -89,12 +89,12 @@ catch {
 }
 
 function paste({ width, height, rgba, region: [x1, , , y2], center: [cx, cy] }) {
-  if (canvas.width !== VIEW) canvas.width = canvas.height = VIEW;
-  const g = canvas.getContext('2d'), half = (TILES - 1) / 2, size = VIEW / TILES;
+  if (canvas.width !== scene.width) Object.assign(canvas, { width: scene.width, height: VIEW });
+  const g = canvas.getContext('2d'), half = (TILES - 1) / 2, across = (scene.cols - 1) / 2;
   // Near the edge of the world the picture is cut short: keep the character in the middle.
   g.fillStyle = '#000';
-  g.fillRect(0, 0, VIEW, VIEW);
-  g.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer), width, height), (x1 - (cx - half)) * size, (cy + half - y2) * size);
+  g.fillRect(0, 0, scene.width, VIEW);
+  g.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer), width, height), (x1 - (cx - across)) * TILE, (cy + half - y2) * TILE);
 }
 
 /** Drawings and frames of the last second, for the tests. */
@@ -105,7 +105,7 @@ setInterval(() => { Object.assign(canvas.dataset, { drawn: count.drawn, told: co
  * is wider than another. A device that can't keep up gets fewer. */
 let finest = 3, late = 0, last = 0;
 function fineness(now) {
-  const want = Math.max(1, Math.min(finest, Math.ceil(canvas.clientWidth * devicePixelRatio / VIEW - 0.05)));
+  const want = Math.max(1, Math.min(finest, Math.ceil(canvas.clientWidth * devicePixelRatio / scene.width - 0.05)));
   late = now - last < 200 ? Math.max(0, late + (now - last > 34 ? 1 : -1)) : late;
   last = now;
   if (late > 20 && want > 1) { finest = want - 1; late = 0; }
@@ -126,7 +126,7 @@ function draw(now) {
     if (!changed && !moves && still) return;
     still = !moves;
     const began = performance.now();
-    painter.paint(scene, now, VIEW * fineness(now));
+    painter.paint(scene, now, fineness(now));
     count.ms += performance.now() - began;
   }
   changed = false;
@@ -193,6 +193,8 @@ function take(body) {
   if (drawer) news.push({ reset: body.reset, sprites: body.sprites, appearances: body.appearances });
   scene.apply(body, performance.now());
   if (chosen === null && tilted !== Boolean(scene.bricks)) button.setAttribute('aria-pressed', tilted = Boolean(scene.bricks));
+  canvas.style.setProperty('--cols', scene.cols);
+  $('live').style.setProperty('--shape', scene.cols);
   applyFov(body);
   changed = true;
   count.told++;

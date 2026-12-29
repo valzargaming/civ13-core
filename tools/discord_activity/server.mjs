@@ -532,6 +532,7 @@ const INPUTS = {
   click: ['id', 'x', 'y', 'button', 'shift', 'ctrl', 'alt', 'stay', 'ix', 'iy', 'sx', 'sy'], double: ['id', 'x', 'y', 'button', 'ix', 'iy', 'sx', 'sy'],
   walkto: ['id', 'x', 'y'],
   drag: ['id', 'x', 'y', 'to', 'tx', 'ty'], verb: ['verb', 'id', 'x', 'y', 'own', 'onto'],
+  panel: ['panel'], set: ['part', 'value'], wide: ['on'],
   voice_talk: ['held'], voice_team: ['held'], voice_radio: ['held'],
 };
 const VOICE_KEY = /^[A-Za-z0-9_-]{32,64}$/;
@@ -572,6 +573,7 @@ export function playRequest(body) {
     if (typeof body?.key !== 'string' || !VOICE_KEY.test(body.key) || body?.age !== 1) return null;
     return { op, key: body.key, age: 1 };
   }
+  if (op === 'dances') return typeof body.name === 'string' && body.name && body.name.length <= 64 ? { op, name: body.name } : { op };
   if (op === 'menu') { const at = pick(body, ['id', 'x', 'y']); return at && { op, ...at }; }
   if (op !== 'input' || !Array.isArray(inputs) || !inputs.length || inputs.length > 12) return null;
   const rows = inputs.map(row => {

@@ -40,6 +40,7 @@ export class Scene {
   constructor(spare = null) { this.spare = spare; this.clear(); }
 
   clear() {
+    this.cols = TILES; // how many tiles wide the view is; it is always TILES high
     this.sprites = new Map(); // "icon\nstate" -> sprite
     this.appearances = [];
     this.trees = []; // appearance number -> its flat list of pictures
@@ -80,6 +81,7 @@ export class Scene {
     if (frame.reset) { const seen = this.camera; this.clear(); this.camera = seen; }
     for (const sprite of frame.sprites) { sprite.since = now; this.sprites.set(`${sprite.icon}\n${sprite.state}`, sprite); }
     for (const a of frame.appearances) this.appearances.push(a);
+    this.cols = frame.cols ?? TILES;
     const [x1, y1, x2, y2, z] = frame.region, [cx, cy] = frame.center, moved = this.z === z && this.center;
     const inside = (x, y) => x >= x1 && y >= y1 && x <= x2 && y <= y2;
     if (this.z !== z) { this.cells.clear(); this.turfNames.clear(); }
@@ -148,7 +150,7 @@ export class Scene {
     if (frame.screen) this.overlay = frame.screen.map(([look, loc, ...rest]) => [look, String(loc).replace(/\+\s*-/g, '-'), ...rest]);
     if (!frame.playing) this.overlay = [];
     if (frame.play?.on) this.knows = true;
-    this.hud = this.knows && this.spare ? this.overlay.filter(([, , , name]) => !this.spare(name)) : this.overlay;
+    this.sift();
     this.masters = new Map();
     for (const { appearance } of frame.plane_masters ?? []) {
       const a = this.appearances[appearance - 1];
@@ -158,6 +160,9 @@ export class Scene {
     if (this.places.size > 4000) this.#forget();
     this.draws = null;
   }
+
+  /** How wide the view is, in the game's pixels. It is VIEW high. */
+  get width() { return this.cols * TILE; }
 
   /** Every sprite there is, for a painter that lost its own. */
   *pictures() {
@@ -233,17 +238,41 @@ export class Scene {
   #outfit([look, bare, hem, wide], { facing, masks: maskKey, size, fill }) {
     const key = `${maskKey ?? ''} ${look} ${bare} ${hem} ${wide} ${facing}`;
     if (this.outfits.has(key)) return this.outfits.get(key);
-    const activeMasks = (maskKey && this.maskSets[maskKey]) || this.masks;
+    const made = this.dress([look, bare, hem], { facing, masks: maskKey, size, fill });
+    const sprites = Object.fromEntries(Object.entries(made).map(([part, rgba]) => [part, { width: size, height: size, dirs: { 2: [0] }, delays: [100], loop: 0, since: 0, pixels: [rgba] }]));
+    this.cuts.push(...Object.values(sprites));
+    this.outfits.set(key, sprites);
+    return sprites;
+  }
+
+  /** The masks a body is cut along, or undefined while the land hasn't sent them. */
+  masksOf(key) { return (key && this.maskSets[key]) || this.masks || undefined; }
+
+  /** The pieces of a look seen from one side, as pictures: {part: pixels}. */
+  dress([look, bare, hem], { facing, masks: maskKey, size, fill }) {
+    const activeMasks = this.masksOf(maskKey);
     const pixels = (sprite, dir) => sprite.pixels[pictureAt(sprite, dir, sprite.since)], mask = part => pixels(activeMasks[part], facing);
     const all = this.tree(look, facing);
     // What goes with the head lies under the body in the look the land sends (/datum/limb_outfit).
     const head = all.filter(d => d.under), worn = all.filter(d => !d.under);
     const made = cut(flat(worn, pixels, size), bare ? flat(this.tree(bare, facing).filter(d => !d.under), pixels, size) : null, hem, facing, mask, size, fill);
     if (head.length) made.gear = flat(head, pixels, size);
-    const sprites = Object.fromEntries(Object.entries(made).map(([part, rgba]) => [part, { width: size, height: size, dirs: { 2: [0] }, delays: [100], loop: 0, since: 0, pixels: [rgba] }]));
-    this.cuts.push(...Object.values(sprites));
-    this.outfits.set(key, sprites);
-    return sprites;
+    return made;
+  }
+
+  /** One picture of a thing for a button of the page, `size` pixels wide and high: {rgba, tone} with its middle colour. Null while it isn't known. */
+  picture(app, size = TILE) {
+    const own = this.appearances[app - 1];
+    if (!own) return null;
+    const rgba = flat(this.tree(app).filter(d => d.plane === own.plane), (sprite, dir) => sprite.pixels?.[pictureAt(sprite, dir, sprite.since)], size), sum = [0, 0, 0, 0];
+    for (let i = 0; i < rgba.length; i += 4) if (rgba[i + 3] > 127) { for (let k = 0; k < 3; k++) sum[k] += rgba[i + k]; sum[3]++; }
+    return { rgba, tone: sum[3] ? `rgb(${sum.slice(0, 3).map(v => Math.round(v / sum[3])).join()})` : '' };
+  }
+
+  /** Leaves out of the HUD what the page has buttons for now. */
+  sift() {
+    this.hud = this.knows && this.spare ? this.overlay.filter(([, , , name]) => !this.spare(name)) : this.overlay;
+    this.draws = null;
   }
 
   /** Adds the pieces of somebody whose limbs move, in place of their own see-through picture. */
@@ -362,14 +391,14 @@ export class Scene {
     }
     if (this.fov && this.fovSprite) {
       const sprite = this.fovSprite;
-      const ox = (VIEW - sprite.width) / 2, oy = (VIEW - sprite.height) / 2;
+      const ox = (this.width - sprite.width) / 2, oy = (VIEW - sprite.height) / 2;
       out.push({
         draw: { sprite, width: sprite.width, height: sprite.height, affine: [1, 0, ox, 0, 1, oy], plane: this.fov.plane ?? 15, layer: this.fov.layer ?? 18, dir: 2, blend: 1 },
         place: 'screen', x: 0, y: 0, row: 0, thing: null, group: null, wet: 0, seq: out.length,
       });
     }
     for (const [id, loc, thing, name] of this.hud) {
-      for (const t of parseScreenLoc(loc, viewSize(`${TILES}x${TILES}`), TILE) ?? []) {
+      for (const t of parseScreenLoc(loc, viewSize(`${this.cols}x${TILES}`), TILE) ?? []) {
         add(id, (t.tx - 1) * TILE + t.px, (t.ty - 1) * TILE + t.py, t.ty, 'screen', { id: thing, name, hud: true });
       }
     }
@@ -380,7 +409,7 @@ export class Scene {
   /** Where the bottom left corner of the view is now, in world pixels. */
   corner(now) {
     const [x, y] = this.camera?.at(now) ?? [0, 0], half = (TILES - 1) / 2 * TILE;
-    return [x - half, this.bricks ? (y + TILE / 2) * SQUASH - VIEW / 2 + MIDDLE : y - half]; // tilted: on the screen, where a row is less deep
+    return [x - (this.cols - 1) / 2 * TILE, this.bricks ? (y + TILE / 2) * SQUASH - VIEW / 2 + MIDDLE : y - half]; // tilted: on the screen, where a row is less deep
   }
 
   /** Where a picture is now: the bottom left of its tile, from the bottom left of the view. */
@@ -472,6 +501,6 @@ export function asDump(scene, now) {
   const at = scene.camera?.at(now) ?? [0, 0];
   // Whoever moves their limbs is see-through but for those: here they are drawn standing.
   const fov = scene.fov && scene.fovSprite ? { plane: scene.fov.plane ?? 15, layer: scene.fov.layer ?? 18, width: scene.fovSprite.width, height: scene.fovSprite.height, pixels: scene.fovSprite.pixels?.[0] ?? null } : null;
-  return { cells, still, center: [Math.round(at[0] / TILE), Math.round(at[1] / TILE)], region: scene.region, plane_masters: scene.plane_masters, icon_size: TILE, see_invisible: scene.see, screen: scene.hud.map(([id, loc]) => [id, loc]), view: `${TILES}x${TILES}`, ...(fov && { fov }) };
+  return { cells, still, center: [Math.round(at[0] / TILE), Math.round(at[1] / TILE)], region: scene.region, plane_masters: scene.plane_masters, icon_size: TILE, see_invisible: scene.see, screen: scene.hud.map(([id, loc]) => [id, loc]), view: `${scene.cols}x${TILES}`, ...(fov && { fov }) };
 }
 export { maptextLines };

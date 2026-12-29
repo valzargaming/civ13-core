@@ -4,6 +4,7 @@ import { VIEW } from './scene.js';
 import { choices, chooseByKey, number, tabs } from './choices.js';
 import { fitting, spoken, topics } from './commands.js';
 import { ACTIONS, ALSO, consumeModifiers, covering, createModifierState, cycleModifier, meaning, offers, PAGE, phonePages, PHONE_NAMES, PTT_KEY, resolveBindings, saying, shown } from './keys.js';
+import { createFrame } from './frame.js';
 import { createFrameDialogHost } from './dialog-bridge.js';
 import { createDrawerState, filterMenuGroups, formatStatusSnapshot, handleMenuNavKey, hoverLabelForHit, openTileInspector, recordRecentCommand, selectDrawerTab, shouldShowMenuFilter, toggleDrawer } from './inspector.js';
 import { Sounds } from './sound.js';
@@ -336,8 +337,8 @@ renderTouchOverlay();
 /** Where an event is on the view, in its pixels from the bottom left, and what lies there. */
 function aim(event) {
   const box = canvas.getBoundingClientRect(), now = performance.now();
-  const sx = Math.floor((event.clientX - box.left) / box.width * VIEW), sy = Math.floor((box.bottom - event.clientY) / box.height * VIEW);
-  const hit = sx < 0 || sy < 0 || sx >= VIEW || sy >= VIEW ? null : link.scene.under(sx, sy, now);
+  const sx = Math.floor((event.clientX - box.left) / box.width * (link?.scene.width ?? VIEW)), sy = Math.floor((box.bottom - event.clientY) / box.height * VIEW);
+  const hit = sx < 0 || sy < 0 || sx >= link.scene.width || sy >= VIEW ? null : link.scene.under(sx, sy, now);
   return { sx, sy, hit, at: [event.clientX, event.clientY] };
 }
 const named = ({ id, x, y }) => id ? { id } : { x, y };
@@ -467,7 +468,7 @@ function updateAimCross() {
     img.hidden = true;
     return;
   }
-  const scale = box.width / VIEW;
+  const scale = box.width / (link?.scene.width ?? VIEW);
   const size = 32 * scale;
   const px = Math.max(box.left, Math.min(box.right, aimPointer.x)) - stageBox.left - size / 2;
   const py = Math.max(box.top, Math.min(box.bottom, aimPointer.y)) - stageBox.top - size / 2;
@@ -837,7 +838,7 @@ async function inspectTile(aimed) {
   if (!playing) return;
   const hit = aimed?.hit ?? (link?.scene?.center ? { x: link.scene.center[0], y: link.scene.center[1] } : null);
   if (!hit || hit.hud) return;
-  drawer = openTileInspector(drawer);
+  if (frame.on) frame.nearby(); else drawer = openTileInspector(drawer);
   tileLoading = true;
   tileLabel = Number.isFinite(hit.x) && Number.isFinite(hit.y) ? `Tile (${hit.x}, ${hit.y})` : (hit.name || 'Tile contents');
   renderDrawerChrome();
@@ -1003,6 +1004,7 @@ function openKeys() {
   openSheet('Keys', el('div', { className: 'keys' }, ...[...groups].map(([name, rows]) => el('section', {}, el('h3', { textContent: name }), ...rows))));
 }
 
+let lit = new Set(); // the presses that are on
 let offered = null; // the presses this game has a use for, or null for all
 let layButtons = () => {};
 export const offeredPresses = () => offered;
@@ -1086,7 +1088,7 @@ function clean(html) {
 }
 function chat(...lines) {
   const log = $('log'), low = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-  for (const text of lines) if (text.textContent.trim()) log.append(el('div', {}, text));
+  for (const text of lines) if (text.textContent.trim()) { const row = el('div', {}, text); log.append(row); frame.line(row); }
   while (log.children.length > LINES) log.firstChild.remove();
   if (low) log.scrollTop = log.scrollHeight;
 }
@@ -1150,6 +1152,7 @@ $('talk').onsubmit = async event => {
   const text = $('words').value.trim();
   if (!text) return said();
   if ($('how').value !== 'command') { send({ do: $('how').value, text }); return said(); }
+  if (frame.typed(text)) return said();
   const speech = spoken(text);
   if (speech) { send(speech); return said(); }
   if (!known) await learn();
@@ -1356,6 +1359,34 @@ addEventListener('message', event => {
   }
 });
 
+// --- The page with side tabs ----------------------------------------------------------------------------
+
+const frame = createFrame({
+  send, tell, openMenu, openKeys,
+  post: body => link.post(body),
+  scene: () => link?.scene,
+  scope: () => soundScope,
+  playing: () => playing,
+  offered: id => offers(offered, id),
+  lit: () => lit,
+  keyOf: id => bindings.keysByAction.get(id),
+  /** The character's commands: {tabs, items}, or null. */
+  async commands() {
+    const answer = await link.post({ op: 'commands' });
+    return answer.error ? null : { tabs: answer.tabs ?? {}, items: Array.isArray(answer.items) ? answer.items : [] };
+  },
+  run({ id, name, itemId }) {
+    if (!itemId) ran(id);
+    remember({ id, name, own: !itemId, itemId });
+    send(itemId ? { do: 'verb', verb: id, id: itemId } : { do: 'verb', verb: id, own: 1 });
+  },
+  inspect: () => inspectTile(null),
+  openTop: () => openTop(true),
+  focus: () => canvas.focus({ preventScroll: true }),
+  refit() { if (viewZoom.scale > 1) applyZoom(clampView(viewZoom, stageBounds())); updateAimCross(); },
+  turned(on) { $('how').value = on ? 'command' : 'say'; ways(); },
+});
+
 // --- What the frames say -----------------------------------------------------------------------------
 
 const LIT = new Set(['help', 'disarm', 'grab', 'harm', 'throw', 'run', 'sprint', 'crouch', 'prone', 'aim', 'face', 'unpull']); // buttons that stay on
@@ -1381,21 +1412,21 @@ function buttons() {
   }
 }
 /** Takes the play part of a frame. */
-export function hear(frame) {
-  if (frame.ended) tell(frame.ended);
+export function hear(body) {
+  if (body.ended) tell(body.ended);
   const prevPlaying = playing, prevLand = land;
-  if (Boolean(frame.playing) !== playing) {
-    playing = Boolean(frame.playing);
+  if (Boolean(body.playing) !== playing) {
+    playing = Boolean(body.playing);
     if (!playing) quiet();
   }
-  asleep = Boolean(frame.asleep);
-  land = frame.land;
+  asleep = Boolean(body.asleep);
+  land = body.land;
   if (playing !== prevPlaying || land !== prevLand) link?.onState?.({ playing, land });
-  soundScope = frame.game ? `${frame.game}/${frame.land}` : frame.land;
-  if ('aim_cross' in frame) setAimCross(frame.aim_cross);
+  soundScope = body.game ? `${body.game}/${body.land}` : body.land;
+  if ('aim_cross' in body) setAimCross(body.aim_cross);
   buttons();
-  if (frame.screen) read(link.scene);
-  const news = frame.play;
+  if (body.screen) read(link.scene);
+  const news = body.play;
   if (news) {
     $('wake').textContent = news.waking ? 'Waking up' : 'Wake up';
     $('wake').disabled = Boolean(news.waking);
@@ -1408,6 +1439,7 @@ export function hear(frame) {
     const on = new Set([...news.on ?? [], ...(news.throwing ? ['throw'] : [])]);
     if (on.has('sprint')) on.add('run');
     if (overlay.get('unpull')?.picture === 'pull1') on.add('unpull');
+    lit = on;
     for (const button of $('acts').querySelectorAll('[data-press]')) if (LIT.has(button.dataset.press)) button.ariaPressed = on.has(button.dataset.press);
     loops = Array.isArray(news.loops) ? {} : news.loops ?? {};
     if (playing) sounds.loops(soundScope, loops);
@@ -1422,6 +1454,7 @@ export function hear(frame) {
     for (const [name, list] of Object.entries(news.calls ?? {})) windowCalls(name, list);
     question(Array.isArray(news.asks) ? {} : news.asks);
   }
+  frame.hear(body, news);
 }
 /** Puts away everything that belongs to playing. */
 export function quiet() {
@@ -1432,6 +1465,8 @@ export function quiet() {
   knownItems = [];
   lastStatus = null;
   verbsCache = null;
+  lit = new Set();
+  frame.quiet();
   verbsQuery = '';
   tileResult = null;
   tileLabel = '';
@@ -1461,7 +1496,9 @@ export function quiet() {
 }
 export const isPlaying = () => playing;
 export const hearing = () => sounds.state; // for the tests
-export function connect(to) { link = to; }
+export function connect(to) { link = to; frame.start(); }
+/** Whether the page has a button of its own for this part of the HUD. */
+export const covered = name => frame.covers(name);
 /** Starts playing the character on view. */
 export async function start() {
   sounds.wake();

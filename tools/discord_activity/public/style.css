@@ -185,7 +185,7 @@ main { flex: 1; min-height: 0; display: flex; }
 #stage { position: relative; flex: 1; min-width: 0; min-height: 0; display: grid; place-items: center; container-type: size; overflow: hidden; background: var(--bg-deep); }
 #stage > * { grid-area: 1 / 1; }
 #aim-cross { position: absolute; left: 0; top: 0; z-index: 2; width: 32px; height: 32px; pointer-events: none; image-rendering: pixelated; transform-origin: top left; will-change: transform; }
-canvas { width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); background: #000; outline: none; touch-action: none; transform-origin: center center; image-rendering: pixelated; }
+canvas { width: min(100cqw, 100cqh * var(--cols, 15) / 15); height: min(100cqh, 100cqw * 15 / var(--cols, 15)); background: #000; outline: none; touch-action: none; transform-origin: center center; image-rendering: pixelated; }
 canvas.stale { opacity: .35; }
 .playing canvas { touch-action: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
 #hover-bar { place-self: end start; z-index: 2; max-width: calc(100cqw - 16px); margin: 8px; padding: 3px 8px; font-size: 13px; color: var(--text); background: hsl(196 36% 6% / .9); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
