@@ -1,0 +1,9 @@
+// Sparse Bubble Atlas core: virtualizes large logical worlds onto compact physical z-level
+// bubble slots with void gutters, dynamic re-centering, off-screen bubble merging, and elastic
+// world.maxx/world.maxy sizing, plus 1:1 interest-bubble dormancy tracking for fixed maps.
+// Include after core_timers.dme (or use core.dme).
+// BEGIN_INCLUDE
+#include "core\__defines\sparse_atlas.dm"
+#include "core\modules\sparse_atlas\sparse_bubble_atlas.dm"
+#include "core\modules\sparse_atlas\ss_sparse_atlas.dm"
+// END_INCLUDE

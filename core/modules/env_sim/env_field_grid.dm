@@ -236,6 +236,16 @@
 		var/idx = step_cursor
 		var/cx = ((idx - 1) % cols) + 1
 		var/cy = round((idx - 1) / cols) + 1
+#ifdef CORE_HAS_SPARSE_ATLAS
+		if (!sparse_atlas_should_step_cell(z, cx, cy, cell_size, steps))
+			step_cursor++
+			processed++
+			if (step_cursor > total)
+				step_cursor = 1
+				steps++
+				break
+			continue
+#endif
 		var/i_w = index(cx - 1, cy)
 		var/i_e = index(cx + 1, cy)
 		var/i_s = index(cx, cy - 1)

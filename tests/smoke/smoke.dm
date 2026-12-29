@@ -6657,6 +6657,9 @@ var/global/list/smoke_heap_log = null
 	// Generic sparse saver: ground, uniform, generated, authored baselines, plain RLE templates, link closure, and /savefile.
 	smoke_test_sparse_saver()
 
+	// Sparse Bubble Atlas: VIRTUAL 4-corner 19,968 x 16,128 bubble packing, O(1) translation, re-center, merge, shrink, and OVERLAY env dormancy.
+	smoke_test_sparse_atlas()
+
 /datum/core_hooks/smoke_recording
 	var/player_opt_in = FALSE
 	var/deathcam_on = FALSE
@@ -7095,4 +7098,169 @@ var/global/list/smoke_heap_log = null
 			fdel(dir_name)
 	SS.clear_authored_prints()
 	smoke_sparse_clear_level(1, /turf, /area)
+	core_hooks_instance = prev_hooks
+
+/obj/smoke_atlas_marker
+	var/logical_tag = ""
+
+/datum/core_hooks/smoke_atlas
+	var/atlas_mode = SPARSE_ATLAS_MODE_VIRTUAL
+	var/log_w = 19968
+	var/log_h = 16128
+	var/list/interests = null
+	var/hibernate_env = TRUE
+	var/cull_dormant = TRUE
+	var/relocations = 0
+
+/datum/core_hooks/smoke_atlas/sparse_atlas_mode(z = 1)
+	return z == 1 ? atlas_mode : SPARSE_ATLAS_MODE_DISABLED
+
+/datum/core_hooks/smoke_atlas/sparse_atlas_logical_size(z = 1)
+	return list(log_w, log_h)
+
+/datum/core_hooks/smoke_atlas/sparse_atlas_interest_points(z = 1)
+	return interests
+
+/datum/core_hooks/smoke_atlas/sparse_atlas_hibernates_env(z = 1)
+	return hibernate_env
+
+/datum/core_hooks/smoke_atlas/sparse_atlas_cull_dormant_env(z = 1)
+	return cull_dormant
+
+/datum/core_hooks/smoke_atlas/env_weather_enabled(z = 0)
+	return z == 1
+
+/datum/core_hooks/smoke_atlas/env_weather_cell_target(cx, cy, z, cell_size)
+	return list("temp_c" = 10 + cx, "dew_c" = 5, "pressure_hpa" = 1013, "cloud" = 0.25)
+
+/datum/core_hooks/smoke_atlas/sparse_atlas_relocate_square(z, cx, cy, old_px0, old_py0, new_px0, new_py0, sq_size)
+	relocations++
+	for (var/dy in 0 to sq_size - 1)
+		for (var/dx in 0 to sq_size - 1)
+			var/turf/src_t = locate(old_px0 + dx, old_py0 + dy, z)
+			var/turf/dst_t = locate(new_px0 + dx, new_py0 + dy, z)
+			if (!src_t || !dst_t)
+				continue
+			for (var/atom/movable/AM as anything in src_t.contents.Copy())
+				if (AM.loc == src_t)
+					AM.loc = dst_t
+
+/proc/smoke_test_sparse_atlas()
+	var/prev_hooks = core_hooks_instance
+	var/saved_maxx = world.maxx
+	var/saved_maxy = world.maxy
+	var/datum/core_hooks/smoke_atlas/H = new
+	core_hooks_instance = H
+
+	// Use compact 8-tile squares and 6-square slots (48x48 tiles/slot) in smoke so resize + shift tests finish in milliseconds
+	// while exercising the full 19,968 x 16,128 logical coordinate space (2,496 x 2,016 squares).
+	var/datum/sparse_bubble_atlas/A = new /datum/sparse_bubble_atlas(1, SPARSE_ATLAS_MODE_VIRTUAL, 19968, 16128, 8, 6, 1, 8)
+	A.merge_gap_squares = 3
+	A.pad_squares = 1
+	A.grid_step = 64
+	A.grid_rim = 16
+	sparse_atlas_ss().register_atlas(A)
+	smoke_check(A.is_idle(), "fresh virtual atlas starts idle with zero bubbles")
+
+	// 1. Four simultaneous players in all four extreme corners of 19,968 x 16,128!
+	var/list/corners = list(
+		list(20, 20, "SW"),
+		list(19950, 20, "SE"),
+		list(20, 16110, "NW"),
+		list(19950, 16110, "NE"),
+	)
+	var/list/markers = list()
+	for (var/list/c as anything in corners)
+		var/cx = A._div_floor(c[1] - 1, 8)
+		var/cy = A._div_floor(c[2] - 1, 8)
+		var/datum/atlas_bubble/B = A.ensure_bubble_for_square(cx, cy, TRUE)
+		var/turf/T = A.turf_at_world(c[1], c[2], FALSE)
+		smoke_check(B && isturf(T), "corner [c[3]] ([c[1]],[c[2]]) resolves to a physical bubble turf")
+		if (T)
+			var/obj/smoke_atlas_marker/M = new(T)
+			M.logical_tag = c[3]
+			markers[c[3]] = M
+
+	smoke_check(A.bubble_count() == 4 && A.pinned_square_count() == 4, "4 corner players allocate 4 distinct bubbles (got [A.bubble_count()])")
+	smoke_check(world.maxx <= 256 && world.maxy <= 256, "4 corners of 19,968 x 16,128 pack into <= 256 x 256 physical grid ([world.maxx] x [world.maxy])")
+
+	// O(1) bidirectional translation and void gutter isolation.
+	for (var/list/c as anything in corners)
+		var/obj/smoke_atlas_marker/M = markers[c[3]]
+		smoke_check(M && sparse_atlas_world_x(M) == c[1] && sparse_atlas_world_y(M) == c[2], "O(1) sparse_atlas_world_x/y round-trips [c[3]] ([sparse_atlas_world_x(M)],[sparse_atlas_world_y(M)])")
+	smoke_check(isnull(A.bubble_at_phys_tile(1, 1)) && isnull(A.phys_to_world_xy(1, 1)), "reserved southwest corner (1,1) stays isolated in void gutter")
+
+	// Coarse weather sampling on a virtualized turf reads logical (19950, 16110), not physical (T.x, T.y).
+	var/datum/env_field_grid/WG = env_weather_ss().ensure_grid(1, 19968, 16128, 144)
+	while (WG && !WG.survey_done)
+		WG.survey_slice(4096)
+	var/obj/smoke_atlas_marker/ne_m = markers["NE"]
+	var/obj/smoke_atlas_marker/sw_m = markers["SW"]
+	if (WG && ne_m && sw_m)
+		var/turf/ne_turf = ne_m.loc
+		var/turf/sw_turf = sw_m.loc
+		var/ne_t = env_weather_temp_c_at(ne_turf)
+		var/sw_t = env_weather_temp_c_at(sw_turf)
+		smoke_check(ne_t > sw_t + 100, "env_weather_temp_c_at samples logical coordinates across virtualized bubbles (SW=[sw_t], NE=[ne_t])")
+	env_weather_ss().unregister_grid(1)
+
+	// 2. In-slot re-centering without physical grid growth: walk SW player east inside its 1x1 slot.
+	var/max_before_walk = world.maxx
+	A.unpin_square(2, 2)
+	qdel(markers["SW"])
+	A.ensure_bubble_for_square(7, 2, TRUE)
+	A.unpin_square(7, 2)
+	A.ensure_bubble_for_square(9, 2, TRUE)
+	var/obj/smoke_atlas_marker/walker = new(A.turf_at_world(9 * 8 + 3, 20, FALSE))
+	// Stepping east to square 11 exceeds log_cx2 (9) while staying within merge_gap (3) and 6-square slot capacity -> in-place re-center!
+	var/datum/atlas_bubble/wb = A.ensure_bubble_for_square(11, 2, TRUE)
+	smoke_check(wb && H.relocations >= 1 && A.recenters >= 1 && sparse_atlas_world_x(walker) == 9 * 8 + 3 && world.maxx == max_before_walk, "wandering player re-centers bubble in-place and preserves logical atom coordinates without growing world.maxx (wx=[sparse_atlas_world_x(walker)], relocs=[H.relocations])")
+
+	// 3. Off-screen bubble merge: place another isolated bubble at square 17 (distance 6 > merge_gap 3), then step to square 14 (within 3 of both).
+	var/datum/atlas_bubble/east_b = A.ensure_bubble_for_square(17, 2, TRUE)
+	var/obj/smoke_atlas_marker/peer = new(A.turf_at_world(17 * 8 + 5, 20, FALSE))
+	smoke_check(east_b && east_b != wb, "distant player at square 17 starts in a separate bubble")
+	var/merges_before = A.merges
+	var/datum/atlas_bubble/merged_b = A.ensure_bubble_for_square(14, 2, TRUE)
+	smoke_check(A.merges > merges_before && A.bubble_for_logical_square(9, 2) == merged_b && A.bubble_for_logical_square(17, 2) == merged_b, "approaching bubbles merge off-screen into one shared Euclidean coordinate space")
+	smoke_check(sparse_atlas_world_x(walker) == 9 * 8 + 3 && sparse_atlas_world_x(peer) == 17 * 8 + 5 && (peer.x - walker.x) == (17 * 8 + 5) - (9 * 8 + 3), "merged players have exact relative Euclidean tile distance on z ([peer.x - walker.x])")
+
+	// 4. Unpin everything and shrink back to min_grid (8 x 8).
+	qdel(walker)
+	qdel(peer)
+	qdel(markers["SE"])
+	qdel(markers["NW"])
+	qdel(markers["NE"])
+	if (A.square_to_bubble)
+		for (var/skey in A.square_to_bubble.Copy())
+			var/comma = findtext(skey, ",")
+			A.unpin_square(text2num(copytext(skey, 1, comma)), text2num(copytext(skey, comma + 1)))
+	smoke_check(A.prune_and_shrink(TRUE) && A.is_idle() && world.maxx == 8 && world.maxy == 8, "emptied virtual atlas frees all bubbles and shrinks world.maxx x world.maxy back to min_grid ([world.maxx]x[world.maxy])")
+	sparse_atlas_ss().unregister_atlas(1)
+
+	// 5. SPARSE_ATLAS_MODE_OVERLAY: 1:1 interest coalescing, idle env hibernation, and dormant cell background stride.
+	world.maxx = 64
+	world.maxy = 64
+	H.atlas_mode = SPARSE_ATLAS_MODE_OVERLAY
+	H.log_w = 64
+	H.log_h = 64
+	H.interests = null
+	sparse_atlas_ss().step_once()
+	var/datum/sparse_bubble_atlas/OA = sparse_atlas_for(1, FALSE)
+	smoke_check(OA && OA.mode == SPARSE_ATLAS_MODE_OVERLAY && OA.is_idle(), "OVERLAY atlas auto-registers and reports idle with no interest points")
+	var/datum/env_field_grid/OG = env_weather_ss().ensure_grid(1, 64, 64, 8)
+	smoke_check(OG && env_weather_ss().step_once(2) == 0, "SSenv_weather hibernates (0 grids stepped) while OVERLAY atlas is idle")
+	// Add two nearby points (coalesced into 1 bubble) and one far corner point (2nd bubble).
+	H.interests = list(list(8, 8, 8), list(14, 10, 8), list(60, 60, 4))
+	sparse_atlas_ss().step_once()
+	smoke_check(!OA.is_idle() && OA.bubble_count() == 2, "nearby OVERLAY interest boxes coalesce while distant box stays separate (bubbles=[OA.bubble_count()])")
+	smoke_check(OA.has_bubble_near(10, 9, 0) && !OA.has_bubble_near(36, 36, 0), "has_bubble_near distinguishes active settlements from empty wilderness")
+	while (OG && !OG.survey_done)
+		OG.survey_slice(256)
+	smoke_check(env_weather_ss().step_once(2) == 1, "SSenv_weather resumes stepping immediately once an OVERLAY bubble becomes active")
+
+	env_weather_ss().unregister_grid(1)
+	sparse_atlas_ss().unregister_atlas(1)
+	world.maxy = saved_maxy
+	world.maxx = saved_maxx
 	core_hooks_instance = prev_hooks
