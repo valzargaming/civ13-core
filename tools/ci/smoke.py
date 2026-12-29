@@ -141,6 +141,7 @@ var/global/smoke_ext_failed = FALSE
 	ext_test_visibility()
 	ext_test_fog_view()
 	ext_test_side_tabs()
+	ext_test_typed_walk()
 
 /proc/ext_test_body_motion()
 	ext_check(body_motion_matrix_same(matrix(), matrix()), "body_motion_matrix_same identity")
@@ -368,6 +369,36 @@ var/global/smoke_ext_failed = FALSE
 	ext_check(!A.page_input(W, M, list("do" = "set", "part" = "aim", "value" = list("head"))) && isnull(A.chosen), "a list is no choice")
 	A.page_input(W, M, list("do" = "panel", "panel" = null))
 	ext_check(isnull(W.panel), "and back to the plain page")
+	qdel(W)
+	qdel(M)
+	qdel(A)
+
+/datum/discord_activity/ext_probe/stride_danger(datum/discord_watch/W, mob/M)
+	return chosen
+
+/proc/ext_test_typed_walk()
+	var/datum/discord_activity/ext_probe/A = new
+	var/datum/discord_watch/W = new
+	var/mob/ext_mob/M = new(locate(3, 3, 1))
+	W.set_target(M)
+	W.playing = TRUE
+	W.steer(EAST, A, 3)
+	ext_check(A.is_occupied(W, M), "a typed walk is something to wait for")
+	sleep(15)
+	ext_check(M.x == 6 && M.y == 3 && !A.is_occupied(W, M), "a typed walk ends after its steps, not at [M.x]")
+	W.steer(WEST, A)
+	sleep(30)
+	ext_check(M.x < 6 && !W.walking, "a held key still walks, and lets go")
+	W.steer(NORTH, A, 5)
+	sleep(4)
+	A.chosen = "Danger"
+	sleep(4)
+	ext_check(M.y < 8 && !W.stride && !W.walking, "danger ends a typed walk")
+	A.chosen = null
+	M.loc = locate(1, 5, 1)
+	W.steer(WEST, A, 9)
+	sleep(25)
+	ext_check(M.x == 1 && !W.stride && !W.walking, "a typed walk that gets nowhere ends")
 	qdel(W)
 	qdel(M)
 	qdel(A)

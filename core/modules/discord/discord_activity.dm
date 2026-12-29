@@ -39,6 +39,10 @@
 #define DISCORD_ACTIVITY_SWEEP 50
 #define DISCORD_ACTIVITY_WHOLE 1.2
 #define DISCORD_ACTIVITY_HOLD 12
+/// The most steps of one typed walk.
+#define DISCORD_ACTIVITY_STRIDE 30
+/// How long a typed walk pushes at what is in its way, such as a door that opens.
+#define DISCORD_ACTIVITY_STUCK 15
 #define DISCORD_ACTIVITY_LINES 120
 #define DISCORD_ACTIVITY_LINE_LEN 6000
 #define DISCORD_ACTIVITY_SOUNDS 24
@@ -486,6 +490,11 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	/// TRUE while the mob walks a route of the game's to a place somebody clicked (follow_route()).
 	var/walk_routed = FALSE
 	var/walking = FALSE
+	/// Steps left of a walk that was typed ("north 3"), 0 while a key is held, and when the last of them moved the mob.
+	var/stride = 0
+	var/stride_moved = 0
+	/// Typed commands the page waits for, counted so that it can tell which of them a frame knows of.
+	var/orders = 0
 	var/next_move = 0
 	var/last_walk_delay = 0
 	var/next_speech = 0
@@ -922,11 +931,16 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	)
 
 /// Starts or updates the held-walk direction and spawns the stepper loop if idle.
-/datum/discord_watch/proc/steer(d, datum/discord_activity/controller)
+/// With steps the mob goes that many tiles by itself, or until something is in the way.
+/datum/discord_watch/proc/steer(d, datum/discord_activity/controller, steps = 0)
 	walk_dir = (d in list(NORTH, SOUTH, EAST, WEST, NORTH | EAST, NORTH | WEST, SOUTH | EAST, SOUTH | WEST)) ? d : 0
 	walk_until = world.time + walk_hold
+	stride = (walk_dir && isnum(steps)) ? clamp(round(steps), 0, DISCORD_ACTIVITY_STRIDE) : 0
+	stride_moved = world.time
 	if (walk_dir && controller)
 		end_route(controller)
+		if (stride)
+			controller.stride_begins(src, target_mob())
 		keep_walking(controller)
 	return TRUE
 
@@ -935,6 +949,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 	if (!controller || !playing)
 		return FALSE
 	walk_dir = 0
+	stride = 0
 	walk_routed = TRUE
 	keep_walking(controller)
 	return TRUE
@@ -953,7 +968,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		return
 	walking = TRUE
 	while (playing)
-		var/d = world.time <= walk_until ? walk_dir : 0
+		var/d = (stride || world.time <= walk_until) ? walk_dir : 0
 		if (!d && !walk_routed)
 			break
 		var/mob/M = target_mob()
@@ -973,14 +988,26 @@ var/global/datum/discord_activity/discord_activity_instance = null
 				continue
 		if (!controller.can_walk(src, M, d))
 			break
+		var/turf/from = get_step(M, 0)
 		var/old_usr = usr
 		usr = M
 		var/moved = controller.walk_step(src, M, d)
 		usr = old_usr
 		if (on_route && walk_routed && !moved)
 			controller.walk_to_blocked(src, M, d)
+		if (stride && !on_route)
+			if (get_step(M, 0) != from) // a step into a door that opens is taken again
+				stride_moved = world.time
+				stride--
+			var/why = stride ? controller.stride_danger(src, M) : null
+			if (why)
+				push_line(why)
+			if (!stride || why || world.time > stride_moved + DISCORD_ACTIVITY_STUCK)
+				stride = 0
+				walk_dir = 0
 		sleep(world.tick_lag)
 	walking = FALSE
+	stride = 0
 	end_route(controller)
 
 // ---------------------------------------------------------------------------
@@ -1315,6 +1342,27 @@ var/global/datum/discord_activity/discord_activity_instance = null
 /// Called when the last step of the route, in direction d, did not move M.
 /datum/discord_activity/proc/walk_to_blocked(datum/discord_watch/W, mob/M, d)
 	return
+
+/// Called when M sets off on a typed walk of some steps, so that a game can note how things stood.
+/datum/discord_activity/proc/stride_begins(datum/discord_watch/W, mob/M)
+	return
+
+/// Why M should stop such a walk now, as a line for the player, or null to go on.
+/datum/discord_activity/proc/stride_danger(datum/discord_watch/W, mob/M)
+	return null
+
+/// TRUE while M is busy with work that takes time. The page waits for it before the next of several typed commands.
+/datum/discord_activity/proc/is_working(datum/discord_watch/W, mob/M)
+	return FALSE
+
+/// TRUE while something the player asked for still goes on.
+/datum/discord_activity/proc/is_occupied(datum/discord_watch/W, mob/M)
+	return (W.walk_routed || W.stride || is_working(W, M)) ? TRUE : FALSE
+
+/// What M carries, for typed commands: list("hands" = numbers of what the active and the other hand hold, 0 for nothing,
+/// "things" = rows of number, name and "hand", "worn" or "bag"). Null, the default, leaves typed commands to what lies around.
+/datum/discord_activity/proc/page_carried(datum/discord_watch/W, mob/M)
+	return null
 
 /// Called when M's route is over, whether it arrived or something broke it off. M may be null.
 /datum/discord_activity/proc/walk_to_end(datum/discord_watch/W, mob/M)
@@ -1715,6 +1763,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 		"loops" = W.loops,
 		"asks" = W.asks,
 		"open" = open_out,
+		"doing" = list(W.orders, is_occupied(W, M) ? 1 : 0),
 	)
 	if (islist(music) && music.len)
 		state["radio_music"] = music
@@ -2099,7 +2148,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 			if (d && !can_walk(W, M, d))
 				W.walk_dir = 0
 				return FALSE
-			return W.steer(d, src)
+			return W.steer(d, src, text2num("[row["steps"]]") || 0)
 		if ("say")
 			return handle_say(W, M, row["text"])
 		if ("emote")
@@ -2289,6 +2338,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 			return list("ok" = TRUE, "voice" = 0)
 		if ("commands")
 			return build_commands(W, M)
+		if ("carried")
+			return page_carried(W, M) || list("hands" = list(0, 0), "things" = list())
 		if ("dances")
 			return page_dances(W, M, istext(req["name"]) ? req["name"] : null) || list("groups" = list())
 		if ("menu")
@@ -2319,7 +2370,10 @@ var/global/datum/discord_activity/discord_activity_instance = null
 					applied++
 			W.busy = TRUE
 			W.panel_due = 0
-			return list("ok" = TRUE, "applied" = applied, "done" = inputs.len)
+			. = list("ok" = TRUE, "applied" = applied, "done" = inputs.len)
+			if (req["wait"])
+				.["order"] = ++W.orders
+			return
 	var/list/custom = on_play_op(A, W, M, op, req)
 	if (islist(custom))
 		return custom
@@ -2370,6 +2424,8 @@ var/global/datum/discord_activity/discord_activity_instance = null
 #undef DISCORD_ACTIVITY_FLICK_AGE
 #undef DISCORD_ACTIVITY_SAMPLES
 #undef DISCORD_ACTIVITY_HOLD
+#undef DISCORD_ACTIVITY_STRIDE
+#undef DISCORD_ACTIVITY_STUCK
 #undef DISCORD_ACTIVITY_LINES
 #undef DISCORD_ACTIVITY_LINE_LEN
 #undef DISCORD_ACTIVITY_SOUNDS

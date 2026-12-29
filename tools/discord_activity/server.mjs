@@ -528,7 +528,7 @@ export class DiscordOAuth {
 export const publicKey = hex => createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(hex, 'hex')]), format: 'der', type: 'spki' });
 
 const INPUTS = {
-  walk: ['dir'], say: ['text'], emote: ['text'], press: ['key'], answer: ['ask', 'value'], close: ['window'], link: ['window', 'href'],
+  walk: ['dir', 'steps'], say: ['text'], emote: ['text'], press: ['key'], answer: ['ask', 'value'], close: ['window'], link: ['window', 'href'],
   click: ['id', 'x', 'y', 'button', 'shift', 'ctrl', 'alt', 'stay', 'ix', 'iy', 'sx', 'sy'], double: ['id', 'x', 'y', 'button', 'ix', 'iy', 'sx', 'sy'],
   walkto: ['id', 'x', 'y'],
   drag: ['id', 'x', 'y', 'to', 'tx', 'ty'], verb: ['verb', 'id', 'x', 'y', 'own', 'onto'],
@@ -568,7 +568,7 @@ export function playRequest(body) {
     if (body?.job !== undefined && (typeof body.job !== 'string' || !body.job.trim() || body.job.length > 64)) return null;
     return body?.job ? { op, job: body.job.trim() } : { op };
   }
-  if (['start', 'stop', 'setup', 'commands', 'voice_detach'].includes(op)) return { op };
+  if (['start', 'stop', 'setup', 'commands', 'carried', 'voice_detach'].includes(op)) return { op };
   if (op === 'voice_attach') {
     if (typeof body?.key !== 'string' || !VOICE_KEY.test(body.key) || body?.age !== 1) return null;
     return { op, key: body.key, age: 1 };
@@ -580,7 +580,7 @@ export function playRequest(body) {
     const keys = typeof row?.do === 'string' && Object.hasOwn(INPUTS, row.do) ? INPUTS[row.do] : null, fields = keys && pick(row, keys);
     return fields && { do: row.do, ...fields };
   });
-  return rows.every(Boolean) ? { op, inputs: rows } : null;
+  return rows.every(Boolean) ? { op, inputs: rows, ...(body.wait === 1 && { wait: 1 }) } : null;
 }
 
 /** Milliseconds between two looks for each of `busy` viewers of a land that takes `rate` requests a second: the rest is for what they do. */

@@ -2060,6 +2060,75 @@ test('side tabs: what a player typed, the channels of the story, and what the pa
     [{ do: 'panel', panel: 'bag' }, { do: 'wide', on: 1 }, { do: 'set', part: 'aim', value: 'chest' }]);
 });
 
+/** A made-up land for typed commands: what was sent, and what the page said. */
+function land({ things = [], carried = { hands: [0, 0], things: [] }, menus = {}, own = {}, lit = [] } = {}) {
+  const sent = [], said = [], me = { id: 1, name: 'you', x: 10, y: 10 };
+  return { sent, said, me, kit: {
+    around: () => things, me: () => ({ ...me }), carried: async () => carried, menu: async thing => menus[thing.id] ?? { examinate: 'Examine' }, lit: () => new Set(lit),
+    async act(...inputs) {
+      for (const i of inputs) {
+        sent.push(i.do === 'press' ? i.key : i.do === 'walk' ? `walk ${i.dir} ${i.steps ?? ''}` : `${i.do}${i.verb ? ` ${i.verb}` : ''} ${i.id ?? `${i.x},${i.y}`}`);
+        if (i.do === 'walkto') { const t = things.find(other => other.id === i.id); if (t && !t.cut) { me.x = t.x - 1; me.y = t.y; } }
+      }
+      return true;
+    },
+    own: async (text, exact) => { const hit = Object.keys(own).find(name => exact ? name === text : name.startsWith(text)); if (!hit) return false; sent.push(`own ${hit}`); return true; },
+    tell: text => said.push(text), echo() {},
+  } };
+}
+
+test('a typed command names a thing, walks to it and does what a click or its menu does', async () => {
+  const { parse, pick, endings, nearest, createOrders } = await import('./public/orders.js');
+  assert.deepEqual(parse('North 3'), { way: 'step', dir: 1, steps: 3 });
+  assert.deepEqual(parse('sw'), { way: 'step', dir: 10, steps: 30 });
+  assert.equal(parse('go north').way, 'step');
+  assert.deepEqual(parse('take the stone axe'), { way: 'take', where: 'near', verb: 'take', noun: 'stone axe' });
+  assert.equal(parse('take off boots').way, 'strip');
+  assert.deepEqual(parse('chop oak with flint axe'), { way: 'use', where: 'any', verb: 'chop', noun: 'oak', tool: 'flint axe' });
+  assert.deepEqual(parse('give bread to the old man'), { way: 'give', where: 'mine', verb: 'give', noun: 'bread', on: 'old man' });
+  assert.equal(parse('rest'), null);
+  assert.equal(parse('constructor'), null);
+
+  const things = [{ id: 5, name: 'oak', x: 12, y: 10 }, { id: 6, name: 'oak', x: 10, y: 15 }, { id: 7, name: 'flint axe head', x: 9, y: 10 }, { id: 8, name: 'axe', x: 14, y: 10 }, { id: 9, name: 'man', x: 11, y: 10 }, { id: 10, name: 'stool', x: 11, y: 11 }];
+  assert.equal(pick(things, 'axe').id, 8, 'the axe, not the nearer axe head');
+  assert.equal(pick(things, '2.oak').id, 6);
+  assert.equal(pick(things, 'flint').id, 7);
+  assert.equal(pick([{ id: 3, name: 'Tosîd Esästitêg' }], 'esastiteg').id, 3);
+  assert.equal(pick(things, 'ak'), null, 'only from the start of a word');
+  assert.equal(nearest('chpo'), 'chop');
+  assert.equal(nearest('teleport'), '');
+  assert.deepEqual(endings('chop o', { around: things, carried: [], me: { x: 10, y: 10 } }), [{ text: 'chop oak', tab: '2 east' }, { text: 'chop 2.oak', tab: '5 north' }]);
+  assert.deepEqual(endings('use rope on m', { around: things, carried: [], me: { x: 10, y: 10 } }).map(e => e.text), ['use rope on man']);
+  assert.deepEqual(endings('chop oak with a', { around: things, carried: [{ id: 40, name: 'stone axe', at: 'bag' }], me: { x: 10, y: 10 } }), [{ text: 'chop oak with stone axe', tab: 'Carried' }]);
+  const heap = [{ id: 50, name: 'seeds', x: 11, y: 10 }, { id: 51, name: 'seeds', x: 11, y: 10 }, { id: 52, name: 'seeds', x: 13, y: 10 }];
+  assert.deepEqual(endings('take s', { around: heap, carried: [], me: { x: 10, y: 10 } }).map(e => e.text), ['take seeds', 'take 3.seeds'], 'a heap is said once');
+  assert.deepEqual(endings('rest', { around: things, carried: [], me: { x: 10, y: 10 } }), []);
+
+  const run = async (line, world = {}) => { const w = land({ things, ...world }); const done = await createOrders(w.kit).run(line); return { ...w, done }; };
+  assert.deepEqual((await run('chop 2.oak')).sent, ['walkto 6', 'click 6']);
+  assert.deepEqual((await run('chop oak; take axe; north 2')).sent, ['walkto 5', 'click 5', 'walkto 8', 'click 8', 'walk 1 2']);
+  assert.deepEqual((await run('look oak')).sent, ['verb examinate 5'], 'looking needs no walk');
+  assert.deepEqual((await run('rotate stool', { menus: { 10: { turn_seat: 'Rotate Seat' } } })).sent, ['verb turn_seat 10']);
+  assert.deepEqual((await run('attack man', { lit: ['help'] })).sent, ['harm', 'click 9', 'help'], 'the choice of what a click does is put back');
+  const pack = { hands: [20, 21], things: [{ id: 20, name: 'bread', at: 'hand' }, { id: 21, name: 'rope', at: 'hand' }, { id: 22, name: 'boots', at: 'worn' }] };
+  assert.deepEqual((await run('give rope to man', { carried: pack, menus: { 9: { give: 'Give' } } })).sent, ['swap', 'verb give 9']);
+  assert.deepEqual((await run('open stool', { carried: { ...pack, hands: [20, 0] } })).sent, ['swap', 'click 10'], 'with the empty hand');
+  assert.deepEqual((await run('eat bread', { carried: pack })).sent, ['click 1']);
+  const full = await run('take axe; north', { carried: pack });
+  assert.deepEqual([full.done, full.sent, full.said], [false, [], ['Your hands are full.']], 'a command that fails ends the line');
+  assert.deepEqual((await run('take off boots', { carried: { ...pack, hands: [20, 0] } })).sent, ['swap', 'click 22']);
+  assert.deepEqual((await run('take flask', { carried: { hands: [0, 0], things: [{ id: 30, name: 'flask', at: 'bag' }] } })).sent, ['click 30'], 'out of a bag');
+  assert.deepEqual((await run('take ghost')).said, ['You don\'t see "ghost" here.']);
+  assert.deepEqual((await run('chpo oak')).said, ['There is no command "chpo". Did you mean "chop oak"?']);
+  assert.deepEqual((await run('sit on the ground', { own: { 'sit on the ground': 1 } })).sent, ['own sit on the ground'], 'a command of just that name comes first');
+  assert.deepEqual((await run('n;n;n;n;n;n')).sent, []);
+  assert.deepEqual((await run('take', { own: { 'take a break': 1 } })).said, ['Take what?']);
+
+  assert.deepEqual(playRequest({ op: 'carried' }), { op: 'carried' });
+  assert.deepEqual(playRequest({ op: 'input', wait: 1, inputs: [{ do: 'walk', dir: 1, steps: 3 }] }), { op: 'input', inputs: [{ do: 'walk', dir: 1, steps: 3 }], wait: 1 });
+  assert.deepEqual(playRequest({ op: 'input', wait: { a: 1 }, inputs: [{ do: 'walk', dir: 1 }] }), { op: 'input', inputs: [{ do: 'walk', dir: 1 }] });
+});
+
 test('a dance shown before it is danced goes round and round, and moves every piece it draws', async () => {
   const { ORDER, place, poseAt } = await import('./public/moves.js');
   const steps = [[2, 'line', 2, { r_arm: 20 }], [2, 'line', 0, { r_arm: 60, hop: 4 }]];

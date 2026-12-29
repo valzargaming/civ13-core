@@ -25,8 +25,10 @@ export function fitting(tabs, typed, items = []) {
   ));
 }
 
-/** What `say hello` and `me waves` do in the game's command line, or null for any other command. */
+/** What `say hello`, `'hello` and `me waves` do, or null for any other command. */
 export function spoken(typed) {
+  const quick = /^\s*'\s*(\S[\s\S]*)$/.exec(typed);
+  if (quick) return { do: 'say', text: quick[1].trim() };
   const [, word, text] = /^\s*(say|me)\s+"?([\s\S]+)$/i.exec(typed) ?? [];
   return text ? { do: word.toLowerCase() === 'say' ? 'say' : 'emote', text: text.trim() } : null;
 }
