@@ -1,0 +1,34 @@
+# Example Cloudflare Tunnel (`cloudflared`) ingress template for a headless BYOND / civ13-core host.
+# Copy to `/etc/cloudflared/config.yml` (mode 0600), replace `<TUNNEL_UUID>` and `example.com`,
+# validate with `cloudflared tunnel ingress validate`, and start `cloudflared`.
+#
+# All upstream services bind strictly to 127.0.0.1 so zero HTTP or WebSocket ports are exposed
+# on the cloud VM's public firewall/security list.
+
+tunnel: <TUNNEL_UUID>
+credentials-file: /etc/cloudflared/<TUNNEL_UUID>.json
+metrics: 127.0.0.1:20241
+
+ingress:
+  # 1. Discord Activity, Browser WebGL2 Play, Hotel Delphine, Planners, Replay Viewer (`/replay.html`),
+  #    and Browser Voice WebSocket bridge (`/api/voice` -> Rigmesh ProximityVoiceServer).
+  #    Served by `node tools/discord_activity/server.mjs` listening on 127.0.0.1:47302.
+  - hostname: play.example.com
+    service: http://127.0.0.1:47302
+    originRequest:
+      connectTimeout: 10s
+      keepAliveTimeout: 90s
+      noHappyEyeballs: true
+
+  # 2. Headless BSM Operator HTTP API (`Manager.Cli daemon --http-port 47310 --token-file ...`).
+  #    MUST be gated by a free Cloudflare Access (Zero Trust) self-hosted application policy on
+  #    `ops.example.com` in addition to Manager.Cli's own bearer token authentication.
+  - hostname: ops.example.com
+    service: http://127.0.0.1:47310
+    originRequest:
+      connectTimeout: 10s
+      keepAliveTimeout: 60s
+      noHappyEyeballs: true
+
+  # Required catch-all fallback rule.
+  - service: http_status:404

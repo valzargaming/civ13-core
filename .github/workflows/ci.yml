@@ -63,7 +63,7 @@ jobs:
 
       - name: Storage, build, asset, and local-CI tool tests
         run: |
-          python3 -m unittest tools/storage/test_unloaded_store_gateway.py tools/build/test_rigmesh_build_sync.py tools/assets/test_build_packs.py tools/ci/test_local_ci_attest.py
+          python3 -m unittest tools/storage/test_unloaded_store_gateway.py tools/build/test_rigmesh_build_sync.py tools/assets/test_build_packs.py tools/assets/test_publish_r2.py tools/ci/test_local_ci_attest.py
 
       - name: Savestream C and Python tests
         run: |
@@ -77,9 +77,9 @@ jobs:
         with:
           node-version: 22
 
-      - name: Discord activity proxy tests
+      - name: Discord activity proxy and Cloudflare edge worker tests
         run: |
-          node --test tools/discord_activity/test_server.mjs
+          node --test tools/discord_activity/test_server.mjs tools/cloudflare/asset-edge-worker/test_worker.mjs
 
   windows:
     name: Compile and boot (Windows)

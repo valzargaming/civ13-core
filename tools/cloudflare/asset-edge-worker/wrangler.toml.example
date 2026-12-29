@@ -1,0 +1,36 @@
+# Example Wrangler configuration for the 100% free Cloudflare Worker + R2 asset CDN & status edge.
+# Copy to a private deployment directory (or wrangler.toml outside git), replace placeholders,
+# and deploy with `npx wrangler deploy`.
+#
+# Never put secrets in wrangler.toml. Set STATUS_PUSH_TOKEN via:
+#   npx wrangler secret put STATUS_PUSH_TOKEN
+
+name = "civ13-asset-edge"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = false
+
+# Attach a custom domain on your Cloudflare Free zone so `caches.default` edge caching is enabled
+# (note: `caches.default` only caches on custom domain routes, not `*.workers.dev`).
+routes = [
+  { pattern = "assets.example.com/*", zone_name = "example.com" }
+]
+
+[[r2_buckets]]
+binding = "ASSETS_BUCKET"
+bucket_name = "byond-game-assets"
+
+[vars]
+# Edge cache TTL in seconds for GET /status.json and GET /<game>/status.json.
+STATUS_CACHE_TTL_SECONDS = "30"
+
+# CORS origin for browser/WebView UI assets and status badges ("*" or a specific HTTPS origin).
+CORS_ALLOW_ORIGIN = "*"
+
+# Optional comma-separated allowlist of game slugs. Leave empty to allow any valid `[a-z0-9_-]` slug.
+ALLOWED_GAMES = ""
+
+# Set to "true" if zone-level "Always Use HTTPS" is turned Off for BYOND 516 HTTP preload_rsc
+# compatibility: redirects http:// -> https:// on UI, manifest, and status routes while still
+# allowing plain http:// downloads on `/<game>/packs/*.zip`.
+FORCE_HTTPS_EXCEPT_PACKS = "false"

@@ -118,7 +118,7 @@ into storeys:
 | Turning swings: a vehicle that turned on the server in one go is shown swinging round, riders, their steps and cameras with it | `core/modules/vehicles/turn_swing.dm`, `swing_helpers.dm`, [docs/turn-swings.md](docs/turn-swings.md) | In core |
 | Solar, cloud, wall projection, and hill shadows | `core/modules/shadows/` (`solar.dm`, `cloud.dm`, `wall_projection.dm`, `hill_shade.dm`) | In core |
 | Visibility and line of sight: exact-contact 2D SAT geometric LOS, heightfield LOS, and multi-storey invisibility-band sight helpers | `core/modules/visibility/` (`los_geometry.dm`, `los_heightfield.dm`, `storey_sight.dm`) | In core |
-| Asset streaming: manifest validator, pluggable UI delivery (lazy `browse_rsc` or CDN/webroot hashed URLs), dynamic `preload_rsc` `.zip` packs, throttled `load_resource()` prefetching, and deterministic pack builder | `core_assets.dme`, `core/modules/assets/`, `tools/assets/build_packs.py`, [docs/asset-streaming.md](docs/asset-streaming.md) | In core |
+| Asset streaming: manifest validator, pluggable UI delivery (lazy `browse_rsc` or CDN/webroot hashed URLs), dynamic `preload_rsc` `.zip` packs, throttled `load_resource()` prefetching, deterministic pack builder, zero-dependency Cloudflare R2 publisher, and Worker CDN | `core_assets.dme`, `core/modules/assets/`, `tools/assets/build_packs.py`, `tools/assets/publish_r2.py`, `tools/cloudflare/`, [docs/asset-streaming.md](docs/asset-streaming.md) | In core |
 
 ### Simulation and gameplay systems
 
