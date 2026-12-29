@@ -72,6 +72,11 @@ jobs:
           gcc -O2 -Wall -Wextra -Werror -fanalyzer -std=c99 -D_DEFAULT_SOURCE -D_GNU_SOURCE -shared -fPIC -o /tmp/libsavestream_shim_analyzer.so tools/savestream/src/savestream_shim.c -ldl -pthread
           SAVESTREAM_SANITIZE=1 python3 -m unittest discover -s tools/savestream/tests -v
 
+      - name: Native ops C and Python tests
+        run: |
+          gcc --version
+          python3 -m unittest discover -s tools/native_ops/tests -v
+
       - name: Setup Node 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:

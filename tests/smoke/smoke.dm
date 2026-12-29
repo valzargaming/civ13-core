@@ -3962,6 +3962,20 @@ var/global/smoke_failed = FALSE
 	smoke_check(!afw.look() && !afw.looking() && !afw.changed(), "async_file_watch refuses look() and reports idle when savestream library is absent")
 	fdel("smoke_async.txt")
 
+	// Native batch offload wrapper (fail-closed when native_ops binaries are absent, path confinement).
+	var/datum/native_ops/nops = core_native_ops()
+	smoke_check(istype(nops) && core_native_ops() == nops, "core_native_ops returns shared /datum/native_ops singleton")
+	smoke_check(native_ops_path_valid("assets/sprite.dmi") && native_ops_path_valid("tile.png"), "native_ops_path_valid accepts safe relative paths")
+	smoke_check(!native_ops_path_valid("") && !native_ops_path_valid("../secret") && !native_ops_path_valid("a/../b") && !native_ops_path_valid("/etc/passwd") && !native_ops_path_valid("C:/win"), "native_ops_path_valid rejects empty, traversal, and absolute paths")
+	var/datum/native_ops/bad_nops = new("missing_native_ops.dll", "missing_native_ops_helper.exe")
+	smoke_check(!bad_nops.available() && findtext(bad_nops.last_error, "missing") && !bad_nops.probe() && !bad_nops.open() && !bad_nops.ping() && isnull(bad_nops.version_info()), "native_ops fails closed when shim or helper is missing")
+	smoke_check(isnull(bad_nops.noise_grid(0, 8)) && findtext(bad_nops.last_error, "dimensions") && isnull(bad_nops.noise_grid(4, 4, 0, 0.1, 1, 0.5, 2, "value", "quant8")), "native_ops noise_grid rejects invalid dimensions and binary DM format")
+	smoke_check(isnull(bad_nops.hash_files(list("../secret.txt"))) && findtext(bad_nops.last_error, "rejected"), "native_ops hash_files rejects path traversal before calling shim")
+	smoke_check(isnull(bad_nops.strip_dmi_batch(list("a.dmi\nroot=/tmp"))) && findtext(bad_nops.last_error, "invalid"), "native_ops rejects newline option injection in batch entries")
+	smoke_check(bad_nops.build_batch_payload(list("root=/tmp"), "/safe") == "root=/safe\n--\nroot=/tmp", "native_ops build_batch_payload emits '--' option terminator before entries")
+	smoke_check(isnull(bad_nops.strip_dmi_batch(list("b64:AAAA"))) && isnull(bad_nops.dmi_info_batch(list("b64:AAAA"))) && isnull(bad_nops.greyscale_png_batch(list("b64:AAAA"))), "native_ops batch helpers fail closed when helper is missing")
+	qdel(bad_nops)
+
 	// Wave 3: save_stream (scratch dir hook, normalization, put_savefile_text, fail-closed without shim/helper).
 	smoke_check(persistence_normalize_scratch_dir("C:\\tmp\\smoke\\") == "C:/tmp/smoke/" && persistence_normalize_scratch_dir("/tmp/smoke///") == "/tmp/smoke/", "persistence_normalize_scratch_dir normalizes valid absolute paths")
 	smoke_check(isnull(persistence_normalize_scratch_dir("relative/path")) && isnull(persistence_normalize_scratch_dir("/tmp/../etc")) && isnull(persistence_normalize_scratch_dir("/tmp/bad\"path")) && isnull(persistence_normalize_scratch_dir("//unc/share")) && isnull(persistence_normalize_scratch_dir("")), "persistence_normalize_scratch_dir rejects relative, traversal, UNC, and invalid paths")
