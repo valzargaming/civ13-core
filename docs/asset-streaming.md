@@ -156,3 +156,79 @@ Example `assets.json`:
 - Already-compressed formats (`.dmi`, `.ogg`, `.png`, `.mp3`, `.woff2`, etc.) default to `ZIP_STORED`
   for fast client extraction; compressible assets (`.wav`, `.css`, `.js`, `.json`, `.svg`, etc.) use
   deterministic `ZIP_DEFLATED`.
+
+## Free Cloudflare R2 + Worker CDN and unattended publishing
+
+`civ13-core` ships a complete zero-dependency edge CDN and S3/R2 publisher so multi-game hosts can
+serve asset packs, hashed UI files, and public server status at $0/month inside Cloudflare's free
+tier (10 GB R2 storage, zero egress fees, `caches.default` edge caching):
+
+- `tools/cloudflare/asset-edge-worker/` - Cloudflare Worker (`worker.mjs`, `wrangler.toml.example`,
+  `README.md`) serving one R2 bucket namespaced by game slug (`/<game>/packs/<pack>_<sha8>.zip`,
+  `/<game>/ui/<rel_path>`, `/<game>/manifest.json`, plus edge-cached `/status.json` and
+  `/<game>/status.json` updated via `X-Status-Token`).
+- `tools/assets/publish_r2.py` - Pure Python 3 stdlib AWS SigV4 publisher and free-tier budget guard.
+- `tools/cloudflare/tunnel/` - `cloudflared` loopback ingress template for `tools/discord_activity/`
+  and headless operator APIs.
+
+### Atomic unattended update workflow
+
+During an unattended host update, build packs with `--base-url` pointing at the game's Worker route,
+publish to R2 **before** restarting or handing over the world, and sync `manifest.json` into the
+live server tree:
+
+```bash
+# 1. Build deterministic packs and UI assets for this game
+python3 core/tools/assets/build_packs.py \
+  --config config/assets.json \
+  --root . \
+  --out-dir dist/assets \
+  --base-url https://assets.example.com/my-game \
+  --clean
+
+# 2. Atomically publish to Cloudflare R2 (manifest.json uploaded LAST)
+python3 core/tools/assets/publish_r2.py \
+  --dist-dir dist/assets \
+  --game my-game \
+  --credentials-file /etc/byond-host/r2-credentials.json \
+  --expect-base-url https://assets.example.com/my-game \
+  --keep-generations 3 \
+  --max-bucket-gib 8.5
+
+# 3. Verify remote R2 state or plan a dry run without writing
+python3 core/tools/assets/publish_r2.py \
+  --dist-dir dist/assets \
+  --game my-game \
+  --credentials-file /etc/byond-host/r2-credentials.json \
+  --check \
+  --json
+```
+
+How `publish_r2.py` prevents 404s and stays inside the 10 GB R2 free tier:
+
+1. **Skips unchanged hashes**: Lists the shared bucket once and skips `packs/*` and `ui/*` objects
+   whose key, byte size, and MD5 ETag already match, minimizing R2 Class A writes.
+2. **Enforces an 8.5 GiB shared bucket cap**: Aborts before writing if projected multi-game bucket
+   usage would exceed `--max-bucket-gib` (default `8.5` GiB, configurable up to `9.9` GiB).
+3. **Uploads `manifest.json` last**: Uploads all new `packs/*` and `ui/*` objects with
+   `Cache-Control: public, max-age=31536000, immutable`, verifies every file in `manifest.json` via
+   `HEAD` on R2 (`200 OK` and exact `Content-Length`), and only then uploads `<game>/manifest.json`
+   (`Cache-Control: no-cache, must-revalidate`). If compilation or R2 upload fails, the live world
+   and live `manifest.json` stay untouched.
+4. **Retains recent generations**: Preserves the latest `--keep-generations` (default `3`) manifest
+   file sets in `<game>/_history/generations.json` while pruning older unreferenced hashes, so
+   in-flight region handovers and connecting players never lose their active pack.
+
+### BYOND 516 TLS 1.2 / HTTP `/packs/` compatibility
+
+BYOND 516 Dream Seeker downloads `client.preload_rsc` `.zip` URLs through its native HTTP/WinINet
+client rather than WebView2/CEF:
+
+- On Cloudflare Free zones, keep **Universal SSL** enabled and set **Minimum TLS Version** to
+  **TLS 1.2** (never TLS 1.3-only) so Windows and Linux/Wine Dream Seeker clients can negotiate
+  TLS 1.2 cipher suites.
+- If legacy Wine/Windows clients require plain HTTP for `preload_rsc` `.zip` fetches, turn off
+  zone-wide **Always Use HTTPS** and set `FORCE_HTTPS_EXCEPT_PACKS = "true"` on the Worker
+  (see [tools/cloudflare/asset-edge-worker/README.md](../tools/cloudflare/asset-edge-worker/README.md)):
+  `/<game>/ui/*`, `/<game>/manifest.json`, and `/status.json` redirect (`308`) to `https://`, while
+  `/<game>/packs/*.zip` remains reachable over `http://`.
