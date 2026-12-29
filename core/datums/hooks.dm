@@ -300,6 +300,44 @@ var/global/datum/core_hooks/core_hooks_instance = null
 	return null
 
 // ---------------------------------------------------------------------------
+// Volumetric fog view hooks (core/modules/env_sim/fog_view.dm)
+
+/// Compiled fog sprite sheet icon (128x128 states: fog_view, mist_view, fog_wisp_a, fog_wisp_b,
+/// beam_cone, ambient_glow, beam_cutout, radial_cutout), or null when fog view is disabled.
+/datum/core_hooks/proc/fog_view_icon()
+	return null
+
+/// Plane number for fog screen overlays (default CHAT_PLANE = 14, under chat text and HUD).
+/datum/core_hooks/proc/fog_view_plane()
+	return 14
+
+/// Outdoor fog density in 0..1 at mob M (0 indoors or clear air).
+/datum/core_hooks/proc/fog_view_density_at(mob/M)
+	return 0
+
+/// Local wind vector list(wx, wy) in m/s at mob M for fog wisp drift, or null for calm drift.
+/datum/core_hooks/proc/fog_view_wind_at(mob/M)
+	return null
+
+/// Hex colour tint for volumetric fog around mob M (time-of-day atmospheric palette).
+/datum/core_hooks/proc/fog_view_tint(mob/M)
+	return "#b8bfd4"
+
+/// Active light source carried/used by mob M for cutting through and scattering in fog, or null.
+/// When non-null, returns an associative list with keys:
+/// - "dir": BYOND direction constant (for directional beams)
+/// - "power": relative brightness multiplier (0..1.5)
+/// - "range": effective beam reach in tiles (2..12)
+/// - "color": hex tint string for volumetric scatter glow
+/// - "directional": TRUE for a cone (flashlight/headlamp/headlight), FALSE for radial (torch/lantern/flare)
+/datum/core_hooks/proc/fog_view_light_beam(mob/M)
+	return null
+
+/// Optional client preparation hook invoked while fog overlays are visible on C (for example text_plane_use).
+/datum/core_hooks/proc/fog_view_client_prepare(client/C)
+	return
+
+// ---------------------------------------------------------------------------
 // Asset streaming hooks (core/modules/assets/)
 
 /// Base HTTP(S) URL for content-hashed preload zip packs and webroot UI assets.
