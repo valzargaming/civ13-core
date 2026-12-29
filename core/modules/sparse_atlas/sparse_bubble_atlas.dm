@@ -350,7 +350,7 @@
 // ---------------------------------------------------------------------------
 // Physical Slot Allocator, Dynamic Re-centering, Expansion, and Off-screen Merge
 
-/// Registers B across its [slot_x1..slot_x2, slot_y1..slot_y2] rectangle in slot_map and computes phys_cx*.
+/// Registers B across its (slot_x1..slot_x2, slot_y1..slot_y2) rectangle in slot_map and computes phys_cx*.
 /datum/sparse_bubble_atlas/proc/_bind_bubble_slots(datum/atlas_bubble/B, sx1, sy1, sx2, sy2)
 	if (!slot_map)
 		slot_map = list()
@@ -367,7 +367,7 @@
 		for (var/sy in sy1 to sy2)
 			slot_map["[sx],[sy]"] = B
 
-/// Removes B from slot_map across its current [slot_x1..slot_x2, slot_y1..slot_y2] rectangle.
+/// Removes B from slot_map across its current (slot_x1..slot_x2, slot_y1..slot_y2) rectangle.
 /datum/sparse_bubble_atlas/proc/_unbind_bubble_slots(datum/atlas_bubble/B)
 	if (!slot_map || !B)
 		return
@@ -377,7 +377,7 @@
 			if (slot_map[key] == B)
 				slot_map -= key
 
-/// TRUE when every slot in [sx1..sx2, sy1..sy2] is free (or already owned by ignore_bubble).
+/// TRUE when every slot in (sx1..sx2, sy1..sy2) is free (or already owned by ignore_bubble).
 /datum/sparse_bubble_atlas/proc/_slots_free(sx1, sy1, sx2, sy2, datum/atlas_bubble/ignore_bubble = null)
 	if (sx1 < 0 || sy1 < 0 || sx2 < sx1 || sy2 < sy1)
 		return FALSE
@@ -404,8 +404,8 @@
 					return list(sx, sy, sx + wx - 1, sy + wy - 1)
 	return list(0, 0, wx - 1, wy - 1)
 
-/// Computes an offset (off_cx, off_cy) centering logical square range [req_cx1..req_cx2, req_cy1..req_cy2]
-/// inside physical square range [pcx1..pcx2, pcy1..pcy2], clamped to 0..logical_cols-1.
+/// Computes an offset (off_cx, off_cy) centering logical square range (req_cx1..req_cx2, req_cy1..req_cy2)
+/// inside physical square range (pcx1..pcx2, pcy1..pcy2), clamped to 0..logical_cols-1.
 /datum/sparse_bubble_atlas/proc/_centered_offsets(req_cx1, req_cy1, req_cx2, req_cy2, pcx1, pcy1, pcx2, pcy2)
 	var/pw = pcx2 - pcx1 + 1
 	var/ph = pcy2 - pcy1 + 1
@@ -584,7 +584,7 @@
 	var/ used_y1 = isnull(min_old_py) ? old_y1 : min_old_py
 	hooks.sparse_atlas_on_bubble_shifted(z, B, dcx * square_size, dcy * square_size, used_x1, used_y1, max_old_px || used_x1, max_old_py || used_y1)
 
-/// Re-centers or expands bubble B so it covers logical square range [req_cx1..req_cx2, req_cy1..req_cy2].
+/// Re-centers or expands bubble B so it covers logical square range (req_cx1..req_cx2, req_cy1..req_cy2).
 /datum/sparse_bubble_atlas/proc/_accommodate_in_bubble(datum/atlas_bubble/B, req_cx1, req_cy1, req_cx2, req_cy2)
 	var/list/pbounds = B.pinned_square_bounds()
 	var/u_cx1 = pbounds ? min(pbounds[1], req_cx1) : req_cx1
