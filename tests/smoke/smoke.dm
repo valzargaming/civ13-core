@@ -6657,8 +6657,11 @@ var/global/list/smoke_heap_log = null
 	// Generic sparse saver: ground, uniform, generated, authored baselines, plain RLE templates, link closure, and /savefile.
 	smoke_test_sparse_saver()
 
-	// Sparse Bubble Atlas: VIRTUAL 4-corner 19,968 x 16,128 bubble packing, O(1) translation, re-center, merge, shrink, and OVERLAY env dormancy.
+	// Sparse Bubble Atlas: VIRTUAL 4-corner 19,968 x 16,128 bubble packing, O(1) translation, re-center, merge, multi-slot compaction, shrink, and OVERLAY env dormancy.
 	smoke_test_sparse_atlas()
+
+	// Area-driven Lazy Daylight: O(#areas) daylight images, on-demand turf light/unlight, and population-scaled overlay pool trimming.
+	smoke_test_lazy_daylight()
 
 /datum/core_hooks/smoke_recording
 	var/player_opt_in = FALSE
@@ -7224,10 +7227,19 @@ var/global/list/smoke_heap_log = null
 	var/datum/atlas_bubble/merged_b = A.ensure_bubble_for_square(14, 2, TRUE)
 	smoke_check(A.merges > merges_before && A.bubble_for_logical_square(9, 2) == merged_b && A.bubble_for_logical_square(17, 2) == merged_b, "approaching bubbles merge off-screen into one shared Euclidean coordinate space")
 	smoke_check(sparse_atlas_world_x(walker) == 9 * 8 + 3 && sparse_atlas_world_x(peer) == 17 * 8 + 5 && (peer.x - walker.x) == (17 * 8 + 5) - (9 * 8 + 3), "merged players have exact relative Euclidean tile distance on z ([peer.x - walker.x])")
+	smoke_check(merged_b.slot_x2 > merged_b.slot_x1, "merged wide span occupies a multi-slot rectangle ([merged_b.slot_x1]..[merged_b.slot_x2])")
+
+	// 3b. Multi-slot -> 1x1 micro-slot compaction when a dispersed party leaves only one active player square.
+	qdel(peer)
+	A.unpin_square(17, 2)
+	A.unpin_square(14, 2)
+	A.unpin_square(11, 2)
+	var/comp_before = A.compactions
+	A.maintain_virtual_bubbles()
+	smoke_check(A.compactions > comp_before && merged_b.slot_x1 == merged_b.slot_x2 && merged_b.slot_y1 == merged_b.slot_y2 && sparse_atlas_world_x(walker) == 9 * 8 + 3, "dispersed multi-slot bubble compacts back into a 1x1 micro-slot and preserves walker coordinates")
 
 	// 4. Unpin everything and shrink back to min_grid (8 x 8).
 	qdel(walker)
-	qdel(peer)
 	qdel(markers["SE"])
 	qdel(markers["NW"])
 	qdel(markers["NE"])
@@ -7255,6 +7267,14 @@ var/global/list/smoke_heap_log = null
 	sparse_atlas_ss().step_once()
 	smoke_check(!OA.is_idle() && OA.bubble_count() == 2, "nearby OVERLAY interest boxes coalesce while distant box stays separate (bubbles=[OA.bubble_count()])")
 	smoke_check(OA.has_bubble_near(10, 9, 0) && !OA.has_bubble_near(36, 36, 0), "has_bubble_near distinguishes active settlements from empty wilderness")
+	var/turf/active_t = locate(10, 9, 1)
+	var/turf/dormant_t = locate(36, 36, 1)
+	smoke_check(sparse_atlas_atom_active(active_t) && !sparse_atlas_atom_active(dormant_t), "sparse_atlas_atom_active distinguishes active bubble turfs from dormant wilderness")
+	var/dormant_ticks = 0
+	for (var/si in 0 to SPARSE_ATLAS_DORMANT_STRIDE - 1)
+		if (sparse_atlas_should_tick_ambient(dormant_t, si, SPARSE_ATLAS_DORMANT_STRIDE))
+			dormant_ticks++
+	smoke_check(sparse_atlas_should_tick_ambient(active_t, 0, SPARSE_ATLAS_DORMANT_STRIDE) && dormant_ticks == 1, "sparse_atlas_should_tick_ambient runs every tick in active bubbles and 1-in-stride in dormant wilderness (got [dormant_ticks])")
 	while (OG && !OG.survey_done)
 		OG.survey_slice(256)
 	smoke_check(env_weather_ss().step_once(2) == 1, "SSenv_weather resumes stepping immediately once an OVERLAY bubble becomes active")
@@ -7263,4 +7283,81 @@ var/global/list/smoke_heap_log = null
 	sparse_atlas_ss().unregister_atlas(1)
 	world.maxy = saved_maxy
 	world.maxx = saved_maxx
+	core_hooks_instance = prev_hooks
+
+/obj/smoke_lazy_overlay
+
+/datum/core_hooks/smoke_lazy_day
+	var/tod_key = "Midday"
+	var/visitors = 0
+	var/list/lit_turfs = null
+
+/datum/core_hooks/smoke_lazy_day/lazy_daylight_enabled(z = 1)
+	return z == 1
+
+/datum/core_hooks/smoke_lazy_day/lazy_daylight_state_key()
+	return tod_key
+
+/datum/core_hooks/smoke_lazy_day/lazy_daylight_active_visitors()
+	return visitors
+
+/datum/core_hooks/smoke_lazy_day/lazy_daylight_make_area_image(area/A)
+	var/image/I = image('tests/smoke/smoke_tile.dmi', layer = 2)
+	I.mouse_opacity = 0
+	return I
+
+/datum/core_hooks/smoke_lazy_day/lazy_daylight_update_area_image(area/A, image/I)
+	I.color = (tod_key == "Night") ? "#101020" : "#ffffff"
+	I.alpha = 255
+
+/datum/core_hooks/smoke_lazy_day/lazy_daylight_light_turf(turf/T, datum/lazy_daylight/controller)
+	if (!lit_turfs)
+		lit_turfs = list()
+	if (lit_turfs[T])
+		return FALSE
+	var/atom/movable/O = controller.take_overlay() || new /obj/smoke_lazy_overlay
+	O.loc = T
+	lit_turfs[T] = O
+	return TRUE
+
+/datum/core_hooks/smoke_lazy_day/lazy_daylight_unlight_turf(turf/T, datum/lazy_daylight/controller)
+	if (!lit_turfs || !lit_turfs[T])
+		return FALSE
+	var/atom/movable/O = lit_turfs[T]
+	lit_turfs -= T
+	controller.park_overlay(O)
+	return TRUE
+
+/proc/smoke_test_lazy_daylight()
+	var/prev_hooks = core_hooks_instance
+	var/datum/core_hooks/smoke_lazy_day/H = new
+	core_hooks_instance = H
+
+	smoke_check(isnull(lazy_daylight_controller(FALSE)), "lazy_daylight_controller stays null until opted in")
+	var/datum/lazy_daylight/LD = lazy_daylight_controller(TRUE)
+	LD.min_pool = 2
+	LD.per_visitor_pool = 4
+	LD.max_pool = 10
+	var/synced = LD.sync_world_areas()
+	smoke_check(synced >= 1 && LD.manages_z(1) && !LD.manages_z(2), "lazy_daylight sync_world_areas lights dynamic areas on managed z-level 1 (synced=[synced])")
+	smoke_check(!LD.follow_daylight(FALSE), "lazy_daylight skips redraw when state key is unchanged")
+	H.tod_key = "Night"
+	smoke_check(LD.follow_daylight(FALSE) && LD.daylight_redraws == 1, "lazy_daylight redraws area images when state key changes to Night")
+
+	var/turf/T1 = locate(1, 1, 1)
+	var/turf/T2 = locate(2, 1, 1)
+	var/turf/T3 = locate(3, 1, 1)
+	H.visitors = 1 // pool_cap = 2 + 4 = 6
+	smoke_check(LD.pool_cap() == 6, "lazy_daylight pool_cap scales with active visitors (got [LD.pool_cap()])")
+	smoke_check(LD.light_tile(T1) && LD.light_tile(T2) && LD.light_tile(T3) && LD.tiles_lit == 3, "lazy_daylight materializes overlays on demand for lit turfs")
+	smoke_check(LD.unlight_tile(T1) && LD.unlight_tile(T2) && LD.unlight_tile(T3) && length(LD.spare_overlays) == 3, "extinguished turfs return overlays to population-scaled spare pool")
+	smoke_check(LD.light_tile(T1) && LD.pool_hits == 1 && length(LD.spare_overlays) == 2, "next lit turf reuses pooled overlay without allocating")
+	LD.unlight_tile(T1)
+	H.visitors = 0 // pool_cap drops to min_pool = 2 -> follow_daylight trims excess overlays
+	H.tod_key = "Morning"
+	LD.follow_daylight(FALSE)
+	smoke_check(length(LD.spare_overlays) == 2 && LD.pool_trimmed >= 1, "lazy_daylight trims excess pooled overlays when visitor count drops")
+
+	qdel(LD)
+	smoke_check(isnull(lazy_daylight_controller(FALSE)), "destroying lazy_daylight clears singleton and detaches area images")
 	core_hooks_instance = prev_hooks

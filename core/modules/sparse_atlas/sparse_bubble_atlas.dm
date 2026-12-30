@@ -139,6 +139,7 @@
 	var/tmp/allocations = 0
 	var/tmp/recenters = 0
 	var/tmp/expansions = 0
+	var/tmp/compactions = 0
 	var/tmp/merges = 0
 	var/tmp/grid_grows = 0
 	var/tmp/grid_shrinks = 0
@@ -434,11 +435,16 @@
 	var/extra = count_sq - slot_squares
 	return 1 + round((extra + pitch - 1) / pitch)
 
-/// Quantizes a required physical tile coordinate up to grid_step (or min_grid).
-/datum/sparse_bubble_atlas/proc/_quantize_phys(need_tiles)
+/// Quantizes a required physical tile coordinate up to step_override (default grid_step), or min_grid.
+/datum/sparse_bubble_atlas/proc/_quantize_phys(need_tiles, step_override = 0)
 	if (need_tiles <= min_grid)
 		return min_grid
-	return round((need_tiles + grid_step - 1) / grid_step) * grid_step
+	var/step_tiles = (isnum(step_override) && step_override >= 1) ? round(step_override) : grid_step
+	return round((need_tiles + step_tiles - 1) / step_tiles) * step_tiles
+
+/// Public dimension quantizer for callers matching the atlas's physical grid stepping.
+/datum/sparse_bubble_atlas/proc/quantize_dim(need_tiles, step_override = 0)
+	return _quantize_phys(need_tiles, step_override)
 
 /// Grows world.maxx and world.maxy on demand to cover physical tile (need_px, need_py) plus outer gutter/rim.
 /datum/sparse_bubble_atlas/proc/ensure_physical_grid(need_px, need_py)
@@ -598,13 +604,19 @@
 	var/has_pinned = length(B.squares) > 0
 	var/can_reloc = !has_pinned || (!reentrancy_lock && hooks.sparse_atlas_can_relocate_bubble(z, B))
 
-	// Add directional padding so a walking player does not trigger another shift on the very next square.
-	var/pad_cx1 = max(0, u_cx1 - pad_squares)
-	var/pad_cy1 = max(0, u_cy1 - pad_squares)
-	var/pad_cx2 = min(logical_cols - 1, u_cx2 + pad_squares)
-	var/pad_cy2 = min(logical_rows - 1, u_cy2 + pad_squares)
 	var/need_w = u_cx2 - u_cx1 + 1
 	var/need_h = u_cy2 - u_cy1 + 1
+	// Scale directional padding down inside a 1x1 micro-slot so solo players and safehouses
+	// fit in one slot without spilling into a 2x2 multi-slot allocation prematurely.
+	var/eff_pad_x = pad_squares
+	var/eff_pad_y = pad_squares
+	if (need_w <= slot_squares - 2 && need_h <= slot_squares - 2)
+		eff_pad_x = min(pad_squares, max(1, round((slot_squares - need_w) / 2)))
+		eff_pad_y = min(pad_squares, max(1, round((slot_squares - need_h) / 2)))
+	var/pad_cx1 = max(0, u_cx1 - eff_pad_x)
+	var/pad_cy1 = max(0, u_cy1 - eff_pad_y)
+	var/pad_cx2 = min(logical_cols - 1, u_cx2 + eff_pad_x)
+	var/pad_cy2 = min(logical_rows - 1, u_cy2 + eff_pad_y)
 
 	// Fast path 1: Everything still fits inside B's CURRENT physical slot span! Re-center in-place (zero slot or grid growth!).
 	if (can_reloc && need_w <= B.phys_width_sq() && need_h <= B.phys_height_sq())
@@ -812,7 +824,50 @@
 		B.squares -= key
 	return TRUE
 
-/// Proactively checks all active bubbles for overlapping merge margins or edge proximity between square loads.
+/// Compacts any multi-slot VIRTUAL bubbles whose pinned squares have shrunk back within a 1x1 micro-slot.
+/datum/sparse_bubble_atlas/proc/compact_oversized_bubbles()
+	if (mode != SPARSE_ATLAS_MODE_VIRTUAL || !length(bubbles) || reentrancy_lock)
+		return 0
+	var/datum/core_hooks/hooks = core_hooks()
+	var/compacted = 0
+	for (var/datum/atlas_bubble/B as anything in bubbles.Copy())
+		if (QDELETED(B) || !length(B.squares))
+			continue
+		if (B.slot_x2 <= B.slot_x1 && B.slot_y2 <= B.slot_y1)
+			continue
+		var/list/pb = B.pinned_square_bounds()
+		if (!pb)
+			continue
+		var/need_w = pb[3] - pb[1] + 1
+		var/need_h = pb[4] - pb[2] + 1
+		if (need_w > slot_squares - 2 || need_h > slot_squares - 2)
+			continue
+		if (reentrancy_lock || !hooks.sparse_atlas_can_relocate_bubble(z, B))
+			continue
+		var/eff_pad_x = min(pad_squares, max(1, round((slot_squares - need_w) / 2)))
+		var/eff_pad_y = min(pad_squares, max(1, round((slot_squares - need_h) / 2)))
+		var/pad_cx1 = max(0, pb[1] - eff_pad_x)
+		var/pad_cy1 = max(0, pb[2] - eff_pad_y)
+		var/pad_cx2 = min(logical_cols - 1, pb[3] + eff_pad_x)
+		var/pad_cy2 = min(logical_rows - 1, pb[4] + eff_pad_y)
+		reentrancy_lock = TRUE
+		var/old_off_cx = B.off_cx
+		var/old_off_cy = B.off_cy
+		var/list/span = _find_free_slot_span(1, 1, B)
+		_unbind_bubble_slots(B)
+		_bind_bubble_slots(B, span[1], span[2], span[3], span[4])
+		var/list/new_offs = _centered_offsets(pad_cx1, pad_cy1, pad_cx2, pad_cy2, B.phys_cx1, B.phys_cy1, B.phys_cx2, B.phys_cy2)
+		B.off_cx = new_offs[1]
+		B.off_cy = new_offs[2]
+		B.sync_bounds(square_size, logical_width, logical_height)
+		ensure_physical_grid((B.phys_cx2 + gutter_squares + 1) * square_size, (B.phys_cy2 + gutter_squares + 1) * square_size)
+		_shift_bubble_squares(B, old_off_cx, old_off_cy, B.off_cx, B.off_cy)
+		compactions++
+		compacted++
+		reentrancy_lock = FALSE
+	return compacted
+
+/// Proactively checks all active bubbles for overlapping merge margins, edge proximity, or multi-slot compaction.
 /datum/sparse_bubble_atlas/proc/maintain_virtual_bubbles()
 	if (mode != SPARSE_ATLAS_MODE_VIRTUAL || !length(bubbles) || reentrancy_lock)
 		return
@@ -842,6 +897,7 @@
 					break
 			if (merged_any)
 				break
+	compact_oversized_bubbles()
 
 // ---------------------------------------------------------------------------
 // OVERLAY Mode (1:1 Interest-Bubble Tracking & Dormant-Cell Culling)

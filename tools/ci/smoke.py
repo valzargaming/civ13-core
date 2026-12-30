@@ -641,7 +641,7 @@ def main():
         )
         (work / 'smoke_ext_probe.dm').write_text(EXTRACTED_PROBE_DM, encoding='utf-8')
         (work / 'smoke_ext.dme').write_text(core_dme + '\n#include "smoke_ext_probe.dm"\n', encoding='utf-8')
-        for name in ('core_timers.dme', 'core_base.dme', 'core_sparse_atlas.dme', 'core_env_sim.dme', 'core_assembly.dme', 'core_assets.dme'):
+        for name in ('core_timers.dme', 'core_base.dme', 'core_sparse_atlas.dme', 'core_lazy_daylight.dme', 'core_env_sim.dme', 'core_assembly.dme', 'core_assets.dme'):
             shutil.copy2(root / name, work)
         shutil.copytree(root / 'core', work / 'core')
         shutil.copytree(root / 'tests', work / 'tests')
@@ -658,6 +658,10 @@ def main():
             '#include "core_timers.dme"\n#include "core_sparse_atlas.dme"\n',
             encoding='utf-8',
         )
+        (work / 'smoke_lazy_daylight_standalone.dme').write_text(
+            '#include "core_base.dme"\n#include "core_lazy_daylight.dme"\n',
+            encoding='utf-8',
+        )
 
         compiler = args.byond_bin / ('dm.exe' if os.name == 'nt' else 'DreamMaker')
         daemon = args.byond_bin / ('dd.exe' if os.name == 'nt' else 'DreamDaemon')
@@ -666,6 +670,7 @@ def main():
         run_compile(work, compiler, 'smoke_assets_standalone.dme', 'core_base.dme + core_assets.dme')
         run_compile(work, compiler, 'smoke_sparse_standalone.dme', 'core_base.dme + sparse_saver.dm')
         run_compile(work, compiler, 'smoke_atlas_standalone.dme', 'core_timers.dme + core_sparse_atlas.dme')
+        run_compile(work, compiler, 'smoke_lazy_daylight_standalone.dme', 'core_base.dme + core_lazy_daylight.dme')
         run_build_and_boot(work, compiler, daemon, 'smoke.dme', 'smoke.dmb', 'smoke_result.txt', 'runtime.log', 'Smoke test')
         run_build_and_boot(
             work, compiler, daemon, 'smoke_storey.dme', 'smoke_storey.dmb',
