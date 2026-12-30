@@ -15,7 +15,7 @@ const KEPT = 'civ13-page'; // {on, view, cols, book, story} on this device
 const small = matchMedia('(max-width: 760px), (max-height: 520px)'); // the tabs and the story take turns
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const SVG = 'http://www.w3.org/2000/svg';
-const WIDE = 21, SQUARE = 15, SURE_FOR = 10000, SLOP = 10;
+const WIDE = 21, SQUARE = 15, SURE_FOR = 10000, SLOP = 10, LIFT_MS = 200;
 const el = (tag, props = {}, ...inside) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside.filter(Boolean)); return e; };
 const svg = (tag, attrs = {}, ...inside) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined && v !== false) e.setAttribute(k, v); e.append(...inside.filter(Boolean)); return e; };
 const cap = text => { const s = String(text ?? ''); return s ? s[0].toUpperCase() + s.slice(1) : ''; };
@@ -139,16 +139,31 @@ export function createFrame(kit) {
     b.append(thing(app) ?? el('span', { textContent: name }));
     if (count > 1) b.append(el('b', { textContent: count }));
     b.classList.toggle('held', Boolean(held));
-    b.oncontextmenu = event => { event.preventDefault(); kit.openMenu({ hit, at: [event.clientX, event.clientY], more: rows }); };
+    b.oncontextmenu = event => {
+      event.preventDefault();
+      if (lifted?.look) return; // a finger that is dragging it
+      letGo();
+      kit.openMenu({ hit, at: [event.clientX, event.clientY], more: rows });
+    };
     b.onmousedown = event => { if (event.button === 1) event.preventDefault(); }; // or the page scrolls
     b.onauxclick = event => { if (event.button === 1) kit.click(id, event, 'middle'); };
-    b.onpointerdown = event => { if (event.pointerType === 'mouse' && !event.button) lifted = { id, app, at: [event.clientX, event.clientY] }; };
+    b.onpointerdown = event => lift(event, id, app);
+    b.addEventListener('touchmove', event => { if (lifted?.free) event.preventDefault(); }, { passive: false }); // or the tab scrolls
     return b;
   }
 
   // --- Dragging a thing out of a box, onto another, a slot, a bag or the picture ------------------
 
-  let lifted = null; // {id, app, at: where it was taken, look: what follows the mouse once it moves}
+  let lifted = null; // {id, app, at: where it was taken, pointer, touch, free: whether a move drags it, look: what follows the pointer once it moves}
+  /** Takes a thing up. A mouse drags it at once. So does a finger, except in a tab that scrolls: there it rests on the thing for a moment first. */
+  function lift(event, id, app) {
+    if (event.button || !event.isPrimary) return;
+    letGo();
+    const touch = event.pointerType !== 'mouse';
+    if (touch && event.target.hasPointerCapture?.(event.pointerId)) event.target.releasePointerCapture(event.pointerId); // so that it is seen over the picture
+    const mine = lifted = { id, app, at: [event.clientX, event.clientY], pointer: event.pointerId, touch, free: !touch || panel.scrollHeight <= panel.clientHeight + 1 };
+    if (!mine.free) setTimeout(() => { mine.free = true; }, LIFT_MS);
+  }
   /** The number of what a box, a slot or a bag's part of a tab under an event stands for, or 0. */
   function boxAt(event) {
     const at = document.elementFromPoint(event.clientX, event.clientY);
@@ -156,17 +171,19 @@ export function createFrame(kit) {
   }
   const letGo = () => { const was = lifted; lifted = null; was?.look?.remove(); return was; };
   addEventListener('pointermove', event => {
-    if (!lifted) return;
+    if (!lifted || event.pointerId !== lifted.pointer) return;
     if (!event.buttons) return letGo();
     if (!lifted.look) {
       if (Math.hypot(event.clientX - lifted.at[0], event.clientY - lifted.at[1]) <= SLOP) return;
-      lifted.look = el('div', { className: 'lifted' }, thing(lifted.app));
+      if (!lifted.free) return letGo();
+      lifted.look = el('div', { className: lifted.touch ? 'lifted touch' : 'lifted' }, thing(lifted.app));
       body.append(lifted.look);
     }
     Object.assign(lifted.look.style, { left: `${event.clientX}px`, top: `${event.clientY}px` });
   });
   addEventListener('pointercancel', letGo);
   addEventListener('pointerup', event => {
+    if (event.pointerId !== lifted?.pointer) return;
     const was = letGo();
     if (!was?.look) return;
     const box = boxAt(event), over = box ? { id: box } : kit.under(event);
@@ -232,8 +249,8 @@ export function createFrame(kit) {
     /** rows: [[name, value]]. */
     facts: ({ title, rows }) => el('section', {}, heading(title), el('dl', { className: 'facts' }, ...rows.map(([name, value]) => el('div', {}, el('dt', { textContent: name }), el('dd', { textContent: value }))))),
     meter: ({ title, value, text, low }) => el('section', { className: 'cond' }, heading(title), meter(value, low), text && el('p', { textContent: text })),
-    /** items: [[number, appearance, name, count, held]]; places: how many there are; id: the bag's own number, for what is dropped there. */
-    bag: ({ title, items, places = 0, note, id }) => holding(id, el('section', {}, heading(title), el('div', { className: 'grid' }, ...items.map(item => itemButton(`item:${item[0]}`, item)), ...Array.from({ length: Math.max(0, Math.min(40, places) - items.length) }, () => el('div', { className: 'space' }))), note && el('p', { className: 'note', textContent: note }))),
+    /** items: [[number, appearance, name, count, held]]; places: how many there are; id: the bag's own number, for what is dropped there; free: the numbers of the empty places, where each is a slot of its own. */
+    bag: ({ title, items, places = 0, note, id, free = [] }) => holding(id, el('section', {}, heading(title), el('div', { className: 'grid' }, ...items.map(item => itemButton(`item:${item[0]}`, item)), ...Array.from({ length: Math.max(0, Math.min(40, places) - items.length) }, (_, i) => holding(free[i], el('div', { className: 'space' })))), note && el('p', { className: 'note', textContent: note }))),
     doll: block => DOLLS[block.use]?.(block),
     /** Blocks beside each other where there is room. */
     beside: ({ blocks }) => el('div', { className: 'beside' }, ...blocks.map(list => el('div', {}, ...list.map(draw)))),

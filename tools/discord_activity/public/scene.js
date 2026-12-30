@@ -485,6 +485,19 @@ export class Scene {
     return null;
   }
 
+  /** The thing nearest to a point of the view on the tile under it, at most `far` pixels away, or null. Not the character. */
+  beside(px, py, far, now) {
+    const tile = this.under(px, py, now);
+    let found = null, least = far * far + 1;
+    for (let dy = -far; dy <= far; dy++) for (let dx = -far; dx <= far; dx++) {
+      const away = dx * dx + dy * dy;
+      if (away >= least) continue;
+      const hit = this.under(px + dx, py + dy, now);
+      if (hit?.id && !hit.hud && hit.id !== this.me && hit.x === tile?.x && hit.y === tile.y) { found = hit; least = away; }
+    }
+    return found;
+  }
+
   /** What the character sees around them by name, the nearest first, and after it one tile of each kind of ground: [{id, name, x, y}]. */
   around() {
     const [cx, cy] = this.center ?? [0, 0], far = row => Math.max(Math.abs(row.x - cx), Math.abs(row.y - cy)), things = [], ground = new Map();

@@ -546,13 +546,17 @@ test('sends the pictures of a walk, and cuts moving limbs from pictures of any s
   }
 });
 
-test('plays a state once over what a thing looks like, and gives off its particles', async () => {
-  // The page gets ingame-render.js from byond-devtools; what the scene needs of it here is little.
+/** public/scene.js. The page gets ingame-render.js from byond-devtools; what the scene needs of it here is little. */
+async function sceneModule() {
   const stub = `export const colorMatrix = c => c ? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, parseInt(c.slice(7, 9) || 'ff', 16) / 255, 0, 0, 0, 0] : null;
     export const composeMatrix = (a, b) => !a ? b : !b ? a : a.map((v, i) => i === 15 ? v * b[15] : v);
     export const maptextLines = null, parseScreenLoc = null, viewSize = null;`;
   registerHooks({ resolve: (name, context, next) => name === './ingame-render.js' ? { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true } : next(name, context) });
-  const { Scene, shown } = await import('./public/scene.js');
+  return import('./public/scene.js');
+}
+
+test('plays a state once over what a thing looks like, and gives off its particles', async () => {
+  const { Scene, shown } = await sceneModule();
   const sprite = (icon, state, steps, extra = {}) => ({ icon, state, width: 32, height: 32, dirs: { 2: [...Array(steps).keys()] }, delays: Array(steps).fill(100), loop: 0, pixels: Array(steps).fill(new Uint8Array(32 * 32 * 4)), ...extra });
   const look = state => ({ icon: 1, icon_state: state, dir: 2, layer: 3, plane: 0, overlays: [], underlays: [], alpha: 255 });
   const frame = more => ({ region: [1, 1, 15, 15, 1], center: [8, 8], me: 0, see_invisible: 0, delta: 1, flat: 1, sprites: [], appearances: [], cells: [], gone: [], plane_masters: [], ...more });
@@ -2199,6 +2203,24 @@ test('a trade: both sides are shown, and an agreement is only to what was seen f
   assert.ok(!trade.typed('north'));
   assert.equal(trade.hear([]), -1);
   assert.ok(!trade.on);
+});
+
+test('a drag that just misses a cable finds it, on its own tile only', async () => {
+  const { Scene } = await sceneModule();
+  const painted = keep => { const pixels = new Uint8Array(32 * 32 * 4); for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) if (keep(x, y)) pixels[(y * 32 + x) * 4 + 3] = 255; return pixels; };
+  const sprite = (state, keep) => ({ icon: 1, icon_state: state, state, width: 32, height: 32, dirs: { 2: [0] }, delays: [100], loop: 0, pixels: [painted(keep)] });
+  const look = (state, layer) => ({ icon: 1, icon_state: state, dir: 2, layer, plane: 0, overlays: [], underlays: [], alpha: 255 });
+  const scene = new Scene(), dirt = 1, cable = 2, person = 3; // the cable lies over the middle of its tile, the person stands left on it
+  scene.apply({ region: [1, 1, 15, 15, 1], center: [8, 8], me: 9, see_invisible: 0, delta: 1, flat: 1, reset: 1, gone: [], plane_masters: [],
+    sprites: [sprite('dirt', () => true), sprite('cable', (x, y) => y === 15 || y === 16), sprite('person', x => x < 4)], appearances: [look('dirt', 1), look('cable', 2), look('person', 3)],
+    cells: [[8, 8, 0, dirt, cable, 0, 0, 7, 0, person, 0, 0, 9, 0], [8, 9, 0, dirt]] }, 1000);
+  const x = 7 * 32 + 16, y = 7 * 32 + 16;
+  assert.equal(scene.under(x, y, 1000).id, 7);
+  assert.equal(scene.under(x, y + 5, 1000).id, 0, 'just over it lies only the ground');
+  assert.equal(scene.beside(x, y + 5, 6, 1000).id, 7);
+  assert.equal(scene.beside(x, y + 12, 6, 1000), null, 'too far off');
+  assert.equal(scene.beside(x, y + 17, 24, 1000), null, 'the next tile');
+  assert.equal(scene.beside(7 * 32 + 5, y + 7, 8, 1000).id, 7, 'never oneself, though nearer');
 });
 
 test('Interact is offered for what is carried or beside the character', async () => {
