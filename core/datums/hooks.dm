@@ -528,6 +528,44 @@ var/global/datum/core_hooks/core_hooks_instance = null
 /datum/core_hooks/proc/sparse_atlas_on_grid_resized(z, old_maxx, old_maxy, new_maxx, new_maxy)
 	return
 
+// ---------------------------------------------------------------------------
+// Area-driven Lazy Daylight hooks (core/modules/lighting/lazy_daylight.dm)
+
+/// TRUE when z-level z uses area-driven lazy daylight instead of upfront per-turf lighting overlays.
+/datum/core_hooks/proc/lazy_daylight_enabled(z = 1)
+	return FALSE
+
+/// Opaque string representing the current world daylight state (time of day, client-tint mode, sun tint).
+/datum/core_hooks/proc/lazy_daylight_state_key()
+	return "default"
+
+/// TRUE when area A uses dynamic daylight and should carry a shared area daylight image.
+/datum/core_hooks/proc/lazy_daylight_area_dynamic(area/A)
+	return istype(A) ? TRUE : FALSE
+
+/// Creates the shared /image placed in area A's overlays on the lighting plane, or null when unsupported.
+/datum/core_hooks/proc/lazy_daylight_make_area_image(area/A)
+	return null
+
+/// Updates shared daylight image I's color and alpha for area A at the current time of day.
+/datum/core_hooks/proc/lazy_daylight_update_area_image(area/A, image/I)
+	return
+
+/// Materializes a per-turf lighting overlay and corners on T when a light source reaches it. Returns TRUE if lit.
+/datum/core_hooks/proc/lazy_daylight_light_turf(turf/T, datum/controller)
+	return FALSE
+
+/// Reclaims T's per-turf lighting overlay and corners once no light source reaches T. Returns TRUE if unlit.
+/datum/core_hooks/proc/lazy_daylight_unlight_turf(turf/T, datum/controller)
+	return FALSE
+
+/// Number of active online players/visitors used to scale the spare lighting overlay pool cap.
+/datum/core_hooks/proc/lazy_daylight_active_visitors()
+	var/count = 0
+	for (var/client/C)
+		count++
+	return count
+
 // --- Trade between two people (core/modules/trade/trade_table.dm) ---
 
 /// Why M and other can't trade with each other now, as a sentence for M, or null. Asked again twice a second while they do.
