@@ -5956,15 +5956,30 @@ var/global/list/smoke_heap_log = null
 	smoke_check(ST.process_queue() == 1, "min_interval_ds resumes after interval elapses")
 
 #ifdef CORE_HAS_SCHEDULER
-	// Exercise /datum/subsystem/asset_prefetch/fire() end to end.
+	// Exercise /datum/subsystem/asset_prefetch/fire() and core_sound_file() lazy runtime cache end to end.
 	ST.min_interval_ds = 0
-	smoke_check(ST.prefetch_file(C1, "res_ss_fire", 300, ASSET_PRIORITY_NORMAL), "prefetch_file enqueues item for scheduler subsystem")
 	var/datum/subsystem/asset_prefetch/ss_ap = new
+	ss_ap.on_scheduler_ready()
+	smoke_check(ss_ap.next_fire >= SS_IDLE_NEXT_FIRE, "idle asset_prefetch subsystem sleeps at SS_IDLE_NEXT_FIRE")
+	smoke_check(ST.prefetch_file(C1, "res_ss_fire", 300, ASSET_PRIORITY_NORMAL), "prefetch_file enqueues item for scheduler subsystem")
+	smoke_check(ss_ap.next_fire <= world.time, "prefetch_file wakes sleeping asset_prefetch subsystem immediately")
 	var/before_ss = length(C1.load_history)
 	ss_ap.fire(FALSE)
-	smoke_check(length(C1.load_history) == before_ss + 1 && C1.load_history[before_ss + 1][1] == "res_ss_fire", "asset_prefetch subsystem fire() pumps queued prefetches")
+	ss_ap.schedule_next_fire()
+	smoke_check(length(C1.load_history) == before_ss + 1 && C1.load_history[before_ss + 1][1] == "res_ss_fire" && ss_ap.next_fire >= SS_IDLE_NEXT_FIRE, "asset_prefetch subsystem fire() pumps queued prefetches and returns to sleep when empty")
 	qdel(ss_ap)
 #endif
+	core_sound_cache_clear()
+	var/snd_path = "tests/smoke/smoke_tile.dmi"
+	var/snd_loads_before = core_sound_cache_loads
+	var/snd_hits_before = core_sound_cache_hits
+	var/snd_f1 = core_sound_file(snd_path)
+	var/snd_f2 = core_sound_file("./tests\\smoke\\smoke_tile.dmi")
+	var/snd_missing = core_sound_file("tests/smoke/no_such_sound.ogg")
+	var/snd_trav = core_sound_file("../escape.ogg")
+	var/list/snd_tel = asset_telemetry()
+	smoke_check(!istext(snd_f1) && snd_f1 == snd_f2 && core_sound_cache_loads == snd_loads_before + 1 && core_sound_cache_hits == snd_hits_before + 1 && snd_missing == "tests/smoke/no_such_sound.ogg" && snd_trav == "../escape.ogg" && snd_tel["sound_cache"]["entries"] == 1, "core_sound_file lazily resolves, normalizes, and caches runtime sound files while rejecting missing or traversal paths")
+	smoke_check(core_sound_cache_clear() == 1 && !length(core_sound_file_cache), "core_sound_cache_clear releases cached runtime file handles")
 
 	var/list/st_stats = ST.stats()
 	smoke_check(st_stats["clients"] == 2 && st_stats["total_sent"] > 0 && st_stats["total_dedup_skipped"] > 0, "asset_streamer stats() reports live counters")
@@ -6587,6 +6602,36 @@ var/global/list/smoke_heap_log = null
 	for (var/datum/subsystem/S in saved_next)
 		S.next_fire = saved_next[S]
 
+	// Event-driven subsystems sleep at SS_IDLE_NEXT_FIRE when idle, wake on demand, and reusable scratch queues keep SS_PAUSED ahead of earlier SS_IDLE subsystems.
+	var/datum/subsystem/env_atmos/idle_atmos = env_atmos_ss()
+	var/list/prev_atmos_active = idle_atmos.active_zones
+	var/list/prev_atmos_dirty = idle_atmos.dirty_cells
+	idle_atmos.active_zones = null
+	idle_atmos.dirty_cells = null
+	idle_atmos._sync_next_fire()
+	smoke_check(idle_atmos.next_fire >= SS_IDLE_NEXT_FIRE, "idle SSenv_atmos sleeps at SS_IDLE_NEXT_FIRE with zero scheduler fires")
+	idle_atmos.mark_dirty(locate(1, 1, 1), 1)
+	smoke_check(idle_atmos.next_fire <= world.time, "SSenv_atmos.mark_dirty wakes subsystem immediately")
+	idle_atmos.dirty_cells = prev_atmos_dirty
+	idle_atmos.active_zones = prev_atmos_active
+	idle_atmos._sync_next_fire()
+	var/datum/subsystem/env_gravity/idle_grav = env_gravity_ss()
+	var/list/prev_drifters = idle_grav.drifters
+	idle_grav.drifters = null
+	idle_grav._sync_next_fire()
+	smoke_check(idle_grav.next_fire >= SS_IDLE_NEXT_FIRE, "idle SSenv_gravity sleeps at SS_IDLE_NEXT_FIRE")
+	idle_grav.drifters = prev_drifters
+	idle_grav._sync_next_fire()
+	var/datum/subsystem/env_radiation/idle_rad = env_radiation_ss()
+	idle_rad.force_solar_state(ENV_SOLAR_CALM, 0)
+	idle_rad.set_auto_cycle(FALSE)
+	smoke_check(idle_rad.next_fire >= SS_IDLE_NEXT_FIRE, "idle SSenv_radiation sleeps at SS_IDLE_NEXT_FIRE")
+	idle_rad.force_solar_state(ENV_SOLAR_ELEVATED, 50)
+	smoke_check(idle_rad.next_fire <= world.time, "timed solar state wakes SSenv_radiation immediately")
+	idle_rad.force_solar_state(ENV_SOLAR_CALM, 0)
+	opt_sched.run_tick()
+	smoke_check(islist(opt_sched._tick_queue), "scheduler retains reusable _tick_queue scratch buffer across ticks")
+
 	// Event-driven MFD retires polling TIMER_LOOP after mfd_ready, coalesces bursts, and closes immediately on source qdel.
 	var/mob/smoke_pilot/ev_pilot = new(locate(1, 1, 1))
 	var/datum/assembly_blueprint/ev_bp = new
@@ -7095,6 +7140,24 @@ var/global/list/smoke_heap_log = null
 	smoke_check(loaded_c2 && loaded_b && loaded_c2.linked_beacon == loaded_b && loaded_b.code == 77, "cross-cell LAZY_VAR link between (2,1) and promoted (3,1) resolves without duplication")
 	smoke_check(islist(H.loaded_levels) && (1 in H.loaded_levels), "sparse_level_loaded hook fires after level restore")
 
+	// 4. Per-chunk dirty tracking fast-path: skips clean chunks in O(1) while preserving link promotion and catching raw .loc moves.
+	SS.clear_authored_prints()
+	smoke_sparse_build_authored(1)
+	smoke_check(SS.record_authored_map() && SS.enable_dirty_tracking(1, 2), "enable_dirty_tracking snapshots clean 2x2 chunks on authored level")
+	var/list/fast_clean_sum = SS.save_world("smoke_sparse_fast_0/")
+	smoke_check(islist(fast_clean_sum) && fast_clean_sum["total_cells"] == 0 && SS.fast_clean_cells == 16, "clean dirty-tracked authored map fast-skips all 16 cells in O(1) (fast=[SS.fast_clean_cells])")
+	// Mutate crate at (2,1) and mark its turf dirty -> chunk (1,1) (covering 1..2, 1..2) re-evaluates while untouched (3,1) in clean chunk (2,1) still link-promotes via recorded authored_leads!
+	var/obj/smoke_sparse_crate/fc2 = locate() in locate(2, 1, 1)
+	fc2.tag_note = "fast tracked"
+	SS.mark_turf_dirty(fc2)
+	// Also perform a raw .loc move onto (4,4) WITHOUT calling mark_turf_dirty -> snapshot count guard must still detect it!
+	var/obj/smoke_sparse_note/raw_moved = new(locate(4, 4, 1))
+	raw_moved.info = "unhooked raw move"
+	var/list/fast_dirty_sum = SS.save_world("smoke_sparse_fast_1/")
+	smoke_check(islist(fast_dirty_sum) && fast_dirty_sum["total_cells"] == 3 && SS.fast_clean_cells >= 8, "dirty-chunk tracking saves dirty (2,1), link-promoted clean-chunk (3,1), and unhooked raw-move (4,4) while fast-skipping remaining clean chunks (cells=[fast_dirty_sum ? fast_dirty_sum["total_cells"] : "null"], fast=[SS.fast_clean_cells])")
+	fdel("smoke_sparse_fast_0/")
+	fdel("smoke_sparse_fast_1/")
+
 	// Cleanup scratch folders and restore world turf defaults
 	for (var/dir_name in list("smoke_sparse_ground_0/", "smoke_sparse_ground/", "smoke_sparse_gen_0/", "smoke_sparse_gen/", "smoke_sparse_auth_0/", "smoke_sparse_auth/"))
 		if (fexists(dir_name))
@@ -7352,6 +7415,16 @@ var/global/list/smoke_heap_log = null
 	smoke_check(LD.light_tile(T1) && LD.light_tile(T2) && LD.light_tile(T3) && LD.tiles_lit == 3, "lazy_daylight materializes overlays on demand for lit turfs")
 	smoke_check(LD.unlight_tile(T1) && LD.unlight_tile(T2) && LD.unlight_tile(T3) && length(LD.spare_overlays) == 3, "extinguished turfs return overlays to population-scaled spare pool")
 	smoke_check(LD.light_tile(T1) && LD.pool_hits == 1 && length(LD.spare_overlays) == 2, "next lit turf reuses pooled overlay without allocating")
+	LD.unlight_tile(T1)
+	// Coalesced unlight queue deduplicates multi-corner updates and cancels if re-lit before flush.
+	LD.light_tile(T1)
+	LD.light_tile(T2)
+	smoke_check(LD.queue_unlight(T1) && LD.queue_unlight(T1) && LD.queue_unlight(T1) && LD.queue_unlight(T2) && LD.unlights_coalesced == 2 && length(LD.pending_unlights) == 2, "queue_unlight coalesces repeated corner unlight requests per turf")
+	// Re-lighting T1 cancels its pending unlight; flush_unlights() reclaims only T2.
+	LD.unlight_tile(T1)
+	LD.queue_unlight(T1)
+	LD.light_tile(T1)
+	smoke_check(LD.flush_unlights() == 1 && H.lit_turfs[T1] && !H.lit_turfs[T2] && !length(LD.pending_unlights), "flush_unlights reclaims queued extinguished turfs once and spares re-lit turfs")
 	LD.unlight_tile(T1)
 	H.visitors = 0 // pool_cap drops to min_pool = 2 -> follow_daylight trims excess overlays
 	H.tod_key = "Morning"

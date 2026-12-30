@@ -60,6 +60,18 @@ var/global/datum/subsystem/env_atmos/SSenv_atmos
 	SSenv_atmos = src
 	return SS_INIT_SUCCESS
 
+/datum/subsystem/env_atmos/on_scheduler_ready()
+	_sync_next_fire()
+
+/datum/subsystem/env_atmos/schedule_next_fire()
+	_sync_next_fire()
+
+/datum/subsystem/env_atmos/proc/_sync_next_fire()
+	if (length(dirty_cells) || length(active_zones))
+		next_fire = max(round_started + wait, world.time)
+	else
+		next_fire = SS_IDLE_NEXT_FIRE
+
 /// Registers a newly created zone and assigns a monotonic scalar ID.
 /datum/subsystem/env_atmos/proc/register_zone(datum/env_zone/Z)
 	if (!istype(Z) || QDELETED(Z))
@@ -87,6 +99,7 @@ var/global/datum/subsystem/env_atmos/SSenv_atmos
 	LAZYINITLIST(active_zones)
 	if (!(Z in active_zones))
 		active_zones += Z
+	wake()
 	return TRUE
 
 /// Removes zone Z from the active solver set (quiescent O(0) idle).
@@ -102,6 +115,7 @@ var/global/datum/subsystem/env_atmos/SSenv_atmos
 		return
 	LAZYINITLIST(dirty_cells)
 	dirty_cells[T] = (dirty_cells[T] || 0) | storey_mask
+	wake()
 
 /// Processes up to budget queued dirty turfs. When resumable is TRUE, yields via MC_TICK_CHECK.
 /// Returns TRUE if paused mid-phase, FALSE when budget or queue is complete.

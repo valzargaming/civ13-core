@@ -139,25 +139,11 @@
 	// A handler may unregister others; work from a copy and skip those that left.
 	var/list/listeners = current
 	listeners = listeners.Copy()
+	var/saw_deleted = FALSE
 	for (var/raw in listeners)
 		var/datum/listener = raw
 		if (!listener)
-			if (_signal_listeners && (sigtype in _signal_listeners))
-				var/remaining = _signal_listeners[sigtype]
-				if (islist(remaining))
-					var/list/kept = list()
-					for (var/datum/alive in remaining)
-						kept += alive
-					if (kept.len == 1)
-						_signal_listeners[sigtype] = kept[1]
-					else if (kept.len > 1)
-						_signal_listeners[sigtype] = kept
-					else
-						_signal_listeners -= sigtype
-				else if (isnull(remaining))
-					_signal_listeners -= sigtype
-				if (!_signal_listeners.len)
-					_signal_listeners = null
+			saw_deleted = TRUE
 			continue
 		var/list/procs = listener._signal_procs ? listener._signal_procs[src] : null
 		var/proctype = procs ? procs[sigtype] : null
@@ -167,6 +153,22 @@
 			. |= call(listener, proctype)(arglist(arguments))
 		catch (var/exception/E)
 			core_hooks().caught_error(E, "Signal [sigtype] from [type] to [listener ? listener.type : "deleted"]")
+	if (saw_deleted && _signal_listeners && (sigtype in _signal_listeners))
+		var/remaining = _signal_listeners[sigtype]
+		if (islist(remaining))
+			var/list/kept = list()
+			for (var/datum/alive in remaining)
+				kept += alive
+			if (kept.len == 1)
+				_signal_listeners[sigtype] = kept[1]
+			else if (kept.len > 1)
+				_signal_listeners[sigtype] = kept
+			else
+				_signal_listeners -= sigtype
+		else if (isnull(remaining))
+			_signal_listeners -= sigtype
+		if (!_signal_listeners.len)
+			_signal_listeners = null
 
 /// Drops every registration to and from src. qdel() calls it.
 /datum/proc/_clear_signals()
@@ -198,14 +200,22 @@
 			var/current = my_listeners[signal]
 			if (!islist(current))
 				var/datum/listener = current
-				if (listener && listener._signal_procs && listener._signal_procs[src])
-					listener._signal_procs -= src
-					if (!listener._signal_procs.len)
-						listener._signal_procs = null
+				if (listener && listener._signal_procs)
+					var/list/procs = listener._signal_procs[src]
+					if (procs)
+						procs -= signal
+						if (!procs.len)
+							listener._signal_procs -= src
+							if (!listener._signal_procs.len)
+								listener._signal_procs = null
 			else
 				var/list/listeners = current
 				for (var/datum/listener in listeners)
-					if (listener._signal_procs && listener._signal_procs[src])
-						listener._signal_procs -= src
-						if (!listener._signal_procs.len)
-							listener._signal_procs = null
+					if (listener && listener._signal_procs)
+						var/list/procs = listener._signal_procs[src]
+						if (procs)
+							procs -= signal
+							if (!procs.len)
+								listener._signal_procs -= src
+								if (!listener._signal_procs.len)
+									listener._signal_procs = null

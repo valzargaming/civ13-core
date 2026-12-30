@@ -127,6 +127,9 @@
 
 var/global/round_rules_type = /datum/round_rules
 var/global/datum/round_rules/round_rules_instance = null
+#ifdef CORE_HAS_SCHEDULER
+var/global/datum/subsystem/round_rules/SSround_rules
+#endif
 
 /// The round's rules, made on first use.
 /proc/round_rules()
@@ -259,6 +262,15 @@ var/global/datum/round_rules/round_rules_instance = null
 	state = ROUND_RUNNING
 	started_at = world.time
 	next_check = world.time + current.check_wait
+#ifdef CORE_HAS_SCHEDULER
+	if (SSround_rules && !QDELETED(SSround_rules))
+		SSround_rules.wake(current.check_wait)
+	else if (scheduler_instance && scheduler_instance.subsystems)
+		var/datum/subsystem/round_rules/found = scheduler_instance.get(/datum/subsystem/round_rules)
+		if (found && !QDELETED(found))
+			SSround_rules = found
+			SSround_rules.wake(current.check_wait)
+#endif
 	core_hooks().log_core("Round started: [current.name] ([current.id]).")
 	current.started()
 #ifdef SEND_SIGNAL
@@ -371,6 +383,25 @@ var/global/datum/round_rules/round_rules_instance = null
 	wait = 10
 	flags = SS_NO_INIT
 
+/datum/subsystem/round_rules/New()
+	..()
+	SSround_rules = src
+	next_fire = SS_IDLE_NEXT_FIRE
+
+/datum/subsystem/round_rules/on_scheduler_ready()
+	SSround_rules = src
+	sync_next_fire()
+
+/datum/subsystem/round_rules/schedule_next_fire()
+	sync_next_fire()
+
+/datum/subsystem/round_rules/proc/sync_next_fire()
+	if (round_rules_instance && round_rules_instance.state == ROUND_RUNNING && round_rules_instance.current)
+		next_fire = max(world.time + world.tick_lag, round_rules_instance.next_check)
+	else
+		next_fire = SS_IDLE_NEXT_FIRE
+
 /datum/subsystem/round_rules/fire(resumed)
-	round_rules().check()
+	if (round_rules_instance)
+		round_rules_instance.check()
 #endif

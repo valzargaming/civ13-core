@@ -64,6 +64,27 @@ var/global/datum/subsystem/env_radiation/SSenv_radiation
 	solar_flux_multiplier = multiplier_for_state(solar_state)
 	return SS_INIT_SUCCESS
 
+/datum/subsystem/env_radiation/on_scheduler_ready()
+	_sync_next_fire()
+
+/datum/subsystem/env_radiation/schedule_next_fire()
+	_sync_next_fire()
+
+/datum/subsystem/env_radiation/proc/_sync_next_fire()
+	if (needs_tick())
+		next_fire = max(round_started + wait, world.time)
+	else
+		next_fire = SS_IDLE_NEXT_FIRE
+
+/// Enables or disables automatic CME solar cycling and wakes the subsystem when enabled.
+/datum/subsystem/env_radiation/proc/set_auto_cycle(enabled)
+	auto_cycle_enabled = enabled ? TRUE : FALSE
+	if (auto_cycle_enabled)
+		wake()
+	else if (!needs_tick() && state == SS_IDLE)
+		next_fire = SS_IDLE_NEXT_FIRE
+	return auto_cycle_enabled
+
 /// Returns the flux multiplier for solar state s.
 /datum/subsystem/env_radiation/proc/multiplier_for_state(s)
 	switch (s)
@@ -81,8 +102,11 @@ var/global/datum/subsystem/env_radiation/SSenv_radiation
 	solar_flux_multiplier = multiplier_for_state(solar_state)
 	if (isnum(duration_ds) && duration_ds > 0)
 		solar_state_ends = world.time + duration_ds
+		wake()
 	else
 		solar_state_ends = 0
+		if (!needs_tick() && state == SS_IDLE)
+			next_fire = SS_IDLE_NEXT_FIRE
 	return solar_state
 
 /// Sets or clears a z-level magnetosphere shield bonus (0..1; null clears).

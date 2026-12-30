@@ -345,6 +345,13 @@ var/global/datum/sparse_saver/sparse_saver_instance = null
 	if (idx < 1 || idx > prints.len)
 		return FALSE
 	var/list/named = list()
+	var/list/c_state = saver.dirty_chunk_state(z)
+	if (c_state && saver.chunk_untouched_fast(T, c_state))
+		var/list/stored_leads = saver.authored_leads && saver.authored_leads["[z]"] ? saver.authored_leads["[z]"]["[idx]"] : null
+		if (stored_leads && stored_leads.len)
+			leads["[idx]"] = stored_leads.Copy()
+		left_out[idx] = T.contents.len + 1
+		return TRUE
 	if (prints[idx] != saver.authored_print(T, named))
 		return FALSE
 	left_out[idx] = T.contents.len + 1
@@ -362,10 +369,13 @@ var/global/datum/sparse_saver/sparse_saver_instance = null
 		return "Recorded map dimensions on level [z] do not match the running world."
 	var/different = 0
 	var/turf/example = null
+	var/list/c_state = saver.dirty_chunk_state(z)
 	for (var/idx in 1 to kept.len)
 		if (!kept[idx])
 			continue
 		var/turf/T = locate((idx - 1) % world.maxx + 1, round((idx - 1) / world.maxx) + 1, z)
+		if (T && c_state && saver.chunk_untouched_fast(T, c_state))
+			continue
 		if (!T || prints[idx] != saver.authored_print(T))
 			different++
 			if (!example)
@@ -599,6 +609,14 @@ var/global/datum/sparse_saver/sparse_saver_instance = null
 /datum/sparse_saver
 	// "[z]" -> flat row-major list of startup cell print strings for authored baselines.
 	var/tmp/list/authored_prints = null
+	// "[z]" -> ("[cell_idx]" -> list of target turfs) recorded at startup for clean-chunk fast paths.
+	var/tmp/list/authored_leads = null
+	// "[z]" -> list("size", "cols", "rows", "dirty", "counts") for opt-in O(1) dirty-chunk skipping.
+	var/tmp/list/dirty_chunks = null
+	// Cached reusable /datum/sparse_authored_reader to avoid per-cell datum allocation during scans.
+	var/tmp/datum/sparse_authored_reader/_reader = null
+	// Cached per-type compiled baseline vars: turf_type -> list("var_name" = initial_val).
+	var/tmp/list/_type_saved_vars = null
 	var/tmp/recording_authored_map = FALSE
 	// Optional per-level override: "[z]" -> baseline subtype path, turf type path, or list of baseline paths.
 	var/list/level_overrides = null
@@ -609,6 +627,120 @@ var/global/datum/sparse_saver/sparse_saver_instance = null
 	var/tmp/last_error = null
 	// Summary from the last completed save or load.
 	var/tmp/list/last_summary = null
+	// Telemetry counter: cells skipped via clean dirty-chunk fast path during the last capture_level() / check_kept().
+	var/tmp/fast_clean_cells = 0
+
+/// Enables O(1) per-chunk dirty tracking on level z with chunk_size x chunk_size tile squares.
+/// Snapshot current per-turf contents.len + 1 so even raw `.loc = T` moves that bypass game hooks are caught.
+/datum/sparse_saver/proc/enable_dirty_tracking(z, chunk_size = 16)
+	if (!isnum(z) || z < 1 || z > world.maxz || z != round(z))
+		return FALSE
+	var/csize = (isnum(chunk_size) && chunk_size >= 1) ? round(chunk_size) : 16
+	var/cols = max(1, round((world.maxx + csize - 1) / csize))
+	var/rows = max(1, round((world.maxy + csize - 1) / csize))
+	var/list/dirty = new /list(cols * rows)
+	var/list/counts = new /list(world.maxx * world.maxy)
+	var/idx = 0
+	for (var/y in 1 to world.maxy)
+		for (var/x in 1 to world.maxx)
+			idx++
+			var/turf/T = locate(x, y, z)
+			counts[idx] = T ? (T.contents.len + 1) : 0
+	LAZYSET(dirty_chunks, "[z]", list(
+		"size" = csize,
+		"cols" = cols,
+		"rows" = rows,
+		"maxx" = world.maxx,
+		"maxy" = world.maxy,
+		"dirty" = dirty,
+		"counts" = counts,
+	))
+	return TRUE
+
+/// Disables and clears dirty-chunk tracking for level z (or all levels when z == 0).
+/datum/sparse_saver/proc/clear_dirty_tracking(z = 0)
+	if (!dirty_chunks)
+		return
+	if (!z)
+		dirty_chunks = null
+		return
+	LAZYREMOVE(dirty_chunks, "[round(z)]")
+
+/// Marks the chunk containing where (a turf or any movable on/inside a turf) as possibly mutated.
+/// Zero-cost O(1) no-op when dirty tracking is not enabled on that z-level.
+/datum/sparse_saver/proc/mark_turf_dirty(atom/where)
+	if (!dirty_chunks || !istype(where))
+		return FALSE
+	var/turf/T = isturf(where) ? where : get_step(where, 0)
+	if (!T || T.z < 1)
+		return FALSE
+	var/list/state = dirty_chunks["[T.z]"]
+	if (!state)
+		return FALSE
+	if (state["maxx"] != world.maxx || state["maxy"] != world.maxy)
+		LAZYREMOVE(dirty_chunks, "[T.z]")
+		return FALSE
+	var/csize = state["size"]
+	var/cols = state["cols"]
+	var/rows = state["rows"]
+	var/cx = clamp(round((T.x - 1) / csize) + 1, 1, cols)
+	var/cy = clamp(round((T.y - 1) / csize) + 1, 1, rows)
+	var/list/dirty = state["dirty"]
+	dirty[(cy - 1) * cols + cx] = TRUE
+	return TRUE
+
+/// Marks a rectangular tile region (x1..x2, y1..y2) on z as possibly mutated.
+/datum/sparse_saver/proc/mark_region_dirty(z, x1, y1, x2, y2)
+	if (!dirty_chunks || !isnum(z) || z < 1)
+		return FALSE
+	var/list/state = dirty_chunks["[round(z)]"]
+	if (!state)
+		return FALSE
+	if (state["maxx"] != world.maxx || state["maxy"] != world.maxy)
+		LAZYREMOVE(dirty_chunks, "[round(z)]")
+		return FALSE
+	var/csize = state["size"]
+	var/cols = state["cols"]
+	var/rows = state["rows"]
+	var/cx1 = clamp(round((min(x1, x2) - 1) / csize) + 1, 1, cols)
+	var/cx2 = clamp(round((max(x1, x2) - 1) / csize) + 1, 1, cols)
+	var/cy1 = clamp(round((min(y1, y2) - 1) / csize) + 1, 1, rows)
+	var/cy2 = clamp(round((max(y1, y2) - 1) / csize) + 1, 1, rows)
+	var/list/dirty = state["dirty"]
+	for (var/cy in cy1 to cy2)
+		var/row_off = (cy - 1) * cols
+		for (var/cx in cx1 to cx2)
+			dirty[row_off + cx] = TRUE
+	return TRUE
+
+/// Returns active dirty-chunk tracking state for z when dimensions match, or null.
+/datum/sparse_saver/proc/dirty_chunk_state(z)
+	if (!dirty_chunks)
+		return null
+	var/list/state = dirty_chunks["[z]"]
+	if (!state)
+		return null
+	if (state["maxx"] != world.maxx || state["maxy"] != world.maxy)
+		LAZYREMOVE(dirty_chunks, "[z]")
+		return null
+	return state
+
+/// Fast O(1) check: TRUE when T's chunk is unmarked AND T.contents.len matches the clean snapshot.
+/datum/sparse_saver/proc/chunk_untouched_fast(turf/T, list/state)
+	var/csize = state["size"]
+	var/cols = state["cols"]
+	var/cx = round((T.x - 1) / csize) + 1
+	var/cy = round((T.y - 1) / csize) + 1
+	var/list/dirty = state["dirty"]
+	if (dirty[(cy - 1) * cols + cx])
+		return FALSE
+	var/list/counts = state["counts"]
+	var/idx = (T.y - 1) * world.maxx + T.x
+	if (counts[idx] != T.contents.len + 1)
+		dirty[(cy - 1) * cols + cx] = TRUE
+		return FALSE
+	fast_clean_cells++
+	return TRUE
 
 /// Records startup prints for every authored level (or explicit `levels` list).
 /// Must run after the map has settled and before gameplay mutates untouched cells.
@@ -632,17 +764,26 @@ var/global/datum/sparse_saver/sparse_saver_instance = null
 		core_hooks().sparse_settle_map()
 		if (!authored_prints)
 			authored_prints = list()
+		if (!authored_leads)
+			authored_leads = list()
 		for (var/z in levels)
 			if (!isnum(z) || z < 1 || z > world.maxz || z != round(z))
 				continue
 			var/list/level_prints = new /list(world.maxx * world.maxy)
+			var/list/level_leads = list()
 			var/idx = 0
 			for (var/y in 1 to world.maxy)
 				for (var/x in 1 to world.maxx)
 					idx++
-					level_prints[idx] = authored_print(locate(x, y, z))
+					var/list/cell_leads = list()
+					level_prints[idx] = authored_print(locate(x, y, z), cell_leads)
+					if (cell_leads.len)
+						level_leads["[idx]"] = cell_leads
 				SPARSE_TICK_CHECK
 			authored_prints["[z]"] = level_prints
+			authored_leads["[z]"] = level_leads
+			if (dirty_chunks && dirty_chunks["[z]"])
+				enable_dirty_tracking(z, dirty_chunks["[z]"]["size"])
 	catch (var/exception/E)
 		recording_authored_map = FALSE
 		throw E
@@ -654,6 +795,8 @@ var/global/datum/sparse_saver/sparse_saver_instance = null
 /// Clears any recorded authored map prints (for tests or world resets that rebuild maps in-process).
 /datum/sparse_saver/proc/clear_authored_prints()
 	authored_prints = null
+	authored_leads = null
+	clear_dirty_tracking()
 
 /// Computes the canonical print of turf T and everything saveable on or inside it.
 /datum/sparse_saver/proc/authored_print(turf/T, list/leads = null)
@@ -662,8 +805,21 @@ var/global/datum/sparse_saver/sparse_saver_instance = null
 	if (!has_saveable_contents(T) && turf_at_baseline(T))
 		var/area_text = isarea(T.loc) ? "[T.loc.type]" : "null"
 		return "[T.type] in [area_text]"
-	var/datum/sparse_authored_reader/R = new
-	return R.read(src, T, leads)
+	var/datum/sparse_authored_reader/R = _reader
+	if (R)
+		_reader = null
+		R.words.Cut()
+		R.seen.Cut()
+	else
+		R = new
+	var/res = R.read(src, T, leads)
+	R.saver = null
+	R.cell = null
+	R.leads = null
+	R.words.Cut()
+	R.seen.Cut()
+	_reader = R
+	return res
 
 /// Returns the configured list of baseline types (or instances) for level z, or null for a full level.
 /datum/sparse_saver/proc/declared_baselines(z)
@@ -806,6 +962,24 @@ var/global/datum/sparse_saver/sparse_saver_instance = null
 		return FALSE
 	return TRUE
 
+/// Returns cached associative map of saveable var_name -> compiled initial() value for turf type T.type.
+/// Avoids walking all ~65 structural/visual vars in T.vars on every untouched turf inspection.
+/datum/sparse_saver/proc/_cached_turf_defaults(turf/T)
+	if (!_type_saved_vars)
+		_type_saved_vars = list()
+	var/list/defaults = _type_saved_vars[T.type]
+	if (defaults)
+		return defaults
+	defaults = list()
+	for (var/name in T.vars)
+		if (sparse_structural_var(name))
+			continue
+		if (!issaved(T.vars[name]))
+			continue
+		defaults[name] = initial(T.vars[name])
+	_type_saved_vars[T.type] = defaults
+	return defaults
+
 /// TRUE when every saved field on turf T equals its compiled initial() value (or expected_fields) and T has no extra hook state.
 /datum/sparse_saver/proc/turf_at_baseline(turf/T, list/expected_fields = null)
 	if (!isturf(T))
@@ -817,13 +991,15 @@ var/global/datum/sparse_saver/sparse_saver_instance = null
 	var/list/extra = core_hooks().sparse_atom_extra_save(T)
 	if (islist(extra) && length(extra))
 		return FALSE
-	for (var/name in T.vars)
-		if (is_skipped_var(T, name))
-			continue
+	var/datum/core_hooks/hooks = core_hooks()
+	var/list/defaults = _cached_turf_defaults(T)
+	for (var/name in defaults)
 		if (expected_fields && (name in expected_fields))
 			continue
 		var/val = T.vars[name]
-		if (val == initial(T.vars[name]))
+		if (val == defaults[name])
+			continue
+		if (T.sparse_runtime_var(name) || hooks.sparse_runtime_var(T, name))
 			continue
 		return FALSE
 	return TRUE
@@ -833,15 +1009,17 @@ var/global/datum/sparse_saver/sparse_saver_instance = null
 	if (!isturf(T) || !isarea(T.loc) || has_saveable_contents(T))
 		return null
 	T.sparse_before_save()
-	var/list/extra = core_hooks().sparse_atom_extra_save(T)
+	var/datum/core_hooks/hooks = core_hooks()
+	var/list/extra = hooks.sparse_atom_extra_save(T)
 	if (islist(extra) && length(extra))
 		return null
 	var/list/fields = list()
-	for (var/name in T.vars)
-		if (is_skipped_var(T, name))
-			continue
+	var/list/defaults = _cached_turf_defaults(T)
+	for (var/name in defaults)
 		var/val = T.vars[name]
-		if (val == initial(T.vars[name]))
+		if (val == defaults[name])
+			continue
+		if (T.sparse_runtime_var(name) || hooks.sparse_runtime_var(T, name))
 			continue
 		// Paths stay in full records so plain templates remain purely scalar JSON/savefile values.
 		if (!sparse_is_plain_scalar(val) || ispath(val))
@@ -1057,6 +1235,9 @@ var/global/datum/sparse_saver/sparse_saver_instance = null
 	var/list/cells = list()
 	var/list/saved_turfs = list()
 	var/list/referenced_movables = list()
+	var/list/c_state = dirty_chunk_state(z)
+	var/can_fast_skip = c_state && base && !istype(base, /datum/sparse_baseline/authored)
+	fast_clean_cells = 0
 
 	for (var/y in 1 to world.maxy)
 		for (var/x in 1 to world.maxx)
@@ -1064,6 +1245,10 @@ var/global/datum/sparse_saver/sparse_saver_instance = null
 			if (!T)
 				continue
 			if (base)
+				if (can_fast_skip && T.type == base.cell_type(x, y) && (!base.area || T.loc == base.area) && chunk_untouched_fast(T, c_state))
+					if (plain)
+						plain.add(0)
+					continue
 				var/is_asleep = asleep_proc && T.type == base.turf_type && (!base.area || T.loc == base.area) && !T.contents.len && call(asleep_proc)(T)
 				if (is_asleep || base.untouched(T))
 					if (plain)
@@ -1798,6 +1983,8 @@ var/global/datum/sparse_saver/sparse_saver_instance = null
 		if (A && !QDELETED(A))
 			A.sparse_after_load()
 	for (var/z in levels)
+		if (dirty_chunks && dirty_chunks["[z]"])
+			enable_dirty_tracking(z, dirty_chunks["[z]"]["size"])
 		core_hooks().sparse_level_loaded(z)
 
 /// Pre-clears persistent_id registrations on every cell that `bundle` will rebuild so forward lazy-reference
