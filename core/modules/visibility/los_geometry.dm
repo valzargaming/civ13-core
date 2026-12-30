@@ -154,7 +154,7 @@
 	var/cell_y = 0
 	var/tile_x = 0
 	var/tile_y = 0
-	var/atom/surface_owner = null
+	var/atom/surface_owner = null // owned
 	var/owners = 0
 	/// Optional absolute top height for height-aware sight; null blocks from any height.
 	var/top = null
