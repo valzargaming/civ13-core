@@ -49,7 +49,9 @@
 /// The key of an element type with arguments.
 /proc/element_key(element_type, list/arguments)
 	var/datum/element/E = element_type
-	if (!initial(E.bespoke) || !length(arguments))
+	if (!initial(E.bespoke))
+		return element_type
+	if (!length(arguments))
 		return "[element_type]"
 	var/list/parts = list("[element_type]")
 	for (var/value in arguments)
@@ -74,15 +76,23 @@
 /datum/proc/AddElement(element_type)
 	if (QDELETED(src) || !ispath(element_type, /datum/element))
 		return null
-	var/list/arguments = args.Copy(2)
 	var/list/instances = element_instances()
-	var/key = element_key(element_type, arguments)
+	var/datum/element/probe = element_type
+	var/is_bespoke = initial(probe.bespoke)
+	var/list/arguments = args.len > 1 ? args.Copy(2) : null
+	var/key = is_bespoke ? element_key(element_type, arguments) : element_type
 	var/datum/element/E = instances[key]
 	var/created = FALSE
 	if (!E)
 		E = new element_type
 		created = TRUE
-	if (E.Attach(arglist(list(src) + arguments)) == ELEMENT_INCOMPATIBLE)
+	var/attach_result
+	if (arguments)
+		arguments.Insert(1, src)
+		attach_result = E.Attach(arglist(arguments))
+	else
+		attach_result = E.Attach(src)
+	if (attach_result == ELEMENT_INCOMPATIBLE)
 		if (created)
 			qdel(E)
 		return null
@@ -92,7 +102,15 @@
 
 /// Detaches the element element_type (with the same arguments it was added with) from src.
 /datum/proc/RemoveElement(element_type)
-	var/list/arguments = args.Copy(2)
-	var/datum/element/E = element_instances()[element_key(element_type, arguments)]
+	if (!ispath(element_type, /datum/element))
+		return
+	var/datum/element/probe = element_type
+	var/list/instances = element_instances()
+	var/datum/element/E
+	if (!initial(probe.bespoke))
+		E = instances[element_type]
+	else
+		var/list/arguments = args.len > 1 ? args.Copy(2) : null
+		E = instances[element_key(element_type, arguments)]
 	if (E)
 		E.Detach(src)

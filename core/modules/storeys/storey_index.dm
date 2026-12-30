@@ -73,16 +73,22 @@
 
 /// Returns the storey A is on by walking movable holders up to the outermost movable.
 /// Guards against loc cycles and excessive nesting depth, returning 0 for non-movables or cycles.
+/// Defers Floyd cycle tracking until depth > 4 since typical holder depth is 0-2.
 /proc/storey_index_of(atom/A)
 	if (!istype(A, /atom/movable))
 		return 0
 	var/atom/movable/M = A
-	var/atom/movable/fast = M
+	var/atom/movable/fast = null
 	var/depth = 0
 	while (istype(M.loc, /atom/movable))
 		if (++depth > STOREY_INDEX_MAX_HOLDER_DEPTH)
 			return 0
 		M = M.loc
+		if (depth <= 4)
+			continue
+		if (!fast)
+			fast = M
+			continue
 		if (istype(fast.loc, /atom/movable))
 			fast = fast.loc
 			if (istype(fast.loc, /atom/movable))

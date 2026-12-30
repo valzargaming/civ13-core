@@ -17,6 +17,42 @@
 
 var/global/asset_streamer_type = /datum/asset_streamer
 var/global/datum/asset_streamer/asset_streamer_instance = null
+#ifdef CORE_HAS_SCHEDULER
+var/global/datum/subsystem/asset_prefetch/SSasset_prefetch
+#endif
+// Lazy runtime sound file cache: normalized relative path -> file(path) resource handle.
+var/global/list/core_sound_file_cache = null
+var/global/core_sound_cache_hits = 0
+var/global/core_sound_cache_loads = 0
+
+/// Resolves a runtime sound file path via fexists()/file() and caches the handle on first use.
+/// Allows games to keep large ambient or music .ogg/.wav tracks out of the compiled .rsc bundle
+/// without repeating fexists()/file() disk probes on playback. Passed non-text resources return as-is.
+/proc/core_sound_file(path)
+	if (!istext(path))
+		return path
+	var/clean = replacetext(path, "\\", "/")
+	while (copytext(clean, 1, 3) == "./")
+		clean = copytext(clean, 3)
+	if (!length(clean) || findtext(clean, "..") || copytext(clean, 1, 2) == "/" || findtext(clean, ":"))
+		return path
+	if (core_sound_file_cache && (clean in core_sound_file_cache))
+		core_sound_cache_hits++
+		return core_sound_file_cache[clean]
+	if (!fexists(clean))
+		return path
+	var/resolved = file(clean)
+	if (!resolved)
+		return path
+	LAZYSET(core_sound_file_cache, clean, resolved)
+	core_sound_cache_loads++
+	return resolved
+
+/// Clears cached runtime sound file handles and returns the number of entries cleared.
+/proc/core_sound_cache_clear()
+	var/n = length(core_sound_file_cache)
+	core_sound_file_cache = null
+	return n
 
 /// Returns this world's asset streamer service, made on first use.
 /proc/asset_streamer()
@@ -373,6 +409,15 @@ var/global/datum/asset_streamer/asset_streamer_instance = null
 	var/ck = client_key(C)
 	if (ck && (!queued_clients || !(ck in queued_clients)))
 		LAZYADD(queued_clients, ck)
+#ifdef CORE_HAS_SCHEDULER
+	if (SSasset_prefetch && !QDELETED(SSasset_prefetch))
+		SSasset_prefetch.wake()
+	else if (scheduler_instance && scheduler_instance.subsystems)
+		var/datum/subsystem/asset_prefetch/found = scheduler_instance.get(/datum/subsystem/asset_prefetch)
+		if (found && !QDELETED(found))
+			SSasset_prefetch = found
+			SSasset_prefetch.wake()
+#endif
 	return TRUE
 
 /datum/asset_streamer/proc/_insert_queue_entry(datum/asset_client_state/S, list/entry)
@@ -527,12 +572,18 @@ var/global/datum/asset_streamer/asset_streamer_instance = null
 	)
 #endif
 	var/manifest_loaded = asset_manifest_instance ? (asset_manifest_instance.loaded ? TRUE : FALSE) : FALSE
-	var/active = (asset_streamer_instance || manifest_loaded || ui_active) ? TRUE : FALSE
+	var/sound_cached = length(core_sound_file_cache)
+	var/active = (asset_streamer_instance || manifest_loaded || ui_active || sound_cached > 0) ? TRUE : FALSE
 	return list(
 		"active" = active,
 		"manifest_loaded" = manifest_loaded,
 		"streamer" = stream_stats,
 		"ui" = ui_stats,
+		"sound_cache" = list(
+			"entries" = sound_cached,
+			"loads" = core_sound_cache_loads,
+			"hits" = core_sound_cache_hits,
+		),
 	)
 
 #ifdef CORE_HAS_SCHEDULER
@@ -541,6 +592,24 @@ var/global/datum/asset_streamer/asset_streamer_instance = null
 	wait = 5
 	priority = 15
 	flags = SS_NO_INIT | SS_BACKGROUND
+
+/datum/subsystem/asset_prefetch/New()
+	..()
+	SSasset_prefetch = src
+	next_fire = SS_IDLE_NEXT_FIRE
+
+/datum/subsystem/asset_prefetch/on_scheduler_ready()
+	SSasset_prefetch = src
+	sync_next_fire()
+
+/datum/subsystem/asset_prefetch/schedule_next_fire()
+	sync_next_fire()
+
+/datum/subsystem/asset_prefetch/proc/sync_next_fire()
+	if (asset_streamer_instance && length(asset_streamer_instance.queued_clients))
+		next_fire = max(round_started + wait, world.time)
+	else
+		next_fire = SS_IDLE_NEXT_FIRE
 
 /datum/subsystem/asset_prefetch/fire(resumed)
 	if (!asset_streamer_instance || !length(asset_streamer_instance.queued_clients))

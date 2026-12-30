@@ -71,20 +71,32 @@
 /datum/proc/AddComponent(component_type)
 	if (QDELETED(src) || !ispath(component_type, /datum/component))
 		return null
-	var/list/arguments = args.Copy(2)
-	var/key = component_key(component_type)
 	var/datum/component/T = component_type
+	var/key = initial(T.dupe_key) || component_type
 	var/mode = initial(T.dupe_mode)
-	var/datum/component/old = GetComponent(component_type)
-	if (old)
-		if (mode == COMPONENT_DUPE_UNIQUE)
-			return old
-		if (mode == COMPONENT_DUPE_UNIQUE_PASSARGS)
-			old.InheritComponent(arglist(list(null, TRUE) + arguments))
-			return old
+	var/datum/component/old = null
+	if (_components)
+		var/old_current = _components[key]
+		if (islist(old_current))
+			var/list/old_found = old_current
+			old = old_found.len ? old_found[1] : null
+		else
+			old = old_current
+	if (old && mode == COMPONENT_DUPE_UNIQUE)
+		return old
+	var/list/arguments = args.len > 1 ? args.Copy(2) : null
+	if (old && mode == COMPONENT_DUPE_UNIQUE_PASSARGS)
+		if (arguments)
+			arguments.Insert(1, TRUE)
+			arguments.Insert(1, null)
+			old.InheritComponent(arglist(arguments))
+		else
+			old.InheritComponent(null, TRUE)
+		return old
 	var/datum/component/C = new component_type
 	C.parent = src
-	if (C.Initialize(arglist(arguments)) == COMPONENT_INCOMPATIBLE)
+	var/init_result = arguments ? C.Initialize(arglist(arguments)) : C.Initialize()
+	if (init_result == COMPONENT_INCOMPATIBLE)
 		C.parent = null
 		qdel(C, TRUE)
 		return null

@@ -51,6 +51,18 @@ var/global/datum/subsystem/env_gravity/SSenv_gravity
 	SSenv_gravity = src
 	return SS_INIT_SUCCESS
 
+/datum/subsystem/env_gravity/on_scheduler_ready()
+	_sync_next_fire()
+
+/datum/subsystem/env_gravity/schedule_next_fire()
+	_sync_next_fire()
+
+/datum/subsystem/env_gravity/proc/_sync_next_fire()
+	if (length(drifters))
+		next_fire = max(round_started + wait, world.time)
+	else
+		next_fire = SS_IDLE_NEXT_FIRE
+
 /// Sets or clears a z-level gravity override (null clears).
 /datum/subsystem/env_gravity/proc/set_z_gravity(z, g)
 	if (!isnum(z) || z < 1)
@@ -79,6 +91,7 @@ var/global/datum/subsystem/env_gravity/SSenv_gravity
 	if (!is_registered(AM, COMSIG_QDELETED))
 		RegisterSignal(AM, COMSIG_QDELETED, PROC_REF(on_drifter_qdeleted))
 	LAZYSET(drifters, AM, dir)
+	wake()
 	return TRUE
 
 /// Removes AM from the active zero-G drift queue.

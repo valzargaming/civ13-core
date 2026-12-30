@@ -27,6 +27,9 @@
 
 var/global/player_help_type = /datum/player_help
 var/global/datum/player_help/player_help_instance = null
+#ifdef CORE_HAS_SCHEDULER
+var/global/datum/subsystem/player_help/SSplayer_help
+#endif
 
 /// Returns the Ask for Help service, made on first use.
 /proc/player_help()
@@ -88,6 +91,16 @@ var/global/datum/player_help/player_help_instance = null
 	root = null
 	if (istext(spool_root) && length(spool_root))
 		root = copytext(spool_root, -1) == "/" ? spool_root : "[spool_root]/"
+#ifdef CORE_HAS_SCHEDULER
+	if (root)
+		if (SSplayer_help && !QDELETED(SSplayer_help))
+			SSplayer_help.wake()
+		else if (scheduler_instance && scheduler_instance.subsystems)
+			var/datum/subsystem/player_help/found = scheduler_instance.get(/datum/subsystem/player_help)
+			if (found && !QDELETED(found))
+				SSplayer_help = found
+				SSplayer_help.wake()
+#endif
 	return root ? TRUE : FALSE
 
 /// The salted hash the bridge knows an account by, or null for guests.
@@ -384,12 +397,30 @@ var/global/datum/player_help/player_help_instance = null
 			refused(asker, "The helper could not answer that. [try_again("in a moment")]", question, "failed")
 
 #ifdef CORE_HAS_SCHEDULER
-/// Polls the spool twice a second while Ask for Help is on.
+/// Polls the spool twice a second while Ask for Help is on, sleeping while unconfigured.
 /datum/subsystem/player_help
 	name = "Ask for Help"
 	wait = 5
 	priority = 20
 	flags = SS_NO_INIT | SS_BACKGROUND
+
+/datum/subsystem/player_help/New()
+	..()
+	SSplayer_help = src
+	next_fire = SS_IDLE_NEXT_FIRE
+
+/datum/subsystem/player_help/on_scheduler_ready()
+	SSplayer_help = src
+	sync_next_fire()
+
+/datum/subsystem/player_help/schedule_next_fire()
+	sync_next_fire()
+
+/datum/subsystem/player_help/proc/sync_next_fire()
+	if (player_help_instance && player_help_instance.root)
+		next_fire = max(round_started + wait, world.time)
+	else
+		next_fire = SS_IDLE_NEXT_FIRE
 
 /datum/subsystem/player_help/fire(resumed)
 	if (player_help_instance && player_help_instance.root)

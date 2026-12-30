@@ -29,6 +29,8 @@ var/global/datum/lazy_daylight/lazy_daylight_instance = null
 	var/daylight_key = null
 	// Population-scaled pool of detached lighting overlays ready for reuse by lamps.
 	var/list/spare_overlays = null
+	// Coalesced pending unlight checks: /turf -> TRUE so multi-corner light updates check each turf once.
+	var/tmp/list/pending_unlights = null
 	var/min_pool = LAZY_DAYLIGHT_MIN_POOL
 	var/per_visitor_pool = LAZY_DAYLIGHT_PER_VISITOR_POOL
 	var/max_pool = LAZY_DAYLIGHT_MAX_POOL
@@ -36,11 +38,13 @@ var/global/datum/lazy_daylight/lazy_daylight_instance = null
 	var/tmp/areas_lit = 0
 	var/tmp/tiles_lit = 0
 	var/tmp/tiles_unlit = 0
+	var/tmp/unlights_coalesced = 0
 	var/tmp/pool_hits = 0
 	var/tmp/pool_trimmed = 0
 	var/tmp/daylight_redraws = 0
 
 /datum/lazy_daylight/Destroy(force = FALSE)
+	pending_unlights = null
 	drain_pool()
 	if (daylit)
 		for (var/area/A as anything in daylit)
@@ -214,6 +218,10 @@ var/global/datum/lazy_daylight/lazy_daylight_instance = null
 /datum/lazy_daylight/proc/light_tile(turf/T)
 	if (!manages_turf(T))
 		return FALSE
+	if (pending_unlights && pending_unlights[T])
+		pending_unlights -= T
+		if (!pending_unlights.len)
+			pending_unlights = null
 	if (istype(T.loc, /area))
 		ensure_area(T.loc)
 	if (core_hooks().lazy_daylight_light_turf(T, src))
@@ -225,10 +233,47 @@ var/global/datum/lazy_daylight/lazy_daylight_instance = null
 /datum/lazy_daylight/proc/unlight_tile(turf/T)
 	if (!manages_turf(T))
 		return FALSE
+	if (pending_unlights && pending_unlights[T])
+		pending_unlights -= T
+		if (!pending_unlights.len)
+			pending_unlights = null
 	if (core_hooks().lazy_daylight_unlight_turf(T, src))
 		tiles_unlit++
 		return TRUE
 	return FALSE
+
+/// Queues turf T for a coalesced unlight check during flush_unlights().
+/// A lamp touching 4 shared corners of up to 49 turfs calls this per corner without re-checking T 4 times.
+/datum/lazy_daylight/proc/queue_unlight(turf/T)
+	if (!manages_turf(T))
+		return FALSE
+	if (!pending_unlights)
+		pending_unlights = list()
+	else if (pending_unlights[T])
+		unlights_coalesced++
+		return TRUE
+	pending_unlights[T] = TRUE
+	return TRUE
+
+/// Drains up to budget (0 = all) queued turfs from pending_unlights and reclaims any no-longer-lit overlays.
+/// Returns the number of turfs reclaimed.
+/datum/lazy_daylight/proc/flush_unlights(budget = 0)
+	if (!length(pending_unlights))
+		pending_unlights = null
+		return 0
+	var/limit = (isnum(budget) && budget >= 1) ? round(budget) : 0
+	var/processed = 0
+	var/reclaimed = 0
+	while (pending_unlights && pending_unlights.len && (!limit || processed < limit))
+		var/turf/T = pending_unlights[1]
+		pending_unlights -= T
+		processed++
+		if (isturf(T) && manages_z(T.z) && core_hooks().lazy_daylight_unlight_turf(T, src))
+			tiles_unlit++
+			reclaimed++
+	if (pending_unlights && !pending_unlights.len)
+		pending_unlights = null
+	return reclaimed
 
 /// Compact diagnostic snapshot for agent and lifecycle telemetry.
 /datum/lazy_daylight/proc/telemetry()
@@ -241,9 +286,11 @@ var/global/datum/lazy_daylight/lazy_daylight_instance = null
 		"areas_lit" = length(daylit),
 		"daylight_key" = daylight_key,
 		"spare_overlays" = length(spare_overlays),
+		"pending_unlights" = length(pending_unlights),
 		"pool_cap" = pool_cap(),
 		"tiles_lit" = tiles_lit,
 		"tiles_unlit" = tiles_unlit,
+		"unlights_coalesced" = unlights_coalesced,
 		"pool_hits" = pool_hits,
 		"pool_trimmed" = pool_trimmed,
 		"daylight_redraws" = daylight_redraws,

@@ -60,7 +60,18 @@ var/global/smoke_storey_failed = FALSE
 	B.storey = 2
 	A.loc = B
 	storey_probe_check(storey_index_of(A) == 2, "storey_index_of walks outermost holder")
+	var/obj/smoke_storey_box/B3 = new(T1)
+	var/obj/smoke_storey_box/B4 = new(T1)
+	var/obj/smoke_storey_box/B5 = new(T1)
+	var/obj/smoke_storey_box/B6 = new(T1)
+	B6.storey = 5
+	B.loc = B3
+	B3.loc = B4
+	B4.loc = B5
+	B5.loc = B6
+	storey_probe_check(storey_index_of(A) == 5, "storey_index_of walks deep holder chain past deferred Floyd threshold")
 	A.loc = T1
+	qdel(B6)
 	storey_set_opacity(A, TRUE)
 	storey_probe_check(A.storey_opaque && !A.opacity, "storey_set_opacity keeps native opacity FALSE off storey 0")
 	A.storey = 0

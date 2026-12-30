@@ -45,6 +45,18 @@ var/global/datum/subsystem/env_weather/SSenv_weather
 	SSenv_weather = src
 	return SS_INIT_SUCCESS
 
+/datum/subsystem/env_weather/on_scheduler_ready()
+	_sync_next_fire()
+
+/datum/subsystem/env_weather/schedule_next_fire()
+	_sync_next_fire()
+
+/datum/subsystem/env_weather/proc/_sync_next_fire()
+	if (length(grids))
+		next_fire = max(round_started + wait, world.time)
+	else
+		next_fire = SS_IDLE_NEXT_FIRE
+
 /// Returns the registered /datum/env_field_grid for z-level z, or null when absent.
 /datum/subsystem/env_weather/proc/get_grid(z)
 #ifdef SPACEMAN_DMM
@@ -68,6 +80,7 @@ var/global/datum/subsystem/env_weather/SSenv_weather
 	if (!istype(G) || QDELETED(G) || !isnum(G.z) || G.z < 1)
 		return FALSE
 	LAZYSET(grids, "[round(G.z)]", G)
+	wake()
 	return TRUE
 
 /// Unregisters the weather grid for z-level z.
