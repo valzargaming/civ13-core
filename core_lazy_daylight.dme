@@ -1,0 +1,7 @@
+// Area-driven Lazy Daylight core: draws plain daylight once per area on the lighting plane
+// and allocates/reclaims per-turf lighting overlays on demand for fixed maps (Persistence,
+// continents, ocean regions, stations). Include after core_base.dme or core_timers.dme.
+// BEGIN_INCLUDE
+#include "core\__defines\lazy_daylight.dm"
+#include "core\modules\lighting\lazy_daylight.dm"
+// END_INCLUDE
