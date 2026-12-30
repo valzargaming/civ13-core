@@ -19,7 +19,10 @@ export function createTrade(kit) {
   function things(key, list, act, does) {
     return kit.el('div', { className: 'grid' }, ...list.map(item => {
       const b = kit.itemButton(`${key}:${item[0]}`, item);
-      if (act) { b.onclick = () => send(act, { id: item[0] }); b.title = `${does} ${item[2]}`; b.ariaLabel = b.title; } else b.onclick = null;
+      const offer = act ? () => send(act, { id: item[0] }) : null, look = b.onclick;
+      b.onclick = event => event?.shiftKey ? look?.(event) : offer?.(); // Shift+click examines, as everywhere
+      b.onpointerdown = b.onauxclick = null;
+      if (act) { b.title = `${does} ${item[2]}`; b.ariaLabel = b.title; }
       return b;
     }));
   }

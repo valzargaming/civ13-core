@@ -2201,6 +2201,15 @@ test('a trade: both sides are shown, and an agreement is only to what was seen f
   assert.ok(!trade.on);
 });
 
+test('Interact is offered for what is carried or beside the character', async () => {
+  const { inReach } = await import('./public/inspector.js');
+  assert.ok(inReach({ id: 4, x: 0, y: 0 }, [8, 8]), 'worn, held or in a bag');
+  assert.ok(inReach({ id: 4, x: 9, y: 7 }, [8, 8]));
+  assert.ok(inReach({ id: 0, x: 8, y: 8 }, [8, 8]), 'the tile underfoot');
+  assert.ok(!inReach({ id: 4, x: 10, y: 8 }, [8, 8]));
+  assert.ok(!inReach({ id: 4, x: 9, y: 8 }, null), 'no picture yet');
+});
+
 test('the map: what was seen is remembered, a way is found over it, and a far walk goes stretch by stretch', async () => {
   const { Ground, leg } = await import('./public/map.js');
   const { parse, endings, createOrders } = await import('./public/orders.js');

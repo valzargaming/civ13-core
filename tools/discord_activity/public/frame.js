@@ -15,7 +15,7 @@ const KEPT = 'civ13-page'; // {on, view, cols, book, story} on this device
 const small = matchMedia('(max-width: 760px), (max-height: 520px)'); // the tabs and the story take turns
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const SVG = 'http://www.w3.org/2000/svg';
-const WIDE = 21, SQUARE = 15, SURE_FOR = 10000;
+const WIDE = 21, SQUARE = 15, SURE_FOR = 10000, SLOP = 10;
 const el = (tag, props = {}, ...inside) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside.filter(Boolean)); return e; };
 const svg = (tag, attrs = {}, ...inside) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined && v !== false) e.setAttribute(k, v); e.append(...inside.filter(Boolean)); return e; };
 const cap = text => { const s = String(text ?? ''); return s ? s[0].toUpperCase() + s.slice(1) : ''; };
@@ -59,7 +59,7 @@ export function typedHere(text, tabs) {
 export const inChannel = (line, classes) => !classes || classes.some(name => line.querySelector(`.g-${name}`));
 
 /**
- * kit: send(...inputs), post(body), scene(), playing(), offered(id), lit() (presses that are on), commands(force), run(row), openMenu(aimed),
+ * kit: send(...inputs), click(id, event, button) and drag(id, {id} or {x, y}, event) with the keys held, under(event) of the picture, post(body), scene(), playing(), offered(id), lit() (presses that are on), commands(force), run(row), openMenu(aimed),
  * go(goal) walks to {name, x, y, storey}, leave() stops playing, row(e) puts a block in the story, around() and me() as typed commands take them, openKeys(), openTop(), inspect() for the character's own tile, focus(), tell(text), refit() after the picture changed its size, and scope() for the address of the game's pictures.
  */
 export function createFrame(kit) {
@@ -128,18 +128,50 @@ export function createFrame(kit) {
   const button = (key, name, onclick, props = {}) => { const b = el('button', { type: 'button', textContent: name, onclick, ...props }); b.dataset.key = key; return b; };
   /** Buttons of which one can be on. options: [[value, name, what it does]]. */
   const choice = (part, options, on) => el('div', { className: 'set' }, ...options.map(([value, name, does]) => button(`${part}:${value}`, name ?? cap(value), () => set(part, value), { title: does ?? '', ariaPressed: String(value === on) })));
+  const holding = (id, e) => { if (id) e.dataset.holds = id; return e; };
   const heading = text => text && el('h3', { textContent: cap(text) });
   const meter = (pct, low) => { const fill = el('i'); fill.style.width = `${Math.max(0, Math.min(100, pct))}%`; return el('div', { className: low ? 'meter low' : 'meter' }, fill); };
-  /** A thing in a box: a click does what a click on it does in the game, the other button opens its menu. */
-  function itemButton(key, [id, app, name, count, held], more = {}) {
+  /** A thing in a box: clicks, held keys and drags do to it what they do in the game, the other button opens its menu. rows: what that menu offers besides. */
+  function itemButton(key, [id, app, name, count, held], more = {}, rows = null) {
     const hit = { id, hud: true }, label = count > 1 ? `${name} (${count})` : name;
-    const b = button(key, '', event => kit.send({ do: 'click', id, button: 'left', ix: 16, iy: 16, ...(event.shiftKey && { shift: 1 }), ...(event.ctrlKey && { ctrl: 1 }), ...(event.altKey && { alt: 1 }) }), { title: label, ariaLabel: label, ...more });
+    const b = button(key, '', event => kit.click(id, event), { title: label, ariaLabel: label, ...more });
+    b.dataset.thing = id;
     b.append(thing(app) ?? el('span', { textContent: name }));
     if (count > 1) b.append(el('b', { textContent: count }));
     b.classList.toggle('held', Boolean(held));
-    b.oncontextmenu = event => { event.preventDefault(); kit.openMenu({ hit, at: [event.clientX, event.clientY] }); };
+    b.oncontextmenu = event => { event.preventDefault(); kit.openMenu({ hit, at: [event.clientX, event.clientY], more: rows }); };
+    b.onmousedown = event => { if (event.button === 1) event.preventDefault(); }; // or the page scrolls
+    b.onauxclick = event => { if (event.button === 1) kit.click(id, event, 'middle'); };
+    b.onpointerdown = event => { if (event.pointerType === 'mouse' && !event.button) lifted = { id, app, at: [event.clientX, event.clientY] }; };
     return b;
   }
+
+  // --- Dragging a thing out of a box, onto another, a slot, a bag or the picture ------------------
+
+  let lifted = null; // {id, app, at: where it was taken, look: what follows the mouse once it moves}
+  /** The number of what a box, a slot or a bag's part of a tab under an event stands for, or 0. */
+  function boxAt(event) {
+    const at = document.elementFromPoint(event.clientX, event.clientY);
+    return Number(at?.closest('[data-holds]')?.dataset.holds ?? at?.closest('[data-thing]')?.dataset.thing) || 0;
+  }
+  const letGo = () => { const was = lifted; lifted = null; was?.look?.remove(); return was; };
+  addEventListener('pointermove', event => {
+    if (!lifted) return;
+    if (!event.buttons) return letGo();
+    if (!lifted.look) {
+      if (Math.hypot(event.clientX - lifted.at[0], event.clientY - lifted.at[1]) <= SLOP) return;
+      lifted.look = el('div', { className: 'lifted' }, thing(lifted.app));
+      body.append(lifted.look);
+    }
+    Object.assign(lifted.look.style, { left: `${event.clientX}px`, top: `${event.clientY}px` });
+  });
+  addEventListener('pointercancel', letGo);
+  addEventListener('pointerup', event => {
+    const was = letGo();
+    if (!was?.look) return;
+    const box = boxAt(event), over = box ? { id: box } : kit.under(event);
+    if (over && over.id !== was.id) kit.drag(was.id, over, event);
+  });
 
   /** One part of the body figure, or several that go together. */
   function zone(key, drawn, label, { look = '', fill, pick, on } = {}) {
@@ -158,20 +190,25 @@ export function createFrame(kit) {
     /** zones: [[zone, name, [parts of the figure]]]; on: where the character aims; any: the zone that means anywhere. */
     aim: ({ zones, on, any }) => figure('6 36 288 254', zones.map(([id, name, parts]) => zone(`aim:${id}`, drawnOf(parts), `Aim for the ${name}`, { look: id === on ? 'on' : '', on: id === on, pick: () => set('aim', id) })),
       any && button('aim:any', 'Anywhere', () => set('aim', any), { className: 'any', ariaPressed: String(on === any) })),
-    /** slots: [[slot, name, [x, y], [parts it covers], item or null, whether what is in hand goes there]]. */
+    /**
+     * slots: [[slot, name, [x, y], [parts it covers], item or null, whether what is in hand goes there, hand, number]]. hand: 0, 1 for a hand and 2 for the one in use.
+     * number: the slot's own, for what is dropped on it. A click on a thing uses what is in hand on it, as in the game; its menu takes it off.
+     */
     worn: ({ slots }) => {
       const over = Object.fromEntries(PARTS.map(part => [part, slots.filter(([, , , parts, item]) => item && parts?.includes(part)).at(-1)]));
       return figure('0 0 300 290', PARTS.map(part => {
         const top = over[part];
         return zone(`body:${part}`, [part], top ? `Take off ${top[4][2]}` : `${cap(part)}, bare`, top ? { fill: picture(top[4][1]).tone, pick: () => set('wear', top[0]) } : {});
-      }), ...slots.map(([slot, name, [x, y], , item, fits]) => {
+      }), ...slots.map(([slot, name, [x, y], , item, fits, hand, number]) => {
         const place = { left: `${x / 3}%`, top: `${y / 2.9}%` };
         let e;
         if (item) {
-          e = itemButton(`slot:${slot}`, item, { className: 'slot full', ariaLabel: `${name}: ${item[2]}`, title: `${name}: ${item[2]}` });
-          e.onclick = () => set('wear', slot);
-        } else if (fits) e = button(`slot:${slot}`, 'Here', () => set('wear', slot), { className: 'slot here', ariaLabel: `${name}: put on here` });
-        else e = el('div', { className: 'slot', textContent: name });
+          const rows = hand === undefined || hand === 2 ? null : [{ id: '__slot__', text: hand ? 'Use this hand' : 'Take off', custom: () => set('wear', slot) }];
+          e = itemButton(`slot:${slot}`, item, { className: 'slot full', ariaLabel: `${name}: ${item[2]}`, title: `${name}: ${item[2]}` }, rows);
+        } else if (hand === 1) e = button(`slot:${slot}`, name, () => set('wear', slot), { className: 'slot', ariaLabel: `${name}: use this hand`, title: 'Use this hand' });
+        else if (fits) e = button(`slot:${slot}`, 'Here', () => set('wear', slot), { className: 'slot here', ariaLabel: `${name}: put on here` });
+        else e = el('div', { className: hand === 2 ? 'slot held' : 'slot', textContent: name });
+        if (!item && number) e.dataset.thing = number;
         Object.assign(e.style, place);
         return e;
       }));
@@ -195,8 +232,8 @@ export function createFrame(kit) {
     /** rows: [[name, value]]. */
     facts: ({ title, rows }) => el('section', {}, heading(title), el('dl', { className: 'facts' }, ...rows.map(([name, value]) => el('div', {}, el('dt', { textContent: name }), el('dd', { textContent: value }))))),
     meter: ({ title, value, text, low }) => el('section', { className: 'cond' }, heading(title), meter(value, low), text && el('p', { textContent: text })),
-    /** items: [[number, appearance, name, count, held]]; places: how many there are. */
-    bag: ({ title, items, places = 0, note }) => el('section', {}, heading(title), el('div', { className: 'grid' }, ...items.map(item => itemButton(`item:${item[0]}`, item)), ...Array.from({ length: Math.max(0, Math.min(40, places) - items.length) }, () => el('div', { className: 'space' }))), note && el('p', { className: 'note', textContent: note })),
+    /** items: [[number, appearance, name, count, held]]; places: how many there are; id: the bag's own number, for what is dropped there. */
+    bag: ({ title, items, places = 0, note, id }) => holding(id, el('section', {}, heading(title), el('div', { className: 'grid' }, ...items.map(item => itemButton(`item:${item[0]}`, item)), ...Array.from({ length: Math.max(0, Math.min(40, places) - items.length) }, () => el('div', { className: 'space' }))), note && el('p', { className: 'note', textContent: note }))),
     doll: block => DOLLS[block.use]?.(block),
     /** Blocks beside each other where there is room. */
     beside: ({ blocks }) => el('div', { className: 'beside' }, ...blocks.map(list => el('div', {}, ...list.map(draw)))),
@@ -567,6 +604,8 @@ export function createFrame(kit) {
       if (kept.on) { place.hear(news, view() === 'story'); map.hear(news); }
       sync(Boolean(frame.reset));
     },
+    /** What of a tab a drag from the picture was let go over. */
+    boxAt: event => kept.on ? boxAt(event) : 0,
     /** The ground the character has seen, for typed commands. */
     get map() { return kept.on ? map : null; },
     /** The place in words, and what typed commands may name of it. */

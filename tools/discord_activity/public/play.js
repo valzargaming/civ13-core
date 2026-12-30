@@ -7,7 +7,7 @@ import { ACTIONS, ALSO, consumeModifiers, covering, createModifierState, cycleMo
 import { createFrame } from './frame.js';
 import { createOrders, endings, parse, parts } from './orders.js';
 import { createFrameDialogHost } from './dialog-bridge.js';
-import { createDrawerState, filterMenuGroups, formatStatusSnapshot, handleMenuNavKey, hoverLabelForHit, openTileInspector, recordRecentCommand, selectDrawerTab, shouldShowMenuFilter, toggleDrawer } from './inspector.js';
+import { createDrawerState, filterMenuGroups, formatStatusSnapshot, handleMenuNavKey, hoverLabelForHit, inReach, openTileInspector, recordRecentCommand, selectDrawerTab, shouldShowMenuFilter, toggleDrawer } from './inspector.js';
 import { Sounds } from './sound.js';
 import { clampView, DEFAULT_VIEW, formatZoom, pinchMetrics, pinchView, settleView, wheelView } from './zoom.js';
 
@@ -406,6 +406,22 @@ const click = (what, { hit, sx, sy }, mods, button) => {
   if (hit) send({ do: what, ...named(hit), button, ix: hit.ix, iy: hit.iy, sx, sy, ...(mods.shiftKey && { shift: 1 }), ...(mods.ctrlKey && { ctrl: 1 }), ...(mods.altKey && { alt: 1 }), ...(!clickWalk && { stay: 1 }) });
 };
 
+/** The keys and touch buttons held with an event. A touch button pressed for one click is used up. */
+function modifiers(event) {
+  const mods = consumeModifiers(modState, event);
+  modState = mods.next;
+  renderModifiers();
+  return mods;
+}
+/** A click on a thing by its number, as the picture would send it: for things that stand in a tab or a menu. */
+function clickThing(id, mods = {}, button = 'left', what = 'click') {
+  send({ do: what, id, button: mods.rightClick ? 'right' : button, ix: 16, iy: 16, ...(mods.shiftKey && { shift: 1 }), ...(mods.ctrlKey && { ctrl: 1 }), ...(mods.altKey && { alt: 1 }) });
+}
+/** Drags thing `id` onto `over`: {id} of another thing, or {x, y} of a tile. */
+function dragThing(id, over, mods) {
+  send({ do: 'drag', id, ...(over.id ? { to: over.id } : { tx: over.x, ty: over.y }), ...(mods.shiftKey && { shift: 1 }), ...(mods.ctrlKey && { ctrl: 1 }), ...(mods.altKey && { alt: 1 }) });
+}
+
 /** A HUD button's name with the key that does the same. */
 function hinted(name) {
   const action = ACTIONS.find(a => a.id === name);
@@ -569,35 +585,22 @@ canvas.onpointerup = event => {
   if (endTouch(event)) return;
   if (!from || event.pointerId !== from.id) return;
   const to = aim(event);
-  if (event.button === 1) {
-    const mods = consumeModifiers(modState, event);
-    modState = mods.next;
-    renderModifiers();
-    return click('click', from, mods, 'middle');
-  }
+  if (event.button === 1) return click('click', from, modifiers(event), 'middle');
   const dragged = Math.hypot(event.clientX - from.at[0], event.clientY - from.at[1]) > SLOP;
-  if (dragged && from.hit?.id && to.hit && (to.hit.id !== from.hit.id)) {
-    const over = named(to.hit);
-    const mods = consumeModifiers(modState, event);
-    modState = mods.next;
-    renderModifiers();
-    return send({ do: 'drag', id: from.hit.id, ...(over.id ? { to: over.id } : { tx: over.x, ty: over.y }), ...(mods.shiftKey && { shift: 1 }), ...(mods.ctrlKey && { ctrl: 1 }), ...(mods.altKey && { alt: 1 }) });
-  }
+  if (dragged && from.hit?.id && to.hit && (to.hit.id !== from.hit.id)) return dragThing(from.hit.id, named(to.hit), modifiers(event));
+  const box = dragged && from.hit?.id && !to.hit ? frame.boxAt(event) : 0; // let go over a side tab
+  if (box) return box === from.hit.id ? undefined : dragThing(from.hit.id, { id: box }, modifiers(event));
   if (!dragged && event.altKey && event.button === 0 && from.hit && !from.hit.hud) {
     return inspectTile(from);
   }
   if (!dragged || from.hit?.id === to.hit?.id) {
-    const mods = consumeModifiers(modState, event);
-    modState = mods.next;
-    renderModifiers();
+    const mods = modifiers(event);
     click('click', from, mods, mods.rightClick ? 'right' : 'left');
   }
 };
 canvas.ondblclick = event => {
   if (!playing) return;
-  const mods = consumeModifiers(modState, event);
-  modState = mods.next;
-  renderModifiers();
+  const mods = modifiers(event);
   click('double', aim(event), mods, mods.rightClick ? 'right' : 'left');
 };
 canvas.oncontextmenu = event => { event.preventDefault(); if (playing && down === null && event.pointerType !== 'touch') openMenu(aim(event)); };
@@ -693,7 +696,9 @@ $('menu').addEventListener('keydown', event => {
     active?.click();
   }
 });
-/** Opens the menu of what was pointed at: grouped collapsible sections, optional filter, and recent commands for self. */
+/** What a plain click with the hand in use does to a thing of the menu, or nothing for one out of reach. */
+const touching = thing => inReach(thing, link?.scene?.center) ? { id: '__touch__', text: 'Interact', custom: () => thing.id ? clickThing(thing.id) : send({ do: 'click', x: thing.x, y: thing.y, button: 'left', ix: 16, iy: 16 }) } : null;
+/** Opens the menu of what was pointed at: grouped collapsible sections, optional filter, and recent commands for self. aimed.more: rows that a side tab adds for its thing. */
 async function openMenu(aimed) {
   const { hit, at } = aimed;
   if (!hit) return;
@@ -729,8 +734,8 @@ async function openMenu(aimed) {
   }
   things.forEach((thing, idx) => {
     const target = thing.me ? { own: 1 } : named(thing);
-    const rows = Object.entries(thing.commands).filter(([id]) => !thing.me || OWN.has(id));
-    const items = rows.map(([id, name]) => ({ id, text: name, target }));
+    const touch = touching(thing), rows = Object.entries(thing.commands).filter(([id]) => (!thing.me || OWN.has(id)) && !(touch && id === 'interact'));
+    const items = [...(touch ? [touch] : []), ...(idx === 0 && aimed.more ? aimed.more : []), ...rows.map(([id, name]) => ({ id, text: name, target }))];
     if (thing.me) items.push({ id: '__all__', text: 'All commands', custom: () => openCommands() });
     if (!items.length) return;
     groups.push({
@@ -856,7 +861,7 @@ function renderTilePanel() {
   );
   const atoms = tileResult.map(thing => {
     const target = thing.me ? { own: 1 } : named(thing);
-    const cmds = Object.entries(thing.commands ?? {});
+    const touch = touching(thing), cmds = Object.entries(thing.commands ?? {}).filter(([id]) => !(touch && id === 'interact'));
     const priority = ['examinate', 'pointed', 'pulled'];
     cmds.sort(([a], [b]) => {
       const ia = priority.indexOf(a), ib = priority.indexOf(b);
@@ -875,6 +880,7 @@ function renderTilePanel() {
         send({ do: 'verb', verb: id, ...target });
       },
     }));
+    if (touch) actions.unshift(el('button', { type: 'button', className: 'plain', textContent: touch.text, onclick: touch.custom }));
     return el('div', { className: 'tile-atom' },
       el('div', { className: 'tile-atom-name', textContent: thing.name || 'Unknown' }),
       actions.length ? el('div', { className: 'tile-actions' }, ...actions) : el('p', { className: 'hint', textContent: 'No actions' }),
@@ -1419,6 +1425,10 @@ addEventListener('message', event => {
 
 const frame = createFrame({
   send, tell, openMenu, openKeys,
+  click: (id, event, button, what) => clickThing(id, modifiers(event), button, what),
+  drag: (id, over, event) => dragThing(id, over, modifiers(event)),
+  /** What lies on the picture under an event: {id} or {x, y}, or null beside it. */
+  under(event) { const { hit } = event.target === canvas ? aim(event) : {}; return hit ? named(hit) : null; },
   post: body => link.post(body),
   scene: () => link?.scene,
   scope: () => soundScope,
