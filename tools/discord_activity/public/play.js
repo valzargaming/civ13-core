@@ -417,9 +417,9 @@ function modifiers(event) {
 function clickThing(id, mods = {}, button = 'left', what = 'click') {
   send({ do: what, id, button: mods.rightClick ? 'right' : button, ix: 16, iy: 16, ...(mods.shiftKey && { shift: 1 }), ...(mods.ctrlKey && { ctrl: 1 }), ...(mods.altKey && { alt: 1 }) });
 }
-/** Drags thing `id` onto `over`: {id} of another thing, or {x, y} of a tile. */
-function dragThing(id, over, mods) {
-  send({ do: 'drag', id, ...(over.id ? { to: over.id } : { tx: over.x, ty: over.y }), ...(mods.shiftKey && { shift: 1 }), ...(mods.ctrlKey && { ctrl: 1 }), ...(mods.altKey && { alt: 1 }) });
+/** Drags `from` onto `over`, each {id} of a thing or {x, y} of a tile. */
+function dragThing(from, over, mods) {
+  send({ do: 'drag', ...from, ...(over.id ? { to: over.id } : { tx: over.x, ty: over.y }), ...(mods.shiftKey && { shift: 1 }), ...(mods.ctrlKey && { ctrl: 1 }), ...(mods.altKey && { alt: 1 }) });
 }
 
 /** A HUD button's name with the key that does the same. */
@@ -568,7 +568,13 @@ canvas.onpointermove = event => {
     }
     if (pinched) return;
   }
-  if (down && Math.hypot(event.clientX - down.at[0], event.clientY - down.at[1]) > SLOP) clearTimeout(holding);
+  if (down && event.pointerId === down.id && Math.hypot(event.clientX - down.at[0], event.clientY - down.at[1]) > SLOP) {
+    clearTimeout(holding);
+    if (down.takes === undefined) { // begun on bare ground: a drag for a cable, two pixels wide, may have missed it a little, a finger more so
+      const near = (event.pointerType === 'mouse' ? 6 : 24) * link.scene.width / canvas.getBoundingClientRect().width;
+      down.takes = down.hit && !down.hit.id && !down.hit.hud ? link.scene.beside(down.sx, down.sy, Math.ceil(near), performance.now()) : null;
+    }
+  }
   if (event.pointerType === 'mouse' && playing) {
     aimPointer = { x: event.clientX, y: event.clientY };
     updateAimCross();
@@ -586,10 +592,13 @@ canvas.onpointerup = event => {
   if (!from || event.pointerId !== from.id) return;
   const to = aim(event);
   if (event.button === 1) return click('click', from, modifiers(event), 'middle');
-  const dragged = Math.hypot(event.clientX - from.at[0], event.clientY - from.at[1]) > SLOP;
-  if (dragged && from.hit?.id && to.hit && (to.hit.id !== from.hit.id)) return dragThing(from.hit.id, named(to.hit), modifiers(event));
-  const box = dragged && from.hit?.id && !to.hit ? frame.boxAt(event) : 0; // let go over a side tab
-  if (box) return box === from.hit.id ? undefined : dragThing(from.hit.id, { id: box }, modifiers(event));
+  const moved = Math.hypot(event.clientX - from.at[0], event.clientY - from.at[1]), dragged = moved > SLOP, taken = from.takes ?? from.hit;
+  if (dragged && taken?.id) {
+    const box = to.hit ? 0 : frame.boxAt(event), over = to.hit ? named(to.hit) : box ? { id: box } : null; // let go over the picture, or over a side tab
+    if (over && over.id !== taken.id) return dragThing({ id: taken.id }, over, modifiers(event));
+  } else if (moved > SLOP * 3 && taken && to.hit && (to.hit.id || to.hit.x !== taken.x || to.hit.y !== taken.y)) {
+    return dragThing(named(taken), named(to.hit), modifiers(event)); // over the ground, as walls are marked out; a click that slipped stays a click
+  }
   if (!dragged && event.altKey && event.button === 0 && from.hit && !from.hit.hud) {
     return inspectTile(from);
   }
@@ -1426,7 +1435,7 @@ addEventListener('message', event => {
 const frame = createFrame({
   send, tell, openMenu, openKeys,
   click: (id, event, button, what) => clickThing(id, modifiers(event), button, what),
-  drag: (id, over, event) => dragThing(id, over, modifiers(event)),
+  drag: (id, over, event) => dragThing({ id }, over, modifiers(event)),
   /** What lies on the picture under an event: {id} or {x, y}, or null beside it. */
   under(event) { const { hit } = event.target === canvas ? aim(event) : {}; return hit ? named(hit) : null; },
   post: body => link.post(body),

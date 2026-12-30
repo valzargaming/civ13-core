@@ -58,9 +58,13 @@ Discord client -> Discord's proxy -> HTTPS tunnel -> server.mjs (127.0.0.1) -> e
   - `page_dances(W, M, name)`: the dances by kind, and the poses of one for its preview (`moves.js`).
 
   While the side tabs show, the picture has no hands or slots on it, so their boxes take what those took: a click uses
-  what is in hand on the thing, Shift, Ctrl, Alt and the middle button go with it, and a mouse drags it onto another box, a
-  slot, a bag or the picture. The menu of a worn thing also takes it off. A `worn` slot tells `hand` and its own number after
-  whether the held thing fits, and a `bag` block its bag as `id`, both from `W.menu_id()`.
+  what is in hand on the thing, Shift, Ctrl, Alt and the middle button go with it, and a mouse or a finger drags it onto
+  another box, a slot, a bag or the picture; in a tab that scrolls, a finger rests on it for a moment first. The menu of a worn
+  thing also takes it off. A `worn` slot tells `hand` and its own number after whether the held thing fits, a `bag` block its
+  bag as `id`, and one whose places are slots of their own, as hands are, the empty ones as `free`, all from `W.menu_id()`.
+- **Drags** (`drag`) go from a thing (`id`) or a tile (`x`, `y`) to a thing (`to`) or a tile (`tx`, `ty`), and reach the game as
+  its own `MouseDrop()`. One that begins on bare ground takes up the thing beside the pointer on that tile, for things as
+  thin as a cable; with none there, a longer one goes from tile to tile.
 - **Typed commands** (`orders.js`) name a thing: `take axe`, `chop 2.oak` (the second nearest), `give bread to man`,
   `north 3`, `take stick; take flint` (five at most). The page finds the thing among what the character sees or carries,
   walks there and sends what a click or the thing's own menu would, so a typed command can do nothing a click can't. A
