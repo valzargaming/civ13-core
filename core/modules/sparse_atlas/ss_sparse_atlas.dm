@@ -249,3 +249,62 @@ var/global/datum/subsystem/sparse_atlas/SSsparse_atlas
 	if (atlas.cell_active(cx, cy, cell_size, cell_size * 2))
 		return TRUE
 	return ((cx + cy + sweep_index) % SPARSE_ATLAS_DORMANT_STRIDE) == 0
+
+/// TRUE when atom A lies within margin tiles of an active bubble on its z-level (or when no atlas manages A.z).
+/proc/sparse_atlas_atom_active(atom/A, margin = 0)
+	if (!istype(A))
+		return FALSE
+	var/turf/T = isturf(A) ? A : (isturf(A.loc) ? A.loc : null)
+	var/pz = T ? T.z : A.z
+	if (pz < 1)
+		return FALSE
+	if (!SSsparse_atlas || QDELETED(SSsparse_atlas))
+		return TRUE
+	var/datum/sparse_bubble_atlas/atlas = SSsparse_atlas.get_atlas(pz)
+	if (!atlas)
+		return TRUE
+	if (atlas.is_idle())
+		return FALSE
+	var/px = T ? T.x : A.x
+	var/py = T ? T.y : A.y
+	if (atlas.mode == SPARSE_ATLAS_MODE_VIRTUAL)
+		var/list/w = atlas.phys_to_world_xy(px, py)
+		if (!w)
+			return FALSE
+		return atlas.has_bubble_near(w[1], w[2], margin)
+	return atlas.has_bubble_near(px, py, margin)
+
+/// TRUE when an ambient background object or tile A should run on this tick.
+/// Returns TRUE inside active bubbles or unmanaged z-levels, FALSE when idle hibernation applies,
+/// and 1-in-stride deterministic cadence in dormant wilderness cells outside active OVERLAY bubbles.
+/proc/sparse_atlas_should_tick_ambient(atom/A, seed_id = 0, stride = SPARSE_ATLAS_DORMANT_STRIDE)
+	if (!istype(A))
+		return FALSE
+	var/turf/T = isturf(A) ? A : (isturf(A.loc) ? A.loc : null)
+	var/pz = T ? T.z : A.z
+	if (pz < 1)
+		return FALSE
+	if (!SSsparse_atlas || QDELETED(SSsparse_atlas))
+		return TRUE
+	var/datum/sparse_bubble_atlas/atlas = SSsparse_atlas.get_atlas(pz)
+	if (!atlas)
+		return TRUE
+	var/datum/core_hooks/hooks = core_hooks()
+	if (!hooks.sparse_atlas_cull_dormant_env(pz))
+		return TRUE
+	if (atlas.is_idle())
+		return !hooks.sparse_atlas_hibernates_env(pz)
+	var/px = T ? T.x : A.x
+	var/py = T ? T.y : A.y
+	if (atlas.mode == SPARSE_ATLAS_MODE_VIRTUAL)
+		var/list/w = atlas.phys_to_world_xy(px, py)
+		if (!w)
+			return FALSE
+		if (atlas.has_bubble_near(w[1], w[2], 0))
+			return TRUE
+	else if (atlas.has_bubble_near(px, py, 0))
+		return TRUE
+	var/eff_stride = (isnum(stride) && stride >= 2) ? round(stride) : SPARSE_ATLAS_DORMANT_STRIDE
+	var/tick_bucket = SSsparse_atlas.ticks_active || round(world.time / 20)
+	var/sid = isnum(seed_id) ? round(seed_id) : 0
+	return ((px + py + sid + tick_bucket) % eff_stride) == 0
