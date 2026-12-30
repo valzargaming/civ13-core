@@ -485,17 +485,17 @@ export class Scene {
     return null;
   }
 
-  /** The thing nearest to a point of the view on the tile under it, at most `far` pixels away, or null. Not the character. */
+  /** The thing nearest to a point of the view on the tile under it, at most `far` pixels and half a tile away, or null. Not the character. */
   beside(px, py, far, now) {
-    const tile = this.under(px, py, now);
-    let found = null, least = far * far + 1;
-    for (let dy = -far; dy <= far; dy++) for (let dx = -far; dx <= far; dx++) {
-      const away = dx * dx + dy * dy;
-      if (away >= least) continue;
+    const tile = this.under(px, py, now), ours = thing => thing?.id && !thing.hud && thing.id !== this.me && thing.x === tile.x && thing.y === tile.y;
+    if (!tile || tile.hud || !this.list(now).some(item => ours(item.thing))) return null;
+    const near = Math.min(far, TILE / 2), spots = [];
+    for (let dy = -near; dy <= near; dy++) for (let dx = -near; dx <= near; dx++) if (dx * dx + dy * dy <= near * near) spots.push([dx, dy]);
+    for (const [dx, dy] of spots.sort((p, q) => p[0] ** 2 + p[1] ** 2 - q[0] ** 2 - q[1] ** 2)) {
       const hit = this.under(px + dx, py + dy, now);
-      if (hit?.id && !hit.hud && hit.id !== this.me && hit.x === tile?.x && hit.y === tile.y) { found = hit; least = away; }
+      if (ours(hit)) return hit;
     }
-    return found;
+    return null;
   }
 
   /** What the character sees around them by name, the nearest first, and after it one tile of each kind of ground: [{id, name, x, y}]. */
