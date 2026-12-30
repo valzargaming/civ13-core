@@ -41,6 +41,8 @@ Discord client -> Discord's proxy -> HTTPS tunnel -> server.mjs (127.0.0.1) -> e
   chat and answers, and shows chat, inspector panels, questions and windows. `keys.js` lists
   the keys and buttons and `choices.js` lays menus out in columns with number keys. Windows
   are the game's own pages in a sandboxed frame (`game-page.js`).
+- **Interact** in the right-click menu and the Tile list is a plain click with the hand in use, for things carried or beside
+  the character. The page adds it, in place of a game's own `interact`, which typed commands still find.
 - **Walking by a click**: a plain click on far ground, or Walk here in the right-click menu (`walkto`), walks there
   where the game plans routes: it overrides `start_walk_to()`, `click_walks()`, `offers_walk_to()` and
   `walk_to_next()` of `/datum/discord_activity`. A held walking key takes over. **Click to walk** in the page's menu
@@ -54,6 +56,11 @@ Discord client -> Discord's proxy -> HTTPS tunnel -> server.mjs (127.0.0.1) -> e
     for aiming, worn things and wounds are drawn from the character's own limb masks.
   - `page_act(W, M, part, value)`: what a press does. The game checks it again; the page is never trusted.
   - `page_dances(W, M, name)`: the dances by kind, and the poses of one for its preview (`moves.js`).
+
+  While the side tabs show, the picture has no hands or slots on it, so their boxes take what those took: a click uses
+  what is in hand on the thing, Shift, Ctrl, Alt and the middle button go with it, and a mouse drags it onto another box, a
+  slot, a bag or the picture. The menu of a worn thing also takes it off. A `worn` slot tells `hand` and its own number after
+  whether the held thing fits, and a `bag` block its bag as `id`, both from `W.menu_id()`.
 - **Typed commands** (`orders.js`) name a thing: `take axe`, `chop 2.oak` (the second nearest), `give bread to man`,
   `north 3`, `take stick; take flint` (five at most). The page finds the thing among what the character sees or carries,
   walks there and sends what a click or the thing's own menu would, so a typed command can do nothing a click can't. A

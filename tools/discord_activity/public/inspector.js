@@ -81,6 +81,12 @@ export function handleMenuNavKey(key, { currentIndex = -1, count = 0, isSummary 
   return null;
 }
 
+/** Whether a thing of the menu can be touched from where the character stands: something carried, or on a tile beside them. center: [x, y] of the character. */
+export function inReach(thing, center) {
+  if (!thing.x || !thing.y) return true; // in a hand, worn or in a bag
+  return Array.isArray(center) && Math.max(Math.abs(thing.x - center[0]), Math.abs(thing.y - center[1])) <= 1;
+}
+
 /** Initial state for the collapsible side drawer (collapsed by default on narrow viewports). */
 export function createDrawerState({ narrow = false } = {}) {
   return { open: !narrow, tab: 'status' };

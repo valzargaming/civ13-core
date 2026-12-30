@@ -2264,7 +2264,7 @@ var/global/datum/discord_activity/discord_activity_instance = null
 			break
 		if (ismovable(A))
 			var/atom/movable/AM = A
-			if (AM.screen_loc)
+			if (AM.screen_loc && !AM.loc) // a part of the HUD: what somebody holds or wears has a place on it too
 				continue
 		var/list/commands = atom_menu_commands(W, M, A)
 		commands += verbs_of(W, M, A)
