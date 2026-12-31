@@ -163,7 +163,7 @@ for (var/list/move in F.moves) // on the rig: list(time, easing, pose)
 - `rest` is the pose it is left in. `written()` makes a short text of it for a save, and `limb_fall_read()` reads that back.
 - `lie_as(shown, angle)` before `plan()` is for somebody who lies there already and only goes limp.
 
-`M.limbs_laid(pose, shown, state)` (`limb_lay.dm`) returns a pose as about ten still overlays, made from the outfit's cut pieces, or null while those aren't made: ask again a few ticks later. Give the mob an icon that shows nothing and these overlays, then delete the rig. A body that lies like that has no objects, no animation and no loop, and whatever draws the mob's own picture shows the pose. In Civ13's game code a fall takes the server about 4 ms once, 2 ms more than one fall for all, and bodies at rest cost it nothing.
+`M.limbs_laid(pose, shown, state)` (`limb_lay.dm`) returns a pose as about ten still overlays, made from the outfit's cut pieces, null while those aren't made (ask again a few ticks later), or FALSE when they can't be. They have only the side the body lies on, so they stay together on a turned map. Give the mob an icon that shows nothing and these overlays, then delete the rig. A body that lies like that has no objects, no animation and no loop, and whatever draws the mob's own picture shows the pose. In Civ13's game code a fall takes the server about 4 ms once, 2 ms more than one fall for all, and bodies at rest cost it nothing.
 
 ## Turned views
 

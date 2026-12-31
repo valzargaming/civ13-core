@@ -1022,6 +1022,7 @@ var/global/smoke_tracks_watched = FALSE
 		if (pictures)
 			break
 		sleep(1)
+	sleep(5)
 	smoke_check(length(pictures) >= 10 && isnull(dead.limb_rig) && dead.alpha == 255 && !length(dead.vis_contents), "a pose is drawn as still pictures without a rig ([length(pictures)])")
 	qdel(dead)
 
