@@ -141,6 +141,30 @@ The game keeps the name of the way somebody rests, and says when it ends. It cal
 
 The poses are written for a body with 11 pixels of leg and fitted to other legs by its `/datum/limb_joints`. Skirts fold down on the ground (`gather` in a pose), and coat tails are cut off at the ground's edge. From between two quarters, somebody lying down shows as from the nearer one.
 
+### Falling and lying as they fell
+
+`/datum/limb_fall` (`limb_falls.dm`) works out how somebody goes down, once, from plain numbers: which way they faced, the way, force and kind of the blow and the part it hit, which way and how fast they moved, how the ground slopes and what stands around them. `plan()` picks one of ten kinds of fall and rolls the rest, so no two are the same.
+
+```dm
+var/datum/limb_fall/F = new
+F.facing = limb_facing(H.dir)
+F.kind = "shot"
+F.blow = 90 // degrees clockwise from north: it drives them east
+F.force = 1.5
+F.part = "chest"
+F.plan()
+for (var/list/move in F.moves) // on the rig: list(time, easing, pose)
+	R.strike_all(move[3], move[1], move[2])
+	sleep(move[1])
+```
+
+- The whole body turns by `fall_keys()`, a list of list(transform, time, easing) that ends in `rest_matrix()`. Animate the mob with it beside the limbs.
+- After `turn_after` moves the body shows its other side: turn the rig and the mob to `shown`.
+- `rest` is the pose it is left in. `written()` makes a short text of it for a save, and `limb_fall_read()` reads that back.
+- `lie_as(shown, angle)` before `plan()` is for somebody who lies there already and only goes limp.
+
+`M.limbs_laid(pose, shown, state)` (`limb_lay.dm`) returns a pose as about ten still overlays, made from the outfit's cut pieces, or null while those aren't made: ask again a few ticks later. Give the mob an icon that shows nothing and these overlays, then delete the rig. A body that lies like that has no objects, no animation and no loop, and whatever draws the mob's own picture shows the pose. In Civ13's game code a fall takes the server about 4 ms once, 2 ms more than one fall for all, and bodies at rest cost it nothing.
+
 ## Turned views
 
 A player whose map is turned sees another side of everybody. `rig.seen_from(degrees, hang_now, direct)` returns the rig for that side, made when it is first asked for. Loop over `rigs()` and give each rig the pose for its own `facing`; `strike_all()` does this for a pose that is the same from every side. `to_picture(hidden)` draws the pieces to a render target, for a game that shows its mobs through one. When `limb_active_quarters()` returns the viewed cardinal bitmask, unviewed quarter rigs pause and unhang automatically, and `rig.sync_viewed_rigs()` pauses them immediately on a quarter change.

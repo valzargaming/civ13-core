@@ -973,6 +973,58 @@ var/global/smoke_tracks_watched = FALSE
 	var/mob/smoke_dancer/M = owner
 	return M?.at_ease
 
+/// Falls of every kind: they end as they are left, on the ground, and no joint goes farther than it can.
+/proc/smoke_falls()
+	var/list/names = list()
+	var/wrong = null
+	for (var/i = 1 to 600)
+		var/datum/limb_fall/F = new
+		F.facing = pick(NORTH, SOUTH, EAST, WEST)
+		F.kind = pick(null, "shot", "cut", "blunt", "thrown", "blast", "ram", "drop")
+		F.blow = F.kind ? rand(0, 359) : null
+		F.force = F.kind ? limb_fall_roll(0.3, 3) : 0
+		F.part = pick(null, "head", "chest", "belly", "r_arm", "l_arm", "r_leg", "l_leg")
+		F.moving = prob(50) ? rand(0, 359) : null
+		F.speed = isnull(F.moving) ? 0 : pick(0.5, 1, 2)
+		F.downhill = prob(40) ? rand(0, 359) : null
+		F.grade = isnull(F.downhill) ? 0 : limb_fall_roll(0.2, 4)
+		F.blocked = prob(30) ? list("0" = TRUE, "90" = TRUE) : null
+		F.low = pick(0, 0, 0, 1, 2)
+		if (prob(10))
+			F.lie_as(NORTH, -90)
+		F.plan()
+		names[F.name] = TRUE
+		var/list/P = F.rest
+		var/sits = F.name == "slumped" && F.low < 3
+		if (!sits && (abs(F.angle) < 35 || abs(F.angle) > 145))
+			wrong = "[F.name] lies turned [F.angle]"
+		if (sqrt(F.x * F.x + F.y * F.y) > 14.8)
+			wrong = "[F.name] ends [F.x], [F.y] away"
+		for (var/s in list("r", "l"))
+			if (P["[s]_arm"] < -40 || P["[s]_arm"] > 175 || abs(P["[s]_elbow"]) > 125 || P["[s]_leg"] < -20 || P["[s]_leg"] > 110 || P["[s]_knee"] > 8 || P["[s]_knee"] < -130)
+				wrong = "[F.name] bends a joint too far: [F.written()]"
+		var/list/keys = F.fall_keys()
+		if (!smoke_same_matrix(keys[keys.len][1], F.rest_matrix()))
+			wrong = "[F.name] doesn't end where it lies"
+		var/list/move = F.moves[F.moves.len]
+		if (move[3] != F.rest || F.turn_after >= F.moves.len || F.time() > 30 || F.moving_time() > 30)
+			wrong = "[F.name] takes [F.time()] and [F.moving_time()]"
+		var/list/read = limb_fall_read(F.written())
+		if (!read || read[1] != F.shown || abs(read[2] - F.angle) > 0.5 || (read[5]["r_arm"] || 0) != (P["r_arm"] || 0))
+			wrong = "[F.name] is read back otherwise: [F.written()]"
+	smoke_check(!wrong && names.len == 10, "falls of ten kinds end on the ground as they are left[wrong ? ": [wrong]" : ""] ([names.len] kinds)")
+	var/mob/smoke_dancer/dead = new(locate(2, 3, 1))
+	dead.dir = SOUTH
+	var/datum/limb_state/state = core_hooks().limb_state(dead)
+	var/list/pictures = null
+	for (var/i = 1 to 60)
+		pictures = dead.limbs_laid(list("r_arm" = 90), NORTH, state)
+		if (pictures)
+			break
+		sleep(1)
+	smoke_check(length(pictures) >= 10 && isnull(dead.limb_rig) && dead.alpha == 255 && !length(dead.vis_contents), "a pose is drawn as still pictures without a rig ([length(pictures)])")
+	qdel(dead)
+
 /// Whoever stands about breathes, until something else moves the limbs.
 /proc/smoke_breath()
 	var/mob/smoke_dancer/idler = new(locate(2, 3, 1))
@@ -2368,6 +2420,7 @@ var/global/smoke_failed = FALSE
 	qdel(out_of_sight)
 	smoke_floor()
 	smoke_steps()
+	smoke_falls()
 	smoke_breath()
 	rig = dancer.limbs()
 	rig.once(list(list(5, "ease", limb_pose(ra = 120))))

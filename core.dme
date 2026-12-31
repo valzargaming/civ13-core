@@ -45,6 +45,8 @@
 #include "core\modules\limbs\limb_moves.dm"
 #include "core\modules\limbs\limb_moves_everyday.dm"
 #include "core\modules\limbs\limb_moves_fight.dm"
+#include "core\modules\limbs\limb_falls.dm"
+#include "core\modules\limbs\limb_lay.dm"
 #include "core\modules\limbs\limb_moves_floor.dm"
 #include "core\modules\limbs\limb_moves_furniture.dm"
 #include "core\modules\limbs\limb_moves_music.dm"
