@@ -104,7 +104,7 @@
 	var/is_diag = !!(bearing %% 90)
 	var/datum/core_hooks/H = core_hooks()
 	var/list/active_clients = H.free_view_clients()
-	var/top_d = owner ? H.creature_depth_top(owner) : NORTH
+	var/top_d = map_turn_angle2dir(quarter)
 	var/list/blockers = null
 	if (active_clients.len > 1)
 		for (var/client/C as anything in active_clients)
@@ -125,7 +125,7 @@
 			bearing = person_bearing()
 			is_diag = !!(bearing %% 90)
 			active_clients = H.free_view_clients()
-			top_d = H.creature_depth_top(owner)
+			top_d = map_turn_angle2dir(quarter)
 			blockers = null
 			if (active_clients.len > 1)
 				for (var/client/C as anything in active_clients)
@@ -197,7 +197,7 @@
 	if (!active_clients)
 		active_clients = H.free_view_clients()
 	if (isnull(top_d))
-		top_d = H.creature_depth_top(owner)
+		top_d = map_turn_angle2dir(quarter)
 	var/want_direct = !fades[I] && fv_can_direct(L)
 	if (want_direct)
 		if (islist(blockers))

@@ -4664,6 +4664,74 @@ var/global/smoke_failed = FALSE
 					fv_fits = FALSE
 				fv_reached = fv_foot + 32 * fv_pm.e
 			smoke_check(fv_fits && fv_reached >= 31.99, "tilt_wall_fit tiles wall overlay cleanly across full 32px face for span [fv_span[1]]..[fv_span[2]]")
+	// 2.5D rotation regression checks: client.dir sync, >45 deg quarter jump, pending stop(), seen_changed wall side rebuild, and 12-elem raised_keep tilt_key.
+	var/datum/smoke_fv_owner/rot_owner = new
+	rot_owner.mob = fv_cl_mob
+	rot_owner.eye = fv_cl_mob
+	var/datum/free_view/smoke_rot/rot_fv = new(null)
+	rot_fv.owner = rot_owner
+	rot_fv.fv_tiles_ic = 'core/icons/free_view_tiles.dmi'
+	rot_fv.centre = fv_turf
+	rot_fv.planes = list()
+	rot_fv.quarter = 0
+	rot_fv.goal = 180
+	rot_fv.start_leg(180)
+	smoke_check(rot_fv.quarter == 180 && rot_owner.dir == SOUTH, "free_view start_leg jumps quarter directly for >45 deg and fv_on_leg_drawn updates owner.dir ([rot_fv.quarter], [rot_owner.dir])")
+	rot_fv.quarter = 0
+	rot_fv.turn_from = 0
+	rot_fv.turn_to = 0
+	rot_fv.turn_time = 0
+	rot_fv.goal = 180
+	rot_fv.held = 1
+	rot_fv.leg_timer = addtimer(CALLBACK(rot_fv, TYPE_PROC_REF(/datum/free_view, next_leg)), 10, TIMER_STOPPABLE)
+	rot_fv.stop()
+	smoke_check(!rot_fv.held && !rot_fv.leg_timer && rot_fv.goal == 0, "free_view stop() cancels pending pre-leg timer and clears goal")
+	// Wall side face rebuild on seen_changed when rotating out of square quarter (0 -> 45).
+	var/turf/rot_wall = locate(fv_turf.x + 1, fv_turf.y, fv_turf.z)
+	var/rot_was_dense = rot_wall.density
+	var/rot_was_op = rot_wall.opacity
+	rot_wall.density = TRUE
+	rot_wall.opacity = TRUE
+	rot_fv.tile_changed(rot_wall)
+	rot_fv.quarter = 0
+	rot_fv.turn_from = 0
+	rot_fv.turn_to = 0
+	rot_fv.goal = 0
+	rot_fv.turn_time = 0
+	rot_fv.looks = 1
+	rot_fv.raised_from = fv_turf
+	rot_fv.look_over(TRUE)
+	var/rot_has_left_sq = FALSE
+	if (rot_fv.raised[rot_wall])
+		for (var/list/rp in rot_fv.raised[rot_wall][2])
+			if (rp[2] == "left")
+				rot_has_left_sq = TRUE
+	// Now start a clockwise leg from 0 -> 45 while looks % 12 != 0.
+	rot_fv.looks = 2
+	rot_fv.turn_from = 0
+	rot_fv.turn_to = 45
+	rot_fv.goal = 45
+	rot_fv.turn_start = world.time
+	rot_fv.turn_time = 10
+	rot_fv.look_over(FALSE)
+	var/rot_has_left_turn = FALSE
+	if (rot_fv.raised[rot_wall])
+		for (var/list/rp in rot_fv.raised[rot_wall][2])
+			if (rp[2] == "left")
+				rot_has_left_turn = TRUE
+	smoke_check(!rot_has_left_sq && rot_has_left_turn, "free_view look_over rebuilds newly visible raised wall side faces immediately on seen_changed ([rot_has_left_sq], [rot_has_left_turn])")
+	rot_wall.density = rot_was_dense
+	rot_wall.opacity = rot_was_op
+	// raised_keep preserves piece[2] as tilt_key for 12-element solid pieces.
+	var/list/rk_old = rot_fv.solid_piece(fv_box, 'core/icons/free_view_tiles.dmi', "white", "#ffffff", list(0, 0, 1, 0, 0, 1), 8, 0, 0, 0)
+	var/list/rk_new = rot_fv.solid_piece(fv_box, 'core/icons/free_view_tiles.dmi', "white", "#ffffff", list(0, 0, 0, -1, 1, 0), 8, 0, 0, 0)
+	var/list/rk_kept = rot_fv.raised_keep(list(rk_old), list(rk_new), TRUE)
+	var/image/free_view_picture/rk_img = rk_new[1]
+	smoke_check(rk_kept[rk_img] && rk_img.tilt_key == rk_new[2], "tilt.dm raised_keep preserves full key on 12-element solid pieces ([rk_img.tilt_key] vs [rk_new[2]])")
+	rot_owner.dir = SOUTH
+	qdel(rot_fv)
+	smoke_check(rot_owner.dir == NORTH, "free_view Destroy resets owner.dir to NORTH ([rot_owner.dir])")
+	qdel(rot_owner)
 	qdel(fv_cl_mob)
 	qdel(fv)
 	qdel(fv_box)
@@ -6162,6 +6230,41 @@ var/global/list/smoke_heap_log = null
 
 /datum/free_view/smoke_hills/fv_terrain_height_at(x, y, z)
 	return x == ridge_x ? 3 : 0
+
+/datum/smoke_fv_owner
+	var/mob/mob = null
+	var/atom/eye = null
+	var/dir = NORTH
+	var/view = "15x15"
+	var/view_squash = TILT_SQUASH
+	var/film_camera = null
+	var/pixel_x = 0
+	var/pixel_y = 0
+	var/ckey = "smoke_rot"
+	var/list/images = list()
+	var/list/screen = list()
+	var/list/creature_depth_shown = null
+	var/datum/free_view/free_view = null
+
+/datum/smoke_fv_owner/proc/creature_depth_refresh()
+	return
+
+/datum/free_view/smoke_rot
+
+/datum/free_view/smoke_rot/fv_make_turner()
+	return null
+
+/datum/free_view/smoke_rot/fv_get_turner()
+	return null
+
+/datum/free_view/smoke_rot/fv_shown_view()
+	return "15x15"
+
+/datum/free_view/smoke_rot/fv_raw_view()
+	return "15x15"
+
+/datum/free_view/smoke_rot/draw()
+	return
 
 /datum/smoke_assembly_ear
 	var/mutated_count = 0

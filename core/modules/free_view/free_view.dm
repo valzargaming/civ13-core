@@ -775,13 +775,17 @@ var/global/list/free_view_avg_colours = null
 	return G
 
 /datum/free_view/proc/fv_on_destroy(client/C)
-	return
+	if (C && C.dir != NORTH)
+		C.dir = NORTH
 
 /datum/free_view/proc/fv_on_cross(next)
 	return
 
 /datum/free_view/proc/fv_on_leg_drawn()
-	return
+	if (owner)
+		var/want = map_turn_angle2dir(quarter)
+		if (owner.dir != want)
+			owner.dir = want
 
 /datum/free_view/proc/fv_on_look_start()
 	return
@@ -1207,6 +1211,10 @@ var/global/list/free_view_avg_colours = null
 /datum/free_view/proc/stop()
 	held = 0
 	if (turn_time <= 0)
+		if (leg_timer)
+			deltimer(leg_timer)
+			leg_timer = null
+			goal = turn_to
 		return
 	var/left = goal - (turn_from + (turn_to - turn_from) * min(1, (world.time - turn_start) / turn_time))
 	turn_by(clamp(left, -FREE_VIEW_COAST, FREE_VIEW_COAST), rate / 2)
@@ -1243,7 +1251,7 @@ var/global/list/free_view_avg_colours = null
 	var/off = map_turn_fold(now - quarter)
 	var/crossing = abs(off) >= 45 && way && map_turn_sign(off) == way || abs(off) > 45.01
 	if (crossing)
-		quarter = map_turn_angle_norm(quarter + 90 * map_turn_sign(off))
+		quarter = abs(off) > 45.01 ? free_view_quarter(now) : map_turn_angle_norm(quarter + 90 * map_turn_sign(off))
 		off = map_turn_fold(now - quarter)
 	var/most = owner.view_squash != 1 && off * way < -0.01 ? 0 : 45
 	var/end = goal
@@ -1581,7 +1589,9 @@ var/global/list/free_view_avg_colours = null
 	var/list/tiles = tiles_round(reach, back, back ? (list(bearing) | (quarter + angles[1]) | (quarter + angles[angles.len])) : null)
 	if (back)
 		reach = max(sent_map())
-	var/raising = tilted && (crossing || reorder || centre != raised_from || !(looks % (turning ? 12 : 6)) || fv_own_storey() != view_storey)
+	var/seen = tilted ? sides_seen() : 0
+	var/seen_changed = seen != settled_seen
+	var/raising = tilted && (crossing || reorder || seen_changed || centre != raised_from || !(looks % (turning ? 12 : 6)) || fv_own_storey() != view_storey)
 	if (raising || (tilted && turning))
 		if (centre != raised_from)
 			settled_for = null
@@ -1608,12 +1618,10 @@ var/global/list/free_view_avg_colours = null
 	var/list/roofs_near = list()
 	var/list/areas = list()
 	var/list/solid = list()
-	var/seen = tilted ? sides_seen() : 0
 	looked_sides = tilted ? leg_sides() : null
 	var/settling = settled_key(leaning)
 	fv_lowered_look(tilted)
 	var/quick = !crossing && !reorder && settling == settled_for && (!turning || !back)
-	var/seen_changed = seen != settled_seen
 	if (!quick)
 		settled = list()
 		if (frustum_culled)
@@ -2453,7 +2461,7 @@ var/global/free_view_lying_count = 0
 	var/run = !I
 	var/stepping = FALSE
 	if (!I)
-		I = M.creature_depth_picture(core_hooks().creature_depth_top(owner))
+		I = M.creature_depth_picture(map_turn_angle2dir(quarter))
 		I.render_source = null
 		if (!fv_atom_climbing(M) && moves_with_storey(M, M.loc, 1))
 			fade_in(I)
@@ -2549,13 +2557,17 @@ var/global/free_view_lying_count = 0
 	return free_view
 
 /// Starts or stops holding a continuous turn: way 1 clockwise, -1 anticlockwise, 0 stop.
-/client/proc/free_view_hold(way)
+/// When way is 0 and released is non-zero, stops only if the active hold matches released.
+/client/proc/free_view_hold(way, released = 0)
 	if (!way)
-		if (free_view && free_view.held)
+		if (free_view && free_view.held && (!released || free_view.held == released))
 			free_view.stop()
 		return
 	var/datum/free_view/V = free_view_get()
 	if (!V)
+		return
+	if (V.held == way && V.leg_timer)
+		V.held_until = world.time + FREE_VIEW_HOLD_MAX
 		return
 	V.held = way
 	V.own_turn = TRUE
