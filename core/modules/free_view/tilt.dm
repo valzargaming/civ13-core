@@ -1608,7 +1608,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			if (abs(was.layer - I.layer) > TILT_PART / 10)
 				was.layer = I.layer
 			if (istype(was))
-				was.tilt_key = "[piece[2]],[piece[3]],[piece[4]]"
+				was.tilt_key = piece.len > 9 ? piece[2] : "[piece[2]],[piece[3]],[piece[4]]"
 			piece[1] = was
 			.[was] = TRUE
 			break
