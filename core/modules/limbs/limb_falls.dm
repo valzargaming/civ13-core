@@ -108,10 +108,13 @@
 
 /// Picks the kind of fall for somebody who goes down a way with a force.
 /datum/limb_fall/proc/pick_name(way, hard)
-	if (low >= 2)
+	if (low >= 3)
 		return "slumped"
 	if (kind == "blast" && force >= 1)
 		return "blown"
+	if (low == 2 && (!kind || force < 1.2))
+		// They sat: with something to lean on they stay up, or else they sink over.
+		return is_blocked(limb_angle_of(facing) + 180) ? "slumped" : "crumpled"
 	if (speed >= 1.5 || (speed >= 1 && grade >= 1.5) || kind == "ram")
 		if (prob(kind == "ram" ? 80 : 45))
 			return "tumbled"

@@ -1013,6 +1013,21 @@ var/global/smoke_tracks_watched = FALSE
 		if (!read || read[1] != F.shown || abs(read[2] - F.angle) > 0.5 || (read[5]["r_arm"] || 0) != (P["r_arm"] || 0))
 			wrong = "[F.name] is read back otherwise: [F.written()]"
 	smoke_check(!wrong && names.len == 10, "falls of ten kinds end on the ground as they are left[wrong ? ": [wrong]" : ""] ([names.len] kinds)")
+	// Whoever sits stays up only against something, and not when they are struck hard.
+	wrong = null
+	for (var/i = 1 to 40)
+		var/datum/limb_fall/F = new
+		F.facing = EAST
+		F.low = 2
+		F.blocked = i % 2 ? list("270" = TRUE) : null
+		if (i > 20)
+			F.kind = i % 4 > 1 ? "blast" : "shot"
+			F.force = 2
+			F.blow = 90
+		F.plan()
+		if ((F.name == "slumped") != (i <= 20 && i % 2))
+			wrong = "[F.name] at [i]"
+	smoke_check(!wrong, "somebody who sits sinks over, leans or is thrown[wrong ? ": [wrong]" : ""]")
 	var/mob/smoke_dancer/dead = new(locate(2, 3, 1))
 	dead.dir = SOUTH
 	var/datum/limb_state/state = core_hooks().limb_state(dead)
