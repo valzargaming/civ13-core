@@ -4754,6 +4754,30 @@ var/global/smoke_failed = FALSE
 	rot_fv.frustum_prepare(list(0, 2.4), 0, list(15, 15), frustum_mt)
 	smoke_check(rot_fv.frustum_active && rot_fv.frustum_hw >= 12.5 && length(rot_fv.frustum_vecs) >= 4, "frustum_prepare covers T.pane width and non-held turn look-ahead (hw=[rot_fv.frustum_hw], vecs=[length(rot_fv.frustum_vecs)])")
 	qdel(frustum_mt)
+	// Side-wall pieces hide at 0 deg and fade alpha on legs entering/leaving 0 deg without interpolating into near-singular det.
+	var/image/free_view_picture/edge_img = new('core/icons/free_view_tiles.dmi', fv_turf, "white")
+	edge_img.plane = rot_fv.tilt_plane
+	edge_img.plain_pos = TRUE
+	edge_img.alpha = 255
+	edge_img.tilt_key = "right,0,[TILT_STOREY]"
+	var/list/edge_piece = list(edge_img, "right", 0, TILT_STOREY, TILT_FACE, 0, "#ffffff", fv_turf, "#ffffff")
+	rot_fv.raised = list()
+	rot_fv.raised[fv_turf] = list("edge", list(edge_piece), 0, 0, 0)
+	rot_fv.solids = list()
+	rot_fv.fades = list()
+	rot_fv.quarter = 0
+	rot_fv.straight = TRUE
+	rot_fv.straight_x = fv_turf.x * 32
+	rot_fv.straight_y = fv_turf.y * 32
+	rot_fv.draw_raised_fast(list(0), 0, list())
+	smoke_check(edge_img.alpha == 0, "draw_raised_fast hides edge-on side wall at static 0 deg (alpha=[edge_img.alpha])")
+	rot_fv.draw_raised_fast(list(-1.8, 0), 0.4, list())
+	var/matrix/edge_m = edge_img.transform
+	var/edge_det = istype(edge_m) ? (edge_m.a * edge_m.e - edge_m.b * edge_m.d) : 0
+	smoke_check(edge_img.alpha == 0 && edge_det > 0.01, "draw_raised_fast fades side wall into 0 deg while holding non-singular transform (alpha=[edge_img.alpha], det=[edge_det])")
+	rot_fv.draw_raised_fast(list(-10, -7.6), 0.4, list())
+	smoke_check(edge_img.alpha == 255, "draw_raised_fast restores side wall alpha away from 0 deg (alpha=[edge_img.alpha])")
+	rot_fv.raised = list()
 	rot_owner.dir = SOUTH
 	qdel(rot_fv)
 	smoke_check(rot_owner.dir == NORTH, "free_view Destroy resets owner.dir to NORTH ([rot_owner.dir])")
