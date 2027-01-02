@@ -305,24 +305,45 @@ var/global/list/free_view_avg_colours = null
 			else
 				animate(I, transform = matrices[1], time = 0)
 			return
+		var/snap_i = !istype(I.transform, /matrix) || (alphas && !alphas[1])
 		if (layers)
 			if (alphas)
-				animate(I, transform = matrices[1], alpha = alphas[1], layer = layers[1], time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
-				for (var/k = 2 to matrices.len)
-					animate(transform = matrices[k], alpha = alphas[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)), flags = ANIMATION_LINEAR_TRANSFORM)
+				if (snap_i)
+					animate(I, transform = matrices[1], alpha = alphas[1], layer = layers[1], time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+					for (var/k = 2 to matrices.len)
+						animate(transform = matrices[k], alpha = alphas[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)), flags = ANIMATION_LINEAR_TRANSFORM)
+				else
+					animate(I, transform = matrices[2], alpha = alphas[2], layer = layers[2], time = first, flags = ANIMATION_LINEAR_TRANSFORM)
+					for (var/k = 3 to matrices.len)
+						animate(transform = matrices[k], alpha = alphas[k], layer = layers[k], time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
 				return
-			animate(I, transform = matrices[1], layer = layers[1], time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
-			for (var/k = 2 to matrices.len)
-				animate(transform = matrices[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)), flags = ANIMATION_LINEAR_TRANSFORM)
+			if (snap_i)
+				animate(I, transform = matrices[1], layer = layers[1], time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+				for (var/k = 2 to matrices.len)
+					animate(transform = matrices[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)), flags = ANIMATION_LINEAR_TRANSFORM)
+			else
+				animate(I, transform = matrices[2], layer = layers[2], time = first, flags = ANIMATION_LINEAR_TRANSFORM)
+				for (var/k = 3 to matrices.len)
+					animate(transform = matrices[k], layer = layers[k], time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
 			return
 		if (alphas)
-			animate(I, transform = matrices[1], alpha = alphas[1], time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
-			for (var/k = 2 to matrices.len)
-				animate(transform = matrices[k], alpha = alphas[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)), flags = ANIMATION_LINEAR_TRANSFORM)
+			if (snap_i)
+				animate(I, transform = matrices[1], alpha = alphas[1], time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+				for (var/k = 2 to matrices.len)
+					animate(transform = matrices[k], alpha = alphas[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)), flags = ANIMATION_LINEAR_TRANSFORM)
+			else
+				animate(I, transform = matrices[2], alpha = alphas[2], time = first, flags = ANIMATION_LINEAR_TRANSFORM)
+				for (var/k = 3 to matrices.len)
+					animate(transform = matrices[k], alpha = alphas[k], time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
 			return
-		animate(I, transform = matrices[1], time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
-		for (var/k = 2 to matrices.len)
-			animate(transform = matrices[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)), flags = ANIMATION_LINEAR_TRANSFORM)
+		if (snap_i)
+			animate(I, transform = matrices[1], time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+			for (var/k = 2 to matrices.len)
+				animate(transform = matrices[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)), flags = ANIMATION_LINEAR_TRANSFORM)
+		else
+			animate(I, transform = matrices[2], time = first, flags = ANIMATION_LINEAR_TRANSFORM)
+			for (var/k = 3 to matrices.len)
+				animate(transform = matrices[k], time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
 		return
 	var/atom/movable/AM = thing
 	if (states)
@@ -367,24 +388,45 @@ var/global/list/free_view_avg_colours = null
 		else
 			animate(AM, transform = matrices[1], time = 0)
 		return
+	var/snap_am = !istype(AM.transform, /matrix)
 	if (layers)
 		if (alphas)
-			animate(AM, transform = matrices[1], alpha = alphas[1], layer = layers[1], time = 0)
-			for (var/k = 2 to matrices.len)
-				animate(transform = matrices[k], alpha = alphas[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
+			if (snap_am)
+				animate(AM, transform = matrices[1], alpha = alphas[1], layer = layers[1], time = 0)
+				for (var/k = 2 to matrices.len)
+					animate(transform = matrices[k], alpha = alphas[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
+			else
+				animate(AM, transform = matrices[2], alpha = alphas[2], layer = layers[2], time = first)
+				for (var/k = 3 to matrices.len)
+					animate(transform = matrices[k], alpha = alphas[k], layer = layers[k], time = const_each ? each : free_view_step_time(each, k - 1))
 			return
-		animate(AM, transform = matrices[1], layer = layers[1], time = 0)
-		for (var/k = 2 to matrices.len)
-			animate(transform = matrices[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
+		if (snap_am)
+			animate(AM, transform = matrices[1], layer = layers[1], time = 0)
+			for (var/k = 2 to matrices.len)
+				animate(transform = matrices[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
+		else
+			animate(AM, transform = matrices[2], layer = layers[2], time = first)
+			for (var/k = 3 to matrices.len)
+				animate(transform = matrices[k], layer = layers[k], time = const_each ? each : free_view_step_time(each, k - 1))
 		return
 	if (alphas)
-		animate(AM, transform = matrices[1], alpha = alphas[1], time = 0)
-		for (var/k = 2 to matrices.len)
-			animate(transform = matrices[k], alpha = alphas[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
+		if (snap_am)
+			animate(AM, transform = matrices[1], alpha = alphas[1], time = 0)
+			for (var/k = 2 to matrices.len)
+				animate(transform = matrices[k], alpha = alphas[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
+		else
+			animate(AM, transform = matrices[2], alpha = alphas[2], time = first)
+			for (var/k = 3 to matrices.len)
+				animate(transform = matrices[k], alpha = alphas[k], time = const_each ? each : free_view_step_time(each, k - 1))
 		return
-	animate(AM, transform = matrices[1], time = 0)
-	for (var/k = 2 to matrices.len)
-		animate(transform = matrices[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
+	if (snap_am)
+		animate(AM, transform = matrices[1], time = 0)
+		for (var/k = 2 to matrices.len)
+			animate(transform = matrices[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
+	else
+		animate(AM, transform = matrices[2], time = first)
+		for (var/k = 3 to matrices.len)
+			animate(transform = matrices[k], time = const_each ? each : free_view_step_time(each, k - 1))
 
 // ---------------------------------------------------------------------------
 // Picture image subtype and edge-mask screen movable
@@ -1268,9 +1310,9 @@ var/global/list/free_view_avg_colours = null
 	else if (way < 0)
 		end = max(goal, now - most - off)
 	if (way && owner.view_squash != 1 && !tip_left() && !fv_flat())
-		// Step tilted rotations one server tick at a time (~3 deg) so /image.transform is never 45 deg ahead
-		// of the client animation and mid-turn stops or tick hitches cannot teleport the view.
-		var/step_deg = max(rate * world.tick_lag, 0.5)
+		// Chunk tilted legs to ~10-12 deg (~4 server ticks) so Dream Seeker interpolates smoothly at 60 FPS
+		// without 40 ms timer-slippage freezes, while keeping /image.transform close to the current angle.
+		var/step_deg = max(rate * max(world.tick_lag * 4, 1.6), 10)
 		if (abs(end - now) > step_deg)
 			end = now + way * step_deg
 	turn_from = now
@@ -1278,20 +1320,17 @@ var/global/list/free_view_avg_colours = null
 	turn_start = world.time
 	turn_time = way ? max(world.tick_lag, round(abs(end - now) / max(rate, 0.1), world.tick_lag)) : tip_left()
 	leg_nodes = null
-	var/rebuilt = FALSE
 	if (crossing)
 		cross(quarter)
-		rebuilt = TRUE
 	else if (way && looked_sides && looked_sides != leg_sides())
 		run_later = TRUE
 		look_over()
 		run_later = FALSE
-		rebuilt = TRUE
 	if (!owner)
 		return
-	if (rebuilt && way && owner.view_squash != 1 && !tip_left())
+	if (crossing && way && owner.view_squash != 1 && !tip_left())
 		// Commit client.dir and newly rebuilt owner.images at static M1 for one tick before starting animate(),
-		// preventing BYOND 516 from flashing the end-of-leg transform (M_end) during image batch ingestion.
+		// preventing BYOND 516 from flashing the end-of-leg transform (M_end) during quarter-crossing ingestion.
 		turn_to = now
 		turn_time = 0
 		draw()
