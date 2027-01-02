@@ -706,7 +706,7 @@ var/global/list/free_view_avg_colours = null
 	leaning_tiles = list()
 	roofed = list()
 	carried_light = list()
-	look_timer = addtimer(CALLBACK(src, PROC_REF(look_over)), FREE_VIEW_LOOK, TIMER_LOOP | TIMER_STOPPABLE)
+	look_timer = addtimer(CALLBACK(src, PROC_REF(look_over), FALSE, TRUE), FREE_VIEW_LOOK, TIMER_LOOP | TIMER_STOPPABLE)
 
 /datum/free_view/Destroy()
 	fv_on_follow_destroy()
@@ -1310,9 +1310,9 @@ var/global/list/free_view_avg_colours = null
 	else if (way < 0)
 		end = max(goal, now - most - off)
 	if (way && owner.view_squash != 1 && !tip_left() && !fv_flat())
-		// Chunk tilted legs to ~10-12 deg (~4 server ticks) so Dream Seeker interpolates smoothly at 60 FPS
+		// Chunk tilted legs to ~4.8 deg (2 server ticks = 0.8 ds) so Dream Seeker interpolates smoothly
 		// without 40 ms timer-slippage freezes, while keeping /image.transform close to the current angle.
-		var/step_deg = max(rate * max(world.tick_lag * 4, 1.6), 10)
+		var/step_deg = max(rate * max(world.tick_lag * 2, 0.8), 1.0)
 		if (abs(end - now) > step_deg)
 			end = now + way * step_deg
 	turn_from = now
@@ -1320,17 +1320,20 @@ var/global/list/free_view_avg_colours = null
 	turn_start = world.time
 	turn_time = way ? max(world.tick_lag, round(abs(end - now) / max(rate, 0.1), world.tick_lag)) : tip_left()
 	leg_nodes = null
+	var/rebuilt = FALSE
 	if (crossing)
 		cross(quarter)
+		rebuilt = TRUE
 	else if (way && looked_sides && looked_sides != leg_sides())
 		run_later = TRUE
 		look_over()
 		run_later = FALSE
+		rebuilt = TRUE
 	if (!owner)
 		return
-	if (crossing && way && owner.view_squash != 1 && !tip_left())
+	if (rebuilt && way && owner.view_squash != 1 && !tip_left())
 		// Commit client.dir and newly rebuilt owner.images at static M1 for one tick before starting animate(),
-		// preventing BYOND 516 from flashing the end-of-leg transform (M_end) during quarter-crossing ingestion.
+		// preventing BYOND 516 from flashing the end-of-leg transform (M_end) during image batch ingestion.
 		turn_to = now
 		turn_time = 0
 		draw()
@@ -1594,7 +1597,7 @@ var/global/list/free_view_avg_colours = null
 	return FALSE
 
 /// Reconciles pictures around the player: new things, changed ones, and those left behind.
-/datum/free_view/proc/look_over(crossing = FALSE)
+/datum/free_view/proc/look_over(crossing = FALSE, from_timer = FALSE)
 	if (!owner || !owner.mob)
 		if (!owner)
 			qdel(src)
@@ -1604,6 +1607,9 @@ var/global/list/free_view_avg_colours = null
 		return
 	centre = map_turn_atom_turf(owner.eye)
 	if (!centre)
+		return
+	if (from_timer && !crossing && !run_later && owner.view_squash != 1 && leg_running() && centre == looked_from)
+		// Defer periodic look_timer image mutations until the active tilted leg ends so Dream Seeker never flashes M_end mid-turn.
 		return
 	if (!looked_from || looked_from.z != centre.z || get_dist(looked_from, centre) >= FREE_VIEW_JUMP)
 		late = list(world.time + FREE_VIEW_LATE, world.time + FREE_VIEW_LATE_BUSY)
