@@ -1147,6 +1147,8 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 						for (var/k = 3 to n)
 							var/list/Tk = gm[k]
 							animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * tfx + Tk[8] * tfy, Tk[4], Tk[5], Tk[6] + Tk[9] * tfx + Tk[10] * tfy), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
+				else if (lockstep_active)
+					I.transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1)
 				else
 					animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), time = 0)
 				continue
@@ -1219,6 +1221,8 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 					for (var/k = 3 to n)
 						var/list/Tk = gm[k]
 						animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * fx + Tk[8] * fy, Tk[4], Tk[5], Tk[6] + Tk[9] * fx + Tk[10] * fy), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
+			else if (lockstep_active)
+				I.transform = matrix(T1[1], T1[2], T1[3] + T1[7] * fx + T1[8] * fy, T1[4], T1[5], T1[6] + T1[9] * fx + T1[10] * fy)
 			else
 				animate(I, transform = matrix(T1[1], T1[2], T1[3] + T1[7] * fx + T1[8] * fy, T1[4], T1[5], T1[6] + T1[9] * fx + T1[10] * fy), time = 0)
 	for (var/atom/A as anything in solids)
@@ -1329,6 +1333,8 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 						for (var/k = 3 to n)
 							var/list/Tk = gm[k]
 							animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * afx + Tk[8] * afy, Tk[4], Tk[5], Tk[6] + Tk[9] * afx + Tk[10] * afy), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
+				else if (lockstep_active)
+					I.transform = matrix(T1[1], T1[2], T1[3] + aox1, T1[4], T1[5], T1[6] + aoy1)
 				else
 					animate(I, transform = matrix(T1[1], T1[2], T1[3] + aox1, T1[4], T1[5], T1[6] + aoy1), time = 0)
 				continue
@@ -1388,6 +1394,8 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 					for (var/k = 3 to n)
 						var/list/Tk = gm[k]
 						animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * fx + Tk[8] * fy, Tk[4], Tk[5], Tk[6] + Tk[9] * fx + Tk[10] * fy), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
+			else if (lockstep_active)
+				I.transform = matrix(T1[1], T1[2], T1[3] + T1[7] * fx + T1[8] * fy, T1[4], T1[5], T1[6] + T1[9] * fx + T1[10] * fy)
 			else
 				animate(I, transform = matrix(T1[1], T1[2], T1[3] + T1[7] * fx + T1[8] * fy, T1[4], T1[5], T1[6] + T1[9] * fx + T1[10] * fy), time = 0)
 

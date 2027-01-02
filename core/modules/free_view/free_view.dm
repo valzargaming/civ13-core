@@ -635,6 +635,7 @@ var/global/list/free_view_avg_colours = null
 	var/held = 0 // 1 clockwise, -1 anticlockwise
 	var/held_until = 0
 	var/run_later = FALSE // TRUE while draw() follows immediately
+	var/lockstep_active = FALSE // TRUE while stepping tilted rotation in lockstep (direct transform updates)
 	var/list/tips = null // tip.dm samples across leg_angles()
 	// Extension-module state slots (used by PR 3 opt-in sub-modules or game adapters; inert in PR 2)
 	var/follow = FALSE
@@ -1309,9 +1310,11 @@ var/global/list/free_view_avg_colours = null
 		end = min(goal, now + most - off)
 	else if (way < 0)
 		end = max(goal, now - most - off)
-	if (way && owner.view_squash != 1 && !tip_left() && !fv_flat())
-		// Chunk tilted legs to ~4.8 deg (2 server ticks = 0.8 ds) so Dream Seeker interpolates smoothly
-		// without 40 ms timer-slippage freezes, while keeping /image.transform close to the current angle.
+	var/lockstep = way && owner.view_squash != 1 && !tip_left() && !fv_flat()
+	if (lockstep)
+		// Step tilted rotation in 2-tick lockstep (0.8 ds = 12.5 Hz, direct transform updates, time = 0)
+		// so planes and tilt_plane /images always commit the exact same angle with zero future M_end flash/revert
+		// and without flooding Dream Seeker at 25 Hz.
 		var/step_deg = max(rate * max(world.tick_lag * 2, 0.8), 1.0)
 		if (abs(end - now) > step_deg)
 			end = now + way * step_deg
@@ -1320,25 +1323,26 @@ var/global/list/free_view_avg_colours = null
 	turn_start = world.time
 	turn_time = way ? max(world.tick_lag, round(abs(end - now) / max(rate, 0.1), world.tick_lag)) : tip_left()
 	leg_nodes = null
-	var/rebuilt = FALSE
 	if (crossing)
 		cross(quarter)
-		rebuilt = TRUE
 	else if (way && looked_sides && looked_sides != leg_sides())
 		run_later = TRUE
 		look_over()
 		run_later = FALSE
-		rebuilt = TRUE
 	if (!owner)
 		return
-	if (rebuilt && way && owner.view_squash != 1 && !tip_left())
-		// Commit client.dir and newly rebuilt owner.images at static M1 for one tick before starting animate(),
-		// preventing BYOND 516 from flashing the end-of-leg transform (M_end) during image batch ingestion.
-		turn_to = now
+	if (lockstep)
+		var/step_wait = max(world.tick_lag * 2, 0.8)
+		turn_from = end
 		turn_time = 0
+		lockstep_active = TRUE
 		draw()
+		lockstep_active = FALSE
 		fv_on_leg_drawn()
-		leg_timer = addtimer(CALLBACK(src, PROC_REF(start_leg), now), world.tick_lag, TIMER_STOPPABLE)
+		if (held || abs(goal - end) > 0.01)
+			leg_timer = addtimer(CALLBACK(src, PROC_REF(next_leg)), step_wait, TIMER_STOPPABLE)
+		else if (person_turning)
+			aim_people()
 		return
 	draw()
 	fv_on_leg_drawn()
@@ -1608,8 +1612,8 @@ var/global/list/free_view_avg_colours = null
 	centre = map_turn_atom_turf(owner.eye)
 	if (!centre)
 		return
-	if (from_timer && !crossing && !run_later && owner.view_squash != 1 && leg_running() && centre == looked_from)
-		// Defer periodic look_timer image mutations until the active tilted leg ends so Dream Seeker never flashes M_end mid-turn.
+	if (from_timer && !crossing && !run_later && owner.view_squash != 1 && (leg_running() || leg_timer) && centre == looked_from)
+		// Defer periodic look_timer image mutations until the active tilted turn ends so Dream Seeker never flashes mid-turn.
 		return
 	if (!looked_from || looked_from.z != centre.z || get_dist(looked_from, centre) >= FREE_VIEW_JUMP)
 		late = list(world.time + FREE_VIEW_LATE, world.time + FREE_VIEW_LATE_BUSY)
