@@ -870,16 +870,20 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			alphas = tip_fade()
 		else if (piece.len > 9)
 			alphas = tip_shapes()
-	else if (piece.len == 9 && (piece[2] == "left" || piece[2] == "right") && !(fades.len && fades[I]) && angles.len >= 2 && (abs(angles[1]) < 0.05 || abs(angles[angles.len]) < 0.05))
+	else if (piece.len == 9 && (piece[2] == "left" || piece[2] == "right") && angles.len >= 2 && (abs(angles[1]) < 0.05 || abs(angles[angles.len]) < 0.05))
 		// Avoid interpolating side-wall transforms into/out of near-singular 0 deg while keeping run_shown() on the straight_gm_of fast path.
+		// Always hold the non-singular matrix even while fading so Dream Seeker never interpolates into det ~ 0.
 		var/end_zero = abs(angles[angles.len]) < 0.05
 		var/list/M_safe = M.Copy()
+		var/fading = fades.len && fades[I]
 		if (end_zero)
 			M_safe[M_safe.len] = M_safe[M_safe.len - 1]
-			edge_fade = -1
+			if (!fading)
+				edge_fade = -1
 		else
 			M_safe[1] = M_safe[2]
-			edge_fade = 1
+			if (!fading)
+				edge_fade = 1
 		M = M_safe
 	if (alphas || (fades.len && fades[I]))
 		tilt_gather(I)
@@ -1144,11 +1148,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 							var/list/Tk = gm[k]
 							animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * tfx + Tk[8] * tfy, Tk[4], Tk[5], Tk[6] + Tk[9] * tfx + Tk[10] * tfy), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
 				else
-					var/matrix/m_static = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1)
-					if (!istype(I.transform, /matrix))
-						I.transform = m_static
-					else
-						animate(I, transform = m_static, time = 0)
+					animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), time = 0)
 				continue
 			var/fx = tfx
 			var/fy = tfy
