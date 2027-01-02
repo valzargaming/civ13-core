@@ -470,6 +470,8 @@
 						for (var/k = 3 to n)
 							var/list/Tk = gm[k]
 							animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * fx + Tk[8] * fy, Tk[4], Tk[5], Tk[6] + Tk[9] * fx + Tk[10] * fy), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
+				else if (lockstep_active)
+					I.transform = m1
 				else
 					animate(I, transform = m1, time = 0)
 				if (fade)
