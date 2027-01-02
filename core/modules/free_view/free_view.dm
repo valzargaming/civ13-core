@@ -307,22 +307,22 @@ var/global/list/free_view_avg_colours = null
 			return
 		if (layers)
 			if (alphas)
-				animate(I, transform = matrices[1], alpha = alphas[1], layer = layers[1], time = 0)
+				animate(I, transform = matrices[1], alpha = alphas[1], layer = layers[1], time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
 				for (var/k = 2 to matrices.len)
-					animate(transform = matrices[k], alpha = alphas[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
+					animate(transform = matrices[k], alpha = alphas[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)), flags = ANIMATION_LINEAR_TRANSFORM)
 				return
-			animate(I, transform = matrices[1], layer = layers[1], time = 0)
+			animate(I, transform = matrices[1], layer = layers[1], time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
 			for (var/k = 2 to matrices.len)
-				animate(transform = matrices[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
+				animate(transform = matrices[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)), flags = ANIMATION_LINEAR_TRANSFORM)
 			return
 		if (alphas)
-			animate(I, transform = matrices[1], alpha = alphas[1], time = 0)
+			animate(I, transform = matrices[1], alpha = alphas[1], time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
 			for (var/k = 2 to matrices.len)
-				animate(transform = matrices[k], alpha = alphas[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
+				animate(transform = matrices[k], alpha = alphas[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)), flags = ANIMATION_LINEAR_TRANSFORM)
 			return
-		animate(I, transform = matrices[1], time = 0)
+		animate(I, transform = matrices[1], time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
 		for (var/k = 2 to matrices.len)
-			animate(transform = matrices[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
+			animate(transform = matrices[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)), flags = ANIMATION_LINEAR_TRANSFORM)
 		return
 	var/atom/movable/AM = thing
 	if (states)
