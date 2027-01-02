@@ -1267,18 +1267,36 @@ var/global/list/free_view_avg_colours = null
 		end = min(goal, now + most - off)
 	else if (way < 0)
 		end = max(goal, now - most - off)
+	if (way && owner.view_squash != 1 && !tip_left() && !fv_flat())
+		// Step tilted rotations one server tick at a time (~3 deg) so /image.transform is never 45 deg ahead
+		// of the client animation and mid-turn stops or tick hitches cannot teleport the view.
+		var/step_deg = max(rate * world.tick_lag, 0.5)
+		if (abs(end - now) > step_deg)
+			end = now + way * step_deg
 	turn_from = now
 	turn_to = end
 	turn_start = world.time
 	turn_time = way ? max(world.tick_lag, round(abs(end - now) / max(rate, 0.1), world.tick_lag)) : tip_left()
 	leg_nodes = null
+	var/rebuilt = FALSE
 	if (crossing)
 		cross(quarter)
+		rebuilt = TRUE
 	else if (way && looked_sides && looked_sides != leg_sides())
 		run_later = TRUE
 		look_over()
 		run_later = FALSE
+		rebuilt = TRUE
 	if (!owner)
+		return
+	if (rebuilt && way && owner.view_squash != 1 && !tip_left())
+		// Commit client.dir and newly rebuilt owner.images at static M1 for one tick before starting animate(),
+		// preventing BYOND 516 from flashing the end-of-leg transform (M_end) during image batch ingestion.
+		turn_to = now
+		turn_time = 0
+		draw()
+		fv_on_leg_drawn()
+		leg_timer = addtimer(CALLBACK(src, PROC_REF(start_leg), now), world.tick_lag, TIMER_STOPPABLE)
 		return
 	draw()
 	fv_on_leg_drawn()

@@ -4734,6 +4734,12 @@ var/global/smoke_failed = FALSE
 	var/det_left = tm_left.a * tm_left.e - tm_left.b * tm_left.d
 	var/det_right = tm_right.a * tm_right.e - tm_right.b * tm_right.d
 	smoke_check(det_left > 0 && det_right > 0, "tilt_matrix side faces stay non-singular at 0 deg (left=[det_left], right=[det_right])")
+	// tilt_floor_picture handles null-icon floor atoms without throwing bad icon operation.
+	var/obj/null_floor = new(fv_turf)
+	null_floor.icon = null
+	var/icon/null_floor_pic = tilt_floor_picture(null_floor, 'core/icons/free_view_tiles.dmi')
+	smoke_check(isicon(null_floor_pic), "tilt_floor_picture returns dark backing icon for null-icon floor atoms")
+	qdel(null_floor)
 	rot_owner.dir = SOUTH
 	qdel(rot_fv)
 	smoke_check(rot_owner.dir == NORTH, "free_view Destroy resets owner.dir to NORTH ([rot_owner.dir])")
