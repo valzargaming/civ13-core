@@ -129,8 +129,10 @@
 			free_view_run(P, moves, each)
 			continue
 		if (slide)
-			P.transform = moves[1]
-		animate(P, transform = moves[moves.len], time = time)
+			animate(P, transform = moves[1], time = 0)
+			animate(transform = moves[moves.len], time = time)
+		else
+			animate(P, transform = moves[moves.len], time = time)
 
 /// Returns TRUE when tilt_plane can run in unrotated straight mode.
 /datum/free_view/proc/straight_fits()
@@ -368,10 +370,10 @@
 				var/n = gm.len
 				var/list/T1 = gm[1]
 				var/matrix/m1 = matrix(T1[1], T1[2], T1[3] + T1[7] * fx + T1[8] * fy, T1[4], T1[5], T1[6] + T1[9] * fx + T1[10] * fy)
-				I.transform = m1
 				if (states)
-					I.icon_state = states[1]
-					if (n >= 2)
+					if (n < 2)
+						animate(I, transform = m1, icon_state = states[1], time = 0)
+					else
 						var/list/steps = order_angles == angles ? order_steps_row : order_through_row(angles)
 						var/const_each = isnum(each)
 						var/parts = (states.len - 1) / (n - 1)
@@ -383,7 +385,9 @@
 						if (steps)
 							var/list/S1 = steps[1]
 							layer = base_layer - (dx * S1[1] + dy * S1[2]) + (in_tile ? order_in_tile_step(A, 1) : 0)
-							I.layer = layer
+							animate(I, transform = m1, icon_state = states[1], layer = layer, time = 0)
+						else
+							animate(I, transform = m1, icon_state = states[1], time = 0)
 						var/matrix/begin = m1
 						var/sn = 1
 						for (var/k = 2 to n)
@@ -402,16 +406,10 @@
 									M = matrix(begin.a + (end.a - begin.a) * done, begin.b + (end.b - begin.b) * done, begin.c + (end.c - begin.c) * done, begin.d + (end.d - begin.d) * done, begin.e + (end.e - begin.e) * done, begin.f + (end.f - begin.f) * done)
 								layer = steps ? layer_from + (layer_to - layer_from) * done : layer_to
 								sn++
-								if (sn == 2)
-									if (steps)
-										animate(I, transform = M, icon_state = states[sn], layer = layer, time = step_t)
-									else
-										animate(I, transform = M, icon_state = states[sn], time = step_t)
+								if (steps)
+									animate(transform = M, icon_state = states[sn], layer = layer, time = step_t)
 								else
-									if (steps)
-										animate(transform = M, icon_state = states[sn], layer = layer, time = step_t)
-									else
-										animate(transform = M, icon_state = states[sn], time = step_t)
+									animate(transform = M, icon_state = states[sn], time = step_t)
 							begin = end
 					if (fade)
 						fade_run(I)
@@ -428,10 +426,10 @@
 						var/has_inside = L && isturf(A.loc) && (L.step_x || L.step_y)
 						var/list/S = steps[1]
 						if (!in_tile && !has_inside)
-							I.layer = base_layer - (dx * S[1] + dy * S[2])
+							animate(I, transform = m1, layer = base_layer - (dx * S[1] + dy * S[2]), time = 0)
 							var/list/T2 = gm[2]
 							S = steps[2]
-							animate(I, transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]), time = first_t)
+							animate(transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]), time = first_t)
 							for (var/k = 3 to n)
 								var/list/Tk = gm[k]
 								S = steps[k]
@@ -439,22 +437,25 @@
 						else
 							var/list/os = order_steps
 							var/list/os1 = os[1]
-							I.layer = base_layer - (dx * S[1] + dy * S[2]) + (in_tile ? order_in_tile_step(A, 1) : 0) + (has_inside ? order_inside(L, os1[1], os1[2]) : 0)
+							animate(I, transform = m1, layer = base_layer - (dx * S[1] + dy * S[2]) + (in_tile ? order_in_tile_step(A, 1) : 0) + (has_inside ? order_inside(L, os1[1], os1[2]) : 0), time = 0)
 							var/list/T2 = gm[2]
 							S = steps[2]
 							var/list/os2 = os[2]
-							animate(I, transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]) + (in_tile ? order_in_tile_step(A, 2) : 0) + (has_inside ? order_inside(L, os2[1], os2[2]) : 0), time = first_t)
+							animate(transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]) + (in_tile ? order_in_tile_step(A, 2) : 0) + (has_inside ? order_inside(L, os2[1], os2[2]) : 0), time = first_t)
 							for (var/k = 3 to n)
 								var/list/Tk = gm[k]
 								S = steps[k]
 								var/list/osk = os[k]
 								animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * fx + Tk[8] * fy, Tk[4], Tk[5], Tk[6] + Tk[9] * fx + Tk[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]) + (in_tile ? order_in_tile_step(A, k) : 0) + (has_inside ? order_inside(L, osk[1], osk[2]) : 0), time = const_each ? each : free_view_step_time(each, k - 1))
 					else
+						animate(I, transform = m1, time = 0)
 						var/list/T2 = gm[2]
-						animate(I, transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), time = first_t)
+						animate(transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), time = first_t)
 						for (var/k = 3 to n)
 							var/list/Tk = gm[k]
 							animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * fx + Tk[8] * fy, Tk[4], Tk[5], Tk[6] + Tk[9] * fx + Tk[10] * fy), time = const_each ? each : free_view_step_time(each, k - 1))
+				else
+					animate(I, transform = m1, time = 0)
 				if (fade)
 					fade_run(I)
 				return

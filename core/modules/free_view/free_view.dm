@@ -263,17 +263,18 @@ var/global/list/free_view_avg_colours = null
 	var/first = const_each ? each : free_view_step_time(each, 1)
 	if (istype(thing, /image))
 		var/image/I = thing
-		I.transform = matrices[1]
 		if (states)
-			I.icon_state = states[1]
 			if (alphas)
 				I.alpha = alphas[1]
 			var/clear = I.alpha
 			var/layer = I.layer
 			if (layers)
-				I.layer = layers[1]
 				layer = layers[1]
-			var/parts = matrices.len > 1 ? (states.len - 1) / (matrices.len - 1) : 0
+			if (matrices.len < 2)
+				animate(I, transform = matrices[1], icon_state = states[1], alpha = clear, layer = layer, time = 0)
+				return
+			animate(I, transform = matrices[1], icon_state = states[1], alpha = clear, layer = layer, time = 0)
+			var/parts = (states.len - 1) / (matrices.len - 1)
 			var/n = 1
 			for (var/k = 2 to matrices.len)
 				var/matrix/begin = matrices[k - 1]
@@ -291,47 +292,51 @@ var/global/list/free_view_avg_colours = null
 					if (part < parts)
 						M = matrix(begin.a + (end.a - begin.a) * done, begin.b + (end.b - begin.b) * done, begin.c + (end.c - begin.c) * done, begin.d + (end.d - begin.d) * done, begin.e + (end.e - begin.e) * done, begin.f + (end.f - begin.f) * done)
 					n++
-					if (n == 2)
-						animate(I, transform = M, icon_state = states[n], alpha = clear, layer = layer, time = time)
-					else
-						animate(transform = M, icon_state = states[n], alpha = clear, layer = layer, time = time)
+					animate(transform = M, icon_state = states[n], alpha = clear, layer = layer, time = time)
 			return
-		if (alphas)
-			I.alpha = alphas[1]
 		if (matrices.len < 2)
+			if (alphas)
+				if (layers)
+					animate(I, transform = matrices[1], alpha = alphas[1], layer = layers[1], time = 0)
+				else
+					animate(I, transform = matrices[1], alpha = alphas[1], time = 0)
+			else if (layers)
+				animate(I, transform = matrices[1], layer = layers[1], time = 0)
+			else
+				animate(I, transform = matrices[1], time = 0)
 			return
 		if (layers)
-			I.layer = layers[1]
 			if (alphas)
-				animate(I, transform = matrices[2], alpha = alphas[2], layer = layers[2], time = first)
-				for (var/k = 3 to matrices.len)
-					animate(transform = matrices[k], alpha = alphas[k], layer = layers[k], time = const_each ? each : free_view_step_time(each, k - 1))
+				animate(I, transform = matrices[1], alpha = alphas[1], layer = layers[1], time = 0)
+				for (var/k = 2 to matrices.len)
+					animate(transform = matrices[k], alpha = alphas[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
 				return
-			animate(I, transform = matrices[2], layer = layers[2], time = first)
-			for (var/k = 3 to matrices.len)
-				animate(transform = matrices[k], layer = layers[k], time = const_each ? each : free_view_step_time(each, k - 1))
+			animate(I, transform = matrices[1], layer = layers[1], time = 0)
+			for (var/k = 2 to matrices.len)
+				animate(transform = matrices[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
 			return
 		if (alphas)
-			animate(I, transform = matrices[2], alpha = alphas[2], time = first)
-			for (var/k = 3 to matrices.len)
-				animate(transform = matrices[k], alpha = alphas[k], time = const_each ? each : free_view_step_time(each, k - 1))
+			animate(I, transform = matrices[1], alpha = alphas[1], time = 0)
+			for (var/k = 2 to matrices.len)
+				animate(transform = matrices[k], alpha = alphas[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
 			return
-		animate(I, transform = matrices[2], time = first)
-		for (var/k = 3 to matrices.len)
-			animate(transform = matrices[k], time = const_each ? each : free_view_step_time(each, k - 1))
+		animate(I, transform = matrices[1], time = 0)
+		for (var/k = 2 to matrices.len)
+			animate(transform = matrices[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
 		return
 	var/atom/movable/AM = thing
-	AM.transform = matrices[1]
 	if (states)
-		AM.icon_state = states[1]
 		if (alphas)
 			AM.alpha = alphas[1]
 		var/clear = AM.alpha
 		var/layer = AM.layer
 		if (layers)
-			AM.layer = layers[1]
 			layer = layers[1]
-		var/parts = matrices.len > 1 ? (states.len - 1) / (matrices.len - 1) : 0
+		if (matrices.len < 2)
+			animate(AM, transform = matrices[1], icon_state = states[1], alpha = clear, layer = layer, time = 0)
+			return
+		animate(AM, transform = matrices[1], icon_state = states[1], alpha = clear, layer = layer, time = 0)
+		var/parts = (states.len - 1) / (matrices.len - 1)
 		var/n = 1
 		for (var/k = 2 to matrices.len)
 			var/matrix/begin = matrices[k - 1]
@@ -349,34 +354,37 @@ var/global/list/free_view_avg_colours = null
 				if (part < parts)
 					M = matrix(begin.a + (end.a - begin.a) * done, begin.b + (end.b - begin.b) * done, begin.c + (end.c - begin.c) * done, begin.d + (end.d - begin.d) * done, begin.e + (end.e - begin.e) * done, begin.f + (end.f - begin.f) * done)
 				n++
-				if (n == 2)
-					animate(AM, transform = M, icon_state = states[n], alpha = clear, layer = layer, time = time)
-				else
-					animate(transform = M, icon_state = states[n], alpha = clear, layer = layer, time = time)
+				animate(transform = M, icon_state = states[n], alpha = clear, layer = layer, time = time)
 		return
-	if (alphas)
-		AM.alpha = alphas[1]
 	if (matrices.len < 2)
+		if (alphas)
+			if (layers)
+				animate(AM, transform = matrices[1], alpha = alphas[1], layer = layers[1], time = 0)
+			else
+				animate(AM, transform = matrices[1], alpha = alphas[1], time = 0)
+		else if (layers)
+			animate(AM, transform = matrices[1], layer = layers[1], time = 0)
+		else
+			animate(AM, transform = matrices[1], time = 0)
 		return
 	if (layers)
-		AM.layer = layers[1]
 		if (alphas)
-			animate(AM, transform = matrices[2], alpha = alphas[2], layer = layers[2], time = first)
-			for (var/k = 3 to matrices.len)
-				animate(transform = matrices[k], alpha = alphas[k], layer = layers[k], time = const_each ? each : free_view_step_time(each, k - 1))
+			animate(AM, transform = matrices[1], alpha = alphas[1], layer = layers[1], time = 0)
+			for (var/k = 2 to matrices.len)
+				animate(transform = matrices[k], alpha = alphas[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
 			return
-		animate(AM, transform = matrices[2], layer = layers[2], time = first)
-		for (var/k = 3 to matrices.len)
-			animate(transform = matrices[k], layer = layers[k], time = const_each ? each : free_view_step_time(each, k - 1))
+		animate(AM, transform = matrices[1], layer = layers[1], time = 0)
+		for (var/k = 2 to matrices.len)
+			animate(transform = matrices[k], layer = layers[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
 		return
 	if (alphas)
-		animate(AM, transform = matrices[2], alpha = alphas[2], time = first)
-		for (var/k = 3 to matrices.len)
-			animate(transform = matrices[k], alpha = alphas[k], time = const_each ? each : free_view_step_time(each, k - 1))
+		animate(AM, transform = matrices[1], alpha = alphas[1], time = 0)
+		for (var/k = 2 to matrices.len)
+			animate(transform = matrices[k], alpha = alphas[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
 		return
-	animate(AM, transform = matrices[2], time = first)
-	for (var/k = 3 to matrices.len)
-		animate(transform = matrices[k], time = const_each ? each : free_view_step_time(each, k - 1))
+	animate(AM, transform = matrices[1], time = 0)
+	for (var/k = 2 to matrices.len)
+		animate(transform = matrices[k], time = k == 2 ? first : (const_each ? each : free_view_step_time(each, k - 1)))
 
 // ---------------------------------------------------------------------------
 // Picture image subtype and edge-mask screen movable
