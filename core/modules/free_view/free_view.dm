@@ -1332,6 +1332,7 @@ var/global/list/free_view_avg_colours = null
 	if (!owner)
 		return
 	if (lockstep)
+		fades_sweep()
 		var/step_wait = max(world.tick_lag * 2, 0.8)
 		turn_from = end
 		turn_time = 0
