@@ -864,21 +864,38 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 				M += piece.len > 9 ? tilt_face_matrix(piece[10], angles[k], squash_at(k), up, tall) : tilt_matrix(piece[2], angles[k], squash_at(k), up, tall)
 		sets[key] = M
 	var/list/alphas = null
+	var/edge_fade = 0
 	if (tips)
 		if (piece[6] > view_storey && cut_own.len)
 			alphas = tip_fade()
 		else if (piece.len > 9)
 			alphas = tip_shapes()
-	else if (piece.len == 9 && (piece[2] == "left" || piece[2] == "right") && !(fades.len && fades[I]) && angles.len == 2 && (abs(angles[1]) < 0.05 || abs(angles[2]) < 0.05))
-		// Avoid interpolating side-wall transforms into/out of near-singular 0 deg; hold the non-zero matrix and fade alpha instead.
-		var/matrix/keep_m = abs(angles[2]) < 0.05 ? M[1] : M[2]
-		M = list(keep_m, keep_m)
-		alphas = abs(angles[2]) < 0.05 ? list(255, 0) : list(0, 255)
+	else if (piece.len == 9 && (piece[2] == "left" || piece[2] == "right") && !(fades.len && fades[I]) && angles.len >= 2 && (abs(angles[1]) < 0.05 || abs(angles[angles.len]) < 0.05))
+		// Avoid interpolating side-wall transforms into/out of near-singular 0 deg while keeping run_shown() on the straight_gm_of fast path.
+		var/end_zero = abs(angles[angles.len]) < 0.05
+		var/list/M_safe = M.Copy()
+		if (end_zero)
+			M_safe[M_safe.len] = M_safe[M_safe.len - 1]
+			edge_fade = -1
+		else
+			M_safe[1] = M_safe[2]
+			edge_fade = 1
+		M = M_safe
 	if (alphas || (fades.len && fades[I]))
 		tilt_gather(I)
 	else if (I.appearance_flags & KEEP_TOGETHER)
 		tilt_part(I)
+	if (edge_fade > 0)
+		I.alpha = 0
 	run_shown(I, M, angles, each, alphas)
+	if (edge_fade)
+		var/fade_t = isnum(each) ? each : free_view_step_time(each, edge_fade < 0 ? angles.len - 1 : 1)
+		if (edge_fade < 0 && angles.len > 2)
+			var/delay_t = isnum(each) ? each * (angles.len - 2) : free_view_step_at(each, angles.len - 2)
+			animate(I, alpha = 255, time = delay_t, flags = ANIMATION_PARALLEL)
+			animate(alpha = 0, time = fade_t)
+		else
+			animate(I, alpha = edge_fade < 0 ? 0 : 255, time = fade_t, flags = ANIMATION_PARALLEL)
 
 /// Draws all raised walls/floors, solids, leaving pieces, and tip covers.
 /datum/free_view/proc/draw_raised(list/angles, each)
@@ -1003,7 +1020,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 					if (I.alpha)
 						I.alpha = 0
 					continue
-				if (!(n == 2 && (abs(angles[1]) < 0.05 || abs(angles[2]) < 0.05)) && !I.alpha)
+				if (!(n >= 2 && (abs(angles[1]) < 0.05 || abs(angles[n]) < 0.05)) && !I.alpha)
 					I.alpha = 255
 			if ((has_fades || I.faced) && (I.appearance_flags & KEEP_TOGETHER))
 				tilt_part(I)
@@ -1026,51 +1043,112 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			if (t_shift)
 				I.layer -= t_shift
 			var/list/T1 = gm[1]
+			var/snap_start = straight_rebased || !istype(I.transform, /matrix)
 			if (I.plain_pos)
-				if (n == 3)
+				if (side_edge && n >= 2 && (abs(angles[1]) < 0.05 || abs(angles[n]) < 0.05))
+					// Avoid interpolating side-wall transforms into/out of near-singular 0 deg; hold the nearest non-zero matrix and fade alpha instead.
+					var/end_zero = abs(angles[n]) < 0.05
+					var/base_layer = I.layer
+					if (end_zero)
+						if (n == 2)
+							if (snap_start)
+								if (layer_moves)
+									animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), layer = base_layer - l1, alpha = 255, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+									animate(layer = base_layer - l2, alpha = 0, time = first_t)
+								else
+									animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), alpha = 255, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+									animate(alpha = 0, time = first_t)
+							else if (layer_moves)
+								animate(I, layer = base_layer - l2, alpha = 0, time = first_t)
+							else
+								animate(I, alpha = 0, time = first_t)
+						else
+							var/list/T2 = gm[2]
+							if (snap_start)
+								if (layer_moves)
+									animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), layer = base_layer - l1, alpha = 255, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+									animate(transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), layer = base_layer - l2, time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+								else
+									animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), alpha = 255, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+									animate(transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+							else if (layer_moves)
+								animate(I, transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), layer = base_layer - l2, time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+							else
+								animate(I, transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+							for (var/k = 3 to n - 1)
+								var/list/Tk = gm[k]
+								if (layer_moves)
+									var/list/Sk = steps[k]
+									animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * tfx + Tk[8] * tfy, Tk[4], Tk[5], Tk[6] + Tk[9] * tfx + Tk[10] * tfy), layer = base_layer - (tdx * Sk[1] + tdy * Sk[2]), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
+								else
+									animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * tfx + Tk[8] * tfy, Tk[4], Tk[5], Tk[6] + Tk[9] * tfx + Tk[10] * tfy), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
+							if (layer_moves)
+								var/list/Sn = steps[n]
+								animate(layer = base_layer - (tdx * Sn[1] + tdy * Sn[2]), alpha = 0, time = const_each ? each : free_view_step_time(each, n - 1))
+							else
+								animate(alpha = 0, time = const_each ? each : free_view_step_time(each, n - 1))
+					else
+						var/list/T2 = gm[2]
+						if (layer_moves)
+							animate(I, transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), layer = base_layer - l1, alpha = 0, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+							animate(layer = base_layer - l2, alpha = 255, time = first_t)
+						else
+							animate(I, transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), alpha = 0, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+							animate(alpha = 255, time = first_t)
+						for (var/k = 3 to n)
+							var/list/Tk = gm[k]
+							if (layer_moves)
+								var/list/Sk = steps[k]
+								animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * tfx + Tk[8] * tfy, Tk[4], Tk[5], Tk[6] + Tk[9] * tfx + Tk[10] * tfy), layer = base_layer - (tdx * Sk[1] + tdy * Sk[2]), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
+							else
+								animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * tfx + Tk[8] * tfy, Tk[4], Tk[5], Tk[6] + Tk[9] * tfx + Tk[10] * tfy), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
+				else if (n == 3)
 					var/list/T2 = gm[2]
 					var/list/T3 = gm[3]
 					if (layer_moves)
 						var/base_layer = I.layer
-						animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), layer = base_layer - l1, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
-						animate(transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), layer = base_layer - l2, time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						if (snap_start)
+							animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), layer = base_layer - l1, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+							animate(transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), layer = base_layer - l2, time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						else
+							animate(I, transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), layer = base_layer - l2, time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
 						animate(transform = matrix(T3[1], T3[2], T3[3] + tox3, T3[4], T3[5], T3[6] + toy3), layer = base_layer - l3, time = t2, flags = ANIMATION_LINEAR_TRANSFORM)
 					else
-						animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
-						animate(transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						if (snap_start)
+							animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+							animate(transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						else
+							animate(I, transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
 						animate(transform = matrix(T3[1], T3[2], T3[3] + tox3, T3[4], T3[5], T3[6] + toy3), time = t2, flags = ANIMATION_LINEAR_TRANSFORM)
 				else if (n >= 2)
-					if (side_edge && n == 2 && (abs(angles[1]) < 0.05 || abs(angles[2]) < 0.05))
-						// Avoid interpolating side-wall transforms into/out of near-singular 0 deg; hold the non-zero matrix and fade alpha instead.
-						var/end_zero = abs(angles[2]) < 0.05
-						var/list/Th = end_zero ? T1 : gm[2]
-						var/hox = end_zero ? tox1 : tox2
-						var/hoy = end_zero ? toy1 : toy2
-						if (layer_moves)
-							var/base_layer = I.layer
-							animate(I, transform = matrix(Th[1], Th[2], Th[3] + hox, Th[4], Th[5], Th[6] + hoy), layer = base_layer - l1, alpha = end_zero ? 255 : 0, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
-							animate(layer = base_layer - l2, alpha = end_zero ? 0 : 255, time = first_t)
-						else
-							animate(I, transform = matrix(Th[1], Th[2], Th[3] + hox, Th[4], Th[5], Th[6] + hoy), alpha = end_zero ? 255 : 0, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
-							animate(alpha = end_zero ? 0 : 255, time = first_t)
-					else if (layer_moves)
+					if (layer_moves)
 						var/base_layer = I.layer
-						animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), layer = base_layer - l1, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
 						var/list/T2 = gm[2]
-						animate(transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), layer = base_layer - l2, time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						if (snap_start)
+							animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), layer = base_layer - l1, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+							animate(transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), layer = base_layer - l2, time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						else
+							animate(I, transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), layer = base_layer - l2, time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
 						for (var/k = 3 to n)
 							var/list/Tk = gm[k]
 							var/list/Sk = steps[k]
 							animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * tfx + Tk[8] * tfy, Tk[4], Tk[5], Tk[6] + Tk[9] * tfx + Tk[10] * tfy), layer = base_layer - (tdx * Sk[1] + tdy * Sk[2]), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
 					else
-						animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
 						var/list/T2 = gm[2]
-						animate(transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						if (snap_start)
+							animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+							animate(transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						else
+							animate(I, transform = matrix(T2[1], T2[2], T2[3] + tox2, T2[4], T2[5], T2[6] + toy2), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
 						for (var/k = 3 to n)
 							var/list/Tk = gm[k]
 							animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * tfx + Tk[8] * tfy, Tk[4], Tk[5], Tk[6] + Tk[9] * tfx + Tk[10] * tfy), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
 				else
-					animate(I, transform = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1), time = 0)
+					var/matrix/m_static = matrix(T1[1], T1[2], T1[3] + tox1, T1[4], T1[5], T1[6] + toy1)
+					if (!istype(I.transform, /matrix))
+						I.transform = m_static
+					else
+						animate(I, transform = m_static, time = 0)
 				continue
 			var/fx = tfx
 			var/fy = tfy
@@ -1208,33 +1286,46 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 			if (t_shift)
 				I.layer -= t_shift
 			var/list/T1 = gm[1]
+			var/snap_solid = straight_rebased || !istype(I.transform, /matrix)
 			if (I.plain_pos)
 				if (n == 3)
 					var/list/T2 = gm[2]
 					var/list/T3 = gm[3]
 					if (slayer_moves)
 						var/base_layer = I.layer
-						animate(I, transform = matrix(T1[1], T1[2], T1[3] + aox1, T1[4], T1[5], T1[6] + aoy1), layer = base_layer - l1, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
-						animate(transform = matrix(T2[1], T2[2], T2[3] + aox2, T2[4], T2[5], T2[6] + aoy2), layer = base_layer - l2, time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						if (snap_solid)
+							animate(I, transform = matrix(T1[1], T1[2], T1[3] + aox1, T1[4], T1[5], T1[6] + aoy1), layer = base_layer - l1, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+							animate(transform = matrix(T2[1], T2[2], T2[3] + aox2, T2[4], T2[5], T2[6] + aoy2), layer = base_layer - l2, time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						else
+							animate(I, transform = matrix(T2[1], T2[2], T2[3] + aox2, T2[4], T2[5], T2[6] + aoy2), layer = base_layer - l2, time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
 						animate(transform = matrix(T3[1], T3[2], T3[3] + aox3, T3[4], T3[5], T3[6] + aoy3), layer = base_layer - l3, time = t2, flags = ANIMATION_LINEAR_TRANSFORM)
 					else
-						animate(I, transform = matrix(T1[1], T1[2], T1[3] + aox1, T1[4], T1[5], T1[6] + aoy1), time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
-						animate(transform = matrix(T2[1], T2[2], T2[3] + aox2, T2[4], T2[5], T2[6] + aoy2), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						if (snap_solid)
+							animate(I, transform = matrix(T1[1], T1[2], T1[3] + aox1, T1[4], T1[5], T1[6] + aoy1), time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+							animate(transform = matrix(T2[1], T2[2], T2[3] + aox2, T2[4], T2[5], T2[6] + aoy2), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						else
+							animate(I, transform = matrix(T2[1], T2[2], T2[3] + aox2, T2[4], T2[5], T2[6] + aoy2), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
 						animate(transform = matrix(T3[1], T3[2], T3[3] + aox3, T3[4], T3[5], T3[6] + aoy3), time = t2, flags = ANIMATION_LINEAR_TRANSFORM)
 				else if (n >= 2)
 					if (slayer_moves)
 						var/base_layer = I.layer
-						animate(I, transform = matrix(T1[1], T1[2], T1[3] + aox1, T1[4], T1[5], T1[6] + aoy1), layer = base_layer - l1, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
 						var/list/T2 = gm[2]
-						animate(transform = matrix(T2[1], T2[2], T2[3] + aox2, T2[4], T2[5], T2[6] + aoy2), layer = base_layer - l2, time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						if (snap_solid)
+							animate(I, transform = matrix(T1[1], T1[2], T1[3] + aox1, T1[4], T1[5], T1[6] + aoy1), layer = base_layer - l1, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+							animate(transform = matrix(T2[1], T2[2], T2[3] + aox2, T2[4], T2[5], T2[6] + aoy2), layer = base_layer - l2, time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						else
+							animate(I, transform = matrix(T2[1], T2[2], T2[3] + aox2, T2[4], T2[5], T2[6] + aoy2), layer = base_layer - l2, time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
 						for (var/k = 3 to n)
 							var/list/Tk = gm[k]
 							var/list/Sk = steps[k]
 							animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * afx + Tk[8] * afy, Tk[4], Tk[5], Tk[6] + Tk[9] * afx + Tk[10] * afy), layer = base_layer - (tdx * Sk[1] + tdy * Sk[2]), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
 					else
-						animate(I, transform = matrix(T1[1], T1[2], T1[3] + aox1, T1[4], T1[5], T1[6] + aoy1), time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
 						var/list/T2 = gm[2]
-						animate(transform = matrix(T2[1], T2[2], T2[3] + aox2, T2[4], T2[5], T2[6] + aoy2), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						if (snap_solid)
+							animate(I, transform = matrix(T1[1], T1[2], T1[3] + aox1, T1[4], T1[5], T1[6] + aoy1), time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+							animate(transform = matrix(T2[1], T2[2], T2[3] + aox2, T2[4], T2[5], T2[6] + aoy2), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						else
+							animate(I, transform = matrix(T2[1], T2[2], T2[3] + aox2, T2[4], T2[5], T2[6] + aoy2), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
 						for (var/k = 3 to n)
 							var/list/Tk = gm[k]
 							animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * afx + Tk[8] * afy, Tk[4], Tk[5], Tk[6] + Tk[9] * afx + Tk[10] * afy), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)

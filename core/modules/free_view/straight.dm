@@ -21,6 +21,7 @@
 	var/straight = FALSE // TRUE while tilt_plane is translate-only
 	var/straight_x = 0 // anchor point on map in pixels
 	var/straight_y = 0
+	var/straight_rebased = FALSE // TRUE when straight_x/straight_y changed on this draw()
 	var/list/straight_eye = null // last screen middle in map pixels, without the client's pixel offset
 	var/list/straight_pan = null // the client's pixel offset that tilt_plane was last moved for, as list(x, y)
 	var/list/straight_panning = null // a move of that offset under way: list(from_x, from_y, to_x, to_y, begun, time, easing, set_x, set_y)
@@ -164,9 +165,12 @@
 		straight_pan_end()
 		free_view_straight_gone(src)
 		return
+	var/old_sx = straight_x
+	var/old_sy = straight_y
 	straight_eye = straight_middle()
 	straight_x = straight_eye[1]
 	straight_y = straight_eye[2]
+	straight_rebased = (straight_x != old_sx || straight_y != old_sy)
 	straight_pan = list(owner.pixel_x, owner.pixel_y)
 	if (!free_view_straights)
 		free_view_straights = list()
@@ -418,6 +422,7 @@
 					var/list/steps = order_angles == angles ? order_steps_row : order_through_row(angles)
 					var/const_each = isnum(each)
 					var/first_t = const_each ? each : free_view_step_time(each, 1)
+					var/snap_start = straight_rebased || !istype(I.transform, /matrix)
 					if (steps)
 						var/base_layer = I.layer
 						var/dx = A.x - order_x
@@ -426,10 +431,14 @@
 						var/has_inside = L && isturf(A.loc) && (L.step_x || L.step_y)
 						var/list/S = steps[1]
 						if (!in_tile && !has_inside)
-							animate(I, transform = m1, layer = base_layer - (dx * S[1] + dy * S[2]), time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
 							var/list/T2 = gm[2]
-							S = steps[2]
-							animate(transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+							if (snap_start)
+								animate(I, transform = m1, layer = base_layer - (dx * S[1] + dy * S[2]), time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+								S = steps[2]
+								animate(transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+							else
+								S = steps[2]
+								animate(I, transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
 							for (var/k = 3 to n)
 								var/list/Tk = gm[k]
 								S = steps[k]
@@ -437,25 +446,35 @@
 						else
 							var/list/os = order_steps
 							var/list/os1 = os[1]
-							animate(I, transform = m1, layer = base_layer - (dx * S[1] + dy * S[2]) + (in_tile ? order_in_tile_step(A, 1) : 0) + (has_inside ? order_inside(L, os1[1], os1[2]) : 0), time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
 							var/list/T2 = gm[2]
-							S = steps[2]
 							var/list/os2 = os[2]
-							animate(transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]) + (in_tile ? order_in_tile_step(A, 2) : 0) + (has_inside ? order_inside(L, os2[1], os2[2]) : 0), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+							if (snap_start)
+								animate(I, transform = m1, layer = base_layer - (dx * S[1] + dy * S[2]) + (in_tile ? order_in_tile_step(A, 1) : 0) + (has_inside ? order_inside(L, os1[1], os1[2]) : 0), time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+								S = steps[2]
+								animate(transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]) + (in_tile ? order_in_tile_step(A, 2) : 0) + (has_inside ? order_inside(L, os2[1], os2[2]) : 0), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+							else
+								S = steps[2]
+								animate(I, transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]) + (in_tile ? order_in_tile_step(A, 2) : 0) + (has_inside ? order_inside(L, os2[1], os2[2]) : 0), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
 							for (var/k = 3 to n)
 								var/list/Tk = gm[k]
 								S = steps[k]
 								var/list/osk = os[k]
 								animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * fx + Tk[8] * fy, Tk[4], Tk[5], Tk[6] + Tk[9] * fx + Tk[10] * fy), layer = base_layer - (dx * S[1] + dy * S[2]) + (in_tile ? order_in_tile_step(A, k) : 0) + (has_inside ? order_inside(L, osk[1], osk[2]) : 0), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
 					else
-						animate(I, transform = m1, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
 						var/list/T2 = gm[2]
-						animate(transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						if (snap_start)
+							animate(I, transform = m1, time = 0, flags = ANIMATION_LINEAR_TRANSFORM)
+							animate(transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
+						else
+							animate(I, transform = matrix(T2[1], T2[2], T2[3] + T2[7] * fx + T2[8] * fy, T2[4], T2[5], T2[6] + T2[9] * fx + T2[10] * fy), time = first_t, flags = ANIMATION_LINEAR_TRANSFORM)
 						for (var/k = 3 to n)
 							var/list/Tk = gm[k]
 							animate(transform = matrix(Tk[1], Tk[2], Tk[3] + Tk[7] * fx + Tk[8] * fy, Tk[4], Tk[5], Tk[6] + Tk[9] * fx + Tk[10] * fy), time = const_each ? each : free_view_step_time(each, k - 1), flags = ANIMATION_LINEAR_TRANSFORM)
 				else
-					animate(I, transform = m1, time = 0)
+					if (!istype(I.transform, /matrix))
+						I.transform = m1
+					else
+						animate(I, transform = m1, time = 0)
 				if (fade)
 					fade_run(I)
 				return
