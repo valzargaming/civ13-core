@@ -236,7 +236,7 @@
 				under_each = each / parts
 	var/hard = fv_hard_pixels()
 	var/tp = tilt_plane
-	var/snap_planes = snap_after_lockstep
+	var/snap_planes = turns ? TRUE : lockstep_active
 	for (var/atom/movable/P in planes)
 		if (hard || (straight && P.plane == tp))
 			P.appearance_flags |= PIXEL_SCALE
@@ -496,7 +496,7 @@
 	if (fade)
 		I.alpha = fade_now(fade)
 	if (!straight || I.plane != tp)
-		free_view_run(I, matrices, each, alphas, states, layers)
+		free_view_run(I, matrices, each, alphas, states, layers, lockstep_active)
 		if (fade)
 			fade_run(I)
 		else if (climb)
@@ -518,7 +518,7 @@
 				grounds += grounds[1]
 			if (matrices.len > layers.len)
 				layers += I.layer
-	free_view_run(I, straight_matrices(I, matrices, grounds, each, slide), each, alphas, states, layers)
+	free_view_run(I, straight_matrices(I, matrices, grounds, each, slide), each, alphas, states, layers, lockstep_active)
 	if (fade)
 		fade_run(I)
 
