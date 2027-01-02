@@ -4728,6 +4728,12 @@ var/global/smoke_failed = FALSE
 	var/list/rk_kept = rot_fv.raised_keep(list(rk_old), list(rk_new), TRUE)
 	var/image/free_view_picture/rk_img = rk_new[1]
 	smoke_check(rk_kept[rk_img] && rk_img.tilt_key == rk_new[2], "tilt.dm raised_keep preserves full key on 12-element solid pieces ([rk_img.tilt_key] vs [rk_new[2]])")
+	// tilt_matrix keeps side-wall faces non-singular (det > 0) at 0 deg so Dream Seeker animate() does not blow up.
+	var/matrix/tm_left = tilt_matrix("left", 0, TILT_SQUASH, 0, TILT_STOREY)
+	var/matrix/tm_right = tilt_matrix("right", 0, TILT_SQUASH, 0, TILT_STOREY)
+	var/det_left = tm_left.a * tm_left.e - tm_left.b * tm_left.d
+	var/det_right = tm_right.a * tm_right.e - tm_right.b * tm_right.d
+	smoke_check(det_left > 0 && det_right > 0, "tilt_matrix side faces stay non-singular at 0 deg (left=[det_left], right=[det_right])")
 	rot_owner.dir = SOUTH
 	qdel(rot_fv)
 	smoke_check(rot_owner.dir == NORTH, "free_view Destroy resets owner.dir to NORTH ([rot_owner.dir])")
