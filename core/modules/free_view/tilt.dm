@@ -434,6 +434,7 @@ var/global/list/tilt_floor_pictures = null // lazy: icon = hole-filled floor ico
 	var/list/frustum_vecs = null
 	var/list/frustum_tile_in = null
 	var/list/frustum_culled = null
+	var/frustum_raised_bearing = null
 
 // ---------------------------------------------------------------------------
 // Virtual site-reader, lighting, and wall-style hooks (game-neutral defaults)

@@ -1596,7 +1596,9 @@ var/global/list/free_view_avg_colours = null
 		return
 	var/leaning = !!(off || turning || crossing || tilted)
 	var/list/size = map_turn_view_size(fv_shown_view())
-	reach = round(sqrt(size[1] * size[1] + size[2] * size[2] / (owner.view_squash * owner.view_squash)) / 2) + 2
+	var/vis_w = (istype(T) && T.pane && T.pane.len >= 2) ? max(size[1], T.pane[1]) : size[1]
+	var/vis_h = (istype(T) && T.pane && T.pane.len >= 2) ? max(size[2], T.pane[2]) : size[2]
+	reach = round(sqrt(vis_w * vis_w + vis_h * vis_h / (owner.view_squash * owner.view_squash)) / 2) + 2
 	var/list/angles = leg_angles()
 	var/each = leg_each(angles)
 	var/bearing = quarter + off
@@ -1617,7 +1619,10 @@ var/global/list/free_view_avg_colours = null
 		reach = max(sent_map())
 	var/seen = tilted ? sides_seen() : 0
 	var/seen_changed = seen != settled_seen
-	var/raising = tilted && (crossing || reorder || seen_changed || centre != raised_from || !(looks % (turning ? 12 : 6)) || fv_own_storey() != view_storey)
+	var/frustum_turned = frustum_active && (isnull(frustum_raised_bearing) || abs(map_turn_fold(bearing - frustum_raised_bearing)) >= 10)
+	var/raising = tilted && (crossing || reorder || seen_changed || frustum_turned || centre != raised_from || !(looks % (turning ? 12 : 6)) || fv_own_storey() != view_storey)
+	if (raising)
+		frustum_raised_bearing = bearing
 	if (raising || (tilted && turning))
 		if (centre != raised_from)
 			settled_for = null
@@ -1922,13 +1927,20 @@ var/global/list/free_view_avg_colours = null
 	var/leg_turn = !swing && turn_time > 0 && world.time < turn_start + turn_time
 	var/b1 = leg_turn ? turn_from : quarter + angles[1]
 	var/b2 = leg_turn ? turn_to : quarter + angles[n]
-	var/fkey = "[centre.x],[centre.y],[centre.z],[size[1]],[size[2]],[sq],[back],[b1],[b2],[held]"
+	var/way = held ? held : map_turn_sign(goal - b1)
+	var/ahead = 0
+	if (way)
+		var/span = rate * FREE_VIEW_LOOK * 2
+		ahead = held ? way * span : clamp(goal - b2, -span, span)
+	var/vis_w = (T.pane && T.pane.len >= 2) ? max(size[1], T.pane[1]) : size[1]
+	var/vis_h = (T.pane && T.pane.len >= 2) ? max(size[2], T.pane[2]) : size[2]
+	var/fkey = "[centre.x],[centre.y],[centre.z],[vis_w],[vis_h],[sq],[back],[round(b1, 1)],[round(b2, 1)],[round(ahead, 1)]"
 	if (frustum_active && frustum_key == fkey)
 		return
 	frustum_key = fkey
-	frustum_hw = size[1] * 0.5 + 2.0
-	frustum_ht_top = size[2] * 0.5 / sq + 2.0
-	frustum_ht_bot = size[2] * 0.5 / sq + 2.5
+	frustum_hw = vis_w * 0.5 + 2.5
+	frustum_ht_top = vis_h * 0.5 / sq + 2.5
+	frustum_ht_bot = vis_h * 0.5 / sq + 3.0
 	frustum_cx = centre.x
 	frustum_cy = centre.y
 	var/min_r = min(frustum_hw, frustum_ht_top, frustum_ht_bot) - back
@@ -1937,8 +1949,9 @@ var/global/list/free_view_avg_colours = null
 	if (b1 != b2)
 		bs |= (b1 + b2) * 0.5
 		bs |= b2
-	if (held)
-		bs |= b2 + held * rate * FREE_VIEW_LOOK
+	if (ahead)
+		bs |= b2 + ahead * 0.5
+		bs |= b2 + ahead
 	var/list/vecs = list()
 	for (var/b in bs)
 		var/sb = sin(b)

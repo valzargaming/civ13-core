@@ -4740,6 +4740,20 @@ var/global/smoke_failed = FALSE
 	var/icon/null_floor_pic = tilt_floor_picture(null_floor, 'core/icons/free_view_tiles.dmi')
 	smoke_check(isicon(null_floor_pic), "tilt_floor_picture returns dark backing icon for null-icon floor atoms")
 	qdel(null_floor)
+	// frustum_prepare uses max(size, T.pane) and adds look-ahead for non-held turns.
+	var/datum/map_turn/frustum_mt = new(null)
+	frustum_mt.grown_view = "25x25"
+	frustum_mt.pane = list(21, 15)
+	rot_fv.centre = fv_turf
+	rot_fv.held = 0
+	rot_fv.turn_from = 0
+	rot_fv.turn_to = 2.4
+	rot_fv.goal = 45
+	rot_fv.turn_start = world.time
+	rot_fv.turn_time = 0.4
+	rot_fv.frustum_prepare(list(0, 2.4), 0, list(15, 15), frustum_mt)
+	smoke_check(rot_fv.frustum_active && rot_fv.frustum_hw >= 12.5 && length(rot_fv.frustum_vecs) >= 4, "frustum_prepare covers T.pane width and non-held turn look-ahead (hw=[rot_fv.frustum_hw], vecs=[length(rot_fv.frustum_vecs)])")
+	qdel(frustum_mt)
 	rot_owner.dir = SOUTH
 	qdel(rot_fv)
 	smoke_check(rot_owner.dir == NORTH, "free_view Destroy resets owner.dir to NORTH ([rot_owner.dir])")
